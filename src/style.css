@@ -229,3 +229,12 @@ button:disabled {
 #messages li:first-child {
   color: #e6e6e6;
 }
+
+#money {
+  color: #5fe08a;
+  font-variant-numeric: tabular-nums;
+}
+
+#requests .hint {
+  margin: 0 0 8px;
+}

@@ -175,6 +175,17 @@ function swathAngle() {
   return (orbit.altitude * Math.tan(CAMERA_HALF_ANGLE)) / RE;
 }
 
+const DOWNLINK_TIME = 120; // seconds of contact to send one image down
+let money = 0; // thousands of dollars
+let downlinkTimer = 0;
+
+/** What an image is worth now: it loses 5% per hour on board, down to 30%. */
+function valueNow(r: Request) {
+  if (r.capturedAt === null) return r.payout;
+  const hours = (simTime - r.capturedAt) / 3600;
+  return Math.round(r.payout * Math.max(0.3, 1 - 0.05 * hours));
+}
+
 const onBoard = () => requests.filter((r) => r.capturedAt !== null);
 
 function spawnRequest() {
@@ -214,6 +225,20 @@ function tick(dt: number) {
         say(`Imaged ${r.name}`);
       }
     }
+  }
+
+  const waiting = onBoard().sort((a, b) => a.capturedAt! - b.capturedAt!);
+  if (inContact(0) && waiting.length > 0) {
+    downlinkTimer += dt;
+    if (downlinkTimer >= DOWNLINK_TIME) {
+      downlinkTimer = 0;
+      const r = waiting[0];
+      money += valueNow(r);
+      say(`Delivered ${r.name}, +$${valueNow(r)}k`);
+      requests.splice(requests.indexOf(r), 1);
+    }
+  } else {
+    downlinkTimer = 0;
   }
 
   for (let i = requests.length - 1; i >= 0; i--) {
@@ -410,7 +435,9 @@ function draw() {
   for (const r of requests) {
     const [rx, ry] = px(r.lon, r.lat);
     const taken = r.capturedAt !== null;
-    const color = taken ? "#6fb6ff" : forecast.get(r) != null ? "#ffc85a" : "#b0763a";
+    const next = forecast.get(r);
+    const reachable = next != null && simTime + next <= r.deadline;
+    const color = taken ? "#6fb6ff" : reachable ? "#ffc85a" : "#b0763a";
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
     ctx.lineWidth = 1.5;
@@ -536,6 +563,7 @@ window.addEventListener("keydown", (e) => {
 // Keep keyboard shortcuts working after using a slider or button.
 document.addEventListener("pointerup", () => (document.activeElement as HTMLElement | null)?.blur());
 
+const moneyEl = document.querySelector<HTMLElement>("#money")!;
 const storageEl = document.querySelector<HTMLElement>("#storage")!;
 const requestList = document.querySelector<HTMLElement>("#request-list")!;
 const messagesEl = document.querySelector<HTMLElement>("#messages")!;
@@ -555,6 +583,7 @@ function updateText() {
   const days = Math.floor(simTime / 86400);
   const rest = new Date((simTime % 86400) * 1000).toISOString().slice(11, 19);
   clock.textContent = `Day ${days + 1}, ${rest}`;
+  moneyEl.textContent = `$${money.toLocaleString("en-US")}k`;
 
   altValue.textContent = km(planned.altitude);
   incValue.textContent = `${planned.inclination}°`;
@@ -593,14 +622,17 @@ function updateText() {
   requestList.innerHTML = requests
     .map((r) => {
       const next = forecast.get(r);
+      const late = next != null && simTime + next > r.deadline;
       const status =
         r.capturedAt !== null
-          ? "Image on board"
-          : next != null
-            ? `Flyover in ${formatDuration(next)}`
-            : "No flyover in the next 2 days";
-      return `<li class="${r.capturedAt !== null ? "taken" : next != null ? "" : "miss"}">
-        <span><b>${r.name}</b><b>$${r.payout}k</b></span>
+          ? "On board, losing value"
+          : late
+            ? "Next flyover is too late"
+            : next != null
+              ? `Flyover in ${formatDuration(next)}`
+              : "No flyover in the next 2 days";
+      return `<li class="${r.capturedAt !== null ? "taken" : next != null && !late ? "" : "miss"}">
+        <span><b>${r.name}</b><b>$${valueNow(r)}k</b></span>
         <span><em>${status}</em><em>due in ${formatDuration(r.deadline - simTime)}</em></span></li>`;
     })
     .join("");
