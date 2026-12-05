@@ -40,7 +40,9 @@ development container is described in [docker/README.md](docker/README.md).
 - `npm install` installs dependencies (once, and after `package.json` changes).
 - `npm run dev` starts the dev server with hot reload on `127.0.0.1:8080`, or the next free
   port up to 8089. Port 8080 appears on the lead's Mac as http://127.0.0.1:23350, 8081 as
-  23351, and so on. Tell the lead which URL to open.
+  23351, and so on. Tell the lead which URL to open. Agents run it in the detached tmux
+  session `ferret-dev` (`tmux new-session -d -s ferret-dev -c /workspace/repo 'npm run dev'`)
+  so it outlives the agent's session; reuse that session if it is already running.
 - `npm run build` type-checks and builds the game into `dist/`, an itch.io HTML5 upload with
   `index.html` at the root and relative asset paths. `npm run preview` serves the build.
 - `npm run typecheck` type-checks without building.
