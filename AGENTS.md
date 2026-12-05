@@ -32,6 +32,29 @@ feedback.
   systems that do not affect decisions.
 - Taking screenshots for your own iteration is fine. The lead does not need them in the chat.
 
+## Commands
+
+The game is TypeScript built with [Vite](https://vite.dev); there is no UI framework yet. The
+development container is described in [docker/README.md](docker/README.md).
+
+- `npm install` installs dependencies (once, and after `package.json` changes).
+- `npm run dev` starts the dev server with hot reload on `127.0.0.1:8080`, or the next free
+  port up to 8089. Port 8080 appears on the lead's Mac as http://127.0.0.1:23350, 8081 as
+  23351, and so on. Tell the lead which URL to open.
+- `npm run build` type-checks and builds the game into `dist/`, an itch.io HTML5 upload with
+  `index.html` at the root and relative asset paths. `npm run preview` serves the build.
+- `npm run typecheck` type-checks without building.
+
+## Releases
+
+Pushing a version tag, for example `git tag v0.1.0 && git push origin v0.1.0`, runs
+[.github/workflows/release.yml](.github/workflows/release.yml). It builds the game and uploads
+`dist/` with butler to the itch.io project `zhaop/ferret`, channel `html5`. It can also be run
+manually from the Actions tab. The workflow needs the repository secret `BUTLER_API_KEY`, an
+itch.io API key. When updating butler, change its version and archive SHA-256 together.
+
+The first upload must be marked as playable in the browser on the itch.io project page.
+
 ## Text
 
 All text in a public release must be written by the lead, not by an AI model. During

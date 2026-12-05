@@ -99,8 +99,15 @@ To bring container commits back to your Mac, run `git fetch dev`.
 
 ## 3. View the game
 
-**Inside the container**, start the web dev server on a free port from 8080–8089.
-It must listen on `127.0.0.1`, which is where the tunnel connects. Leave it running
+**Inside the container**, start the web dev server from `/workspace/repo`:
+
+```sh
+npm install   # first time, and after dependencies change
+npm run dev
+```
+
+It listens on `127.0.0.1:8080`, which is where the tunnel connects, or on the next
+free port up to 8089 if 8080 is taken; the terminal shows which. Leave it running
 and open the matching host URL: port 8080 maps to
 [http://127.0.0.1:23350](http://127.0.0.1:23350), 8081 to 23351, and so on.
 
