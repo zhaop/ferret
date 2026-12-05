@@ -3,7 +3,7 @@
 A running record of the lead's impressions from playing each build. The lead is the only human
 playtester so far. Agents append the lead's reactions here as they come in, newest at the
 bottom, quoting the lead where possible and keeping the agent's own interpretation out or
-clearly marked.
+clearly marked. This is for game design feedback; bugs and small tweaks are left out.
 
 ## 2026-12-05
 
@@ -85,3 +85,23 @@ clearly marked.
 - If launch is where choices get made: "I'd want ways to know up front what kinds of places an
   orbit can reach and what impact altitude has on my revenue, as well as ways to look back on my
   current satellites and understand how well they have been performing."
+
+### Build `2853882`: orbit chosen at launch, fleet, automatic pointing
+
+- "This is becoming pretty cool."
+- Played: an 850 km, 62° satellite first; around day 12 a ground station near Anchorage; a
+  1,640 km, 50° satellite on day 18; a 500 km, 62° satellite on day 22.
+- "The curse of knowledge strikes, since I have to remember now to forget that orbits can no
+  longer change. So I just realized all I can do after a launch is watch as money comes in and
+  wait until I have enough to pay for my next action."
+- "Satellite choice itself is interesting but it only happens at launch."
+- "Maybe that's the next thing to think about. Do I just wait and watch while my satellite tries
+  to do things. It is a lot of waiting though. Which already feels nicer than the previous game
+  where I was doing a lot of nervous tweaking, maybe I just need to get used to this."
+- "I hadn't clocked this as an idle game. Which is also not necessarily bad, there is some of
+  the Wuselfaktor I'd been hearing about, which is a good thing, even if an idle game is not
+  what I was initially going for."
+- "Watching 3 satellites do their thing is kinda satisfying though while I passively watch money
+  number go up (albeit slowly)." The lines get crowded with three satellites.
+- Confusing: the "paid ... of list price" line (which image, or an average?) and the order of
+  the request list.

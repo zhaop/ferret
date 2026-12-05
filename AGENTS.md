@@ -32,7 +32,9 @@ feedback.
 - Bring design observations to the lead: dominant strategies, dead time, confusing feedback,
   systems that do not affect decisions.
 - Append the lead's impressions of each build to [docs/playtest-notes.md](docs/playtest-notes.md)
-  as they come in, under the commit they played.
+  as they come in, under the commit they played. Use judgment: record game design feedback
+  (how it feels, what is confusing, what the lead wants from the game), and leave out bugs and
+  small tweaks. Keep it short enough to stay readable.
 - Taking screenshots for your own iteration is fine. The lead does not need them in the chat.
 
 ## Commands
