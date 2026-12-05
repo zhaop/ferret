@@ -24,6 +24,7 @@ feedback.
 - The lead plays the game in a browser while it is being built and decides what to try next.
   Expect short, frequent requests driven by how the game feels.
 - Keep the game playable after every change. A small working step beats a large unfinished one.
+- Commit after every playable step, one commit per step, without waiting to be asked.
 - Iteration speed matters more than code quality. Code is disposable. The lead judges the game by
   playing it, not by reading code.
 - When something can be tried, build it and let the lead react, instead of asking in advance.
