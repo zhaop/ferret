@@ -151,7 +151,8 @@ button.active {
   background: #5fe08a;
 }
 
-#skip {
+#skip,
+#buy {
   margin-top: 8px;
   width: 100%;
 }

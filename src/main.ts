@@ -75,7 +75,10 @@ function footprint(lonDeg: number, latDeg: number, radius = viewAngle()): [numbe
 
 // ---------- Ground station and contact ----------
 
-const station = { lon: -3.7, lat: 40.4 };
+const stations = [{ lon: -3.7, lat: 40.4 }];
+const STATION_BASE_PRICE = 300; // thousands of dollars; doubles with each station bought
+const stationPrice = () => STATION_BASE_PRICE * 2 ** (stations.length - 1);
+let placing = false;
 /** What the player has asked for. It reaches the satellite only during contact. */
 const planned = { altitude: orbit.altitude, inclination: orbit.inclination };
 
@@ -93,7 +96,7 @@ function angleBetween(lon1: number, lat1: number, lon2: number, lat2: number) {
 
 function inContact(ahead: number) {
   const [lon, lat] = groundPoint(ahead);
-  return angleBetween(lon, lat, station.lon, station.lat) <= viewAngle();
+  return stations.some((s) => angleBetween(lon, lat, s.lon, s.lat) <= viewAngle());
 }
 
 /** The moment between t0 and t1 where contact starts or ends, found by bisection. */
@@ -451,22 +454,26 @@ function draw() {
   ctx.strokeStyle = contact ? CONTACT_COLOR : "rgba(120, 190, 255, 0.7)";
 
   const [x, y] = px(lon, lat);
-  const [sx, sy] = px(station.lon, station.lat);
-  if (contact && Math.abs(lon - station.lon) < 180) {
-    ctx.setLineDash([4, 4]);
+  for (const s of stations) {
+    const [sx, sy] = px(s.lon, s.lat);
+    const linked = angleBetween(lon, lat, s.lon, s.lat) <= viewAngle();
+    ctx.strokeStyle = CONTACT_COLOR;
+    if (linked && Math.abs(lon - s.lon) < 180) {
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(x, y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.fillStyle = linked ? CONTACT_COLOR : "#8fa3bd";
     ctx.beginPath();
-    ctx.moveTo(sx, sy);
-    ctx.lineTo(x, y);
-    ctx.stroke();
-    ctx.setLineDash([]);
+    ctx.moveTo(sx, sy - 7);
+    ctx.lineTo(sx + 6, sy + 5);
+    ctx.lineTo(sx - 6, sy + 5);
+    ctx.closePath();
+    ctx.fill();
   }
-  ctx.fillStyle = contact ? CONTACT_COLOR : "#8fa3bd";
-  ctx.beginPath();
-  ctx.moveTo(sx, sy - 7);
-  ctx.lineTo(sx + 6, sy + 5);
-  ctx.lineTo(sx - 6, sy + 5);
-  ctx.closePath();
-  ctx.fill();
 
   ctx.fillStyle = "#fff";
   ctx.beginPath();
@@ -545,7 +552,21 @@ incInput.oninput = () => {
 canvas.addEventListener("click", (e) => {
   const lon = ((e.clientX - view.x) / view.w) * 360 - 180;
   const lat = 90 - ((e.clientY - view.y) / view.h) * 180;
-  if (Math.abs(lon) <= 180 && Math.abs(lat) <= 90) Object.assign(station, { lon, lat });
+  if (!placing || Math.abs(lon) > 180 || Math.abs(lat) > 90) return;
+  money -= stationPrice();
+  stations.push({ lon, lat });
+  say("Built a ground station");
+  setPlacing(false);
+});
+
+const buyButton = document.querySelector<HTMLButtonElement>("#buy")!;
+function setPlacing(p: boolean) {
+  placing = p;
+  canvas.style.cursor = p ? "crosshair" : "";
+}
+buyButton.onclick = () => setPlacing(!placing);
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") setPlacing(false);
 });
 
 const contactEl = document.querySelector<HTMLElement>("#contact")!;
@@ -583,6 +604,12 @@ function updateText() {
   const days = Math.floor(simTime / 86400);
   const rest = new Date((simTime % 86400) * 1000).toISOString().slice(11, 19);
   clock.textContent = `Day ${days + 1}, ${rest}`;
+  if (placing && money < stationPrice()) setPlacing(false);
+  buyButton.disabled = money < stationPrice();
+  buyButton.textContent = placing
+    ? "Click the map to place it (Esc cancels)"
+    : `Buy a ground station ($${stationPrice()}k)`;
+  buyButton.classList.toggle("active", placing);
   moneyEl.textContent = `$${money.toLocaleString("en-US")}k`;
 
   altValue.textContent = km(planned.altitude);
