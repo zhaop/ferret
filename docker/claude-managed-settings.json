@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "deny": [
+      "mcp__ccd_host__sync_with_base_branch",
+      "mcp__ccd_session__list_start_targets",
+      "mcp__ccd_session__start_session",
+      "mcp__claude-in-chrome__*",
+      "mcp__computer-use__*",
+      "mcp__scheduled-tasks__*"
+    ]
+  }
+}

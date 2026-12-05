@@ -1,0 +1,61 @@
+name: ferret-sandbox
+
+services:
+  network:
+    image: ferret-sandbox-network
+    build:
+      context: .
+      target: network
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    ports:
+      - "127.0.0.1:${SANDBOX_SSH_PORT:-2335}:22"
+    healthcheck:
+      test: [CMD, nft, list, table, inet, ferret]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  dev:
+    image: ferret-sandbox-dev
+    build:
+      context: .
+      target: dev
+      args:
+        CODEX_VERSION: ${SANDBOX_CODEX_VERSION:-latest}
+        CLAUDE_VERSION: ${SANDBOX_CLAUDE_VERSION:-stable}
+    network_mode: service:network
+    depends_on:
+      network:
+        condition: service_healthy
+        restart: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, SYS_CHROOT, AUDIT_WRITE]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    shm_size: 1gb
+    tmpfs:
+      - /tmp:exec,mode=1777
+      - /run:mode=755
+    volumes:
+      - workspace:/workspace
+      - home:/home/dev
+      - ssh-host-keys:/var/lib/ferret/ssh
+      - type: bind
+        source: ${SANDBOX_SSH_PUBLIC_KEY:?Set SANDBOX_SSH_PUBLIC_KEY to an absolute public key path}
+        target: /run/authorized_keys.pub
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: [CMD, /usr/sbin/sshd, -t]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  workspace:
+  home:
+  ssh-host-keys:

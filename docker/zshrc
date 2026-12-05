@@ -1,0 +1,12 @@
+export ZSH="$HOME/.oh-my-zsh"
+ZSH_THEME="robbyrussell"
+plugins=(gitfast common-aliases)
+source "$ZSH/oh-my-zsh.sh"
+alias sc=screen
+alias st="git status"
+
+export CODEX_SSH_SKIP_APP_SERVER_BOOT=true
+
+if [[ -n $SSH_CONNECTION && $PWD == $HOME ]]; then
+    cd /workspace
+fi

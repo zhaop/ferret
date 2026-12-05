@@ -1,0 +1,20 @@
+Port 22
+HostKey /var/lib/ferret/ssh/ssh_host_ed25519_key
+PidFile /run/sshd.pid
+PermitRootLogin no
+AllowUsers dev
+PubkeyAuthentication yes
+AuthorizedKeysFile /run/authorized_keys/%u
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+UsePAM no
+X11Forwarding no
+AllowAgentForwarding no
+AllowTcpForwarding local
+GatewayPorts no
+PermitTunnel no
+PermitUserEnvironment no
+MaxSessions 20
+Subsystem sftp internal-sftp
+# Keep the env vars in sync with Dockerfile and docker/profile.sh.
+SetEnv NPM_CONFIG_PREFIX=/home/dev/.local PATH=/home/dev/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin

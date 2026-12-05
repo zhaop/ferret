@@ -1,0 +1,14 @@
+default_permissions = "ferret-dev"
+approval_policy = "on-request"
+approvals_reviewer = "auto_review"
+# Git command allow rules are in codex-git.rules, installed at /etc/codex/rules/git.rules.
+
+[permissions.ferret-dev]
+description = "Development workspace with the npm cache and container networking"
+extends = ":workspace"
+
+[permissions.ferret-dev.filesystem]
+"/home/dev/.npm" = "write"
+
+[permissions.ferret-dev.network]
+enabled = true
