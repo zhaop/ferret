@@ -46,4 +46,15 @@ clearly marked.
 
 ### Builds `c62fe8a`, `7e32d55`, `be9feee`: imaging requests, downlink and money, buying stations
 
-- No impressions yet.
+- The imaging requests panel hides Tokyo.
+- Not sure whether the circles for the cities show the area the city covers, "and so I have to
+  take pictures of the whole thing, or if it's just a symbol".
+- "Love the idea of losing value on board and how clearly it's shown."
+- Would like a more obvious visual indication when something is imaged or delivered.
+- Aiming is hard: "it's kinda hard to predict how to do the sliders properly / how to aim the
+  satellite at cities. I can only do it in a pass and it's usually a panicked 'slide until it
+  goes somewhere I think is interesting' and then it's out of range again, at least until I
+  figured out I can actually pause and tweak to aim. And then I accidentally lower the inc too
+  much and suddenly it's out of range again (even paused)."
+- "Maybe the 'unrealism' of the sliders' effects contributes to making it harder to reason about
+  how to aim at something."
