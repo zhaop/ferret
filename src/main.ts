@@ -1,23 +1,25 @@
 import "./style.css";
 import land from "./data/land-110m.json";
 
-// ---------- Physics: circular two-body orbit with J2 nodal precession ----------
+// ---------- Physics: circular two-body orbits with J2 nodal precession ----------
 
 const MU = 398600.4418; // km^3/s^2
 const RE = 6378.137; // km
 const J2 = 1.08263e-3;
 const EARTH_RATE = (2 * Math.PI) / 86164.1; // rad/s, sidereal
 const DEG = Math.PI / 180;
+const DAY = 86400;
 
-const ALT_MIN = 200;
+const ALT_MIN = 250;
 const ALT_MAX = 40000;
 
-const orbit = {
-  altitude: 550, // km
-  inclination: 53, // degrees
-  u: 0, // argument of latitude, rad
-  node: -100 * DEG, // right ascension of the ascending node, rad
+type Orbit = {
+  altitude: number; // km
+  inclination: number; // degrees
+  u: number; // argument of latitude, rad
+  node: number; // right ascension of the ascending node, rad
 };
+
 let earthAngle = 0; // rad
 let simTime = 0; // s
 
@@ -31,57 +33,35 @@ function nodeRate(alt: number, incDeg: number) {
   return -1.5 * meanMotion(alt) * J2 * (RE / a) ** 2 * Math.cos(incDeg * DEG);
 }
 
-/** A change of orbit, `at` seconds from now. It happens at an equator crossing. */
-type Burn = { at: number; altitude: number; inclination: number } | null;
+const periodOf = (alt: number) => (2 * Math.PI) / meanMotion(alt);
 
-/** The burn the satellite has been told to make. Predictions of the future include it. */
-let pendingBurn: Burn = null;
-
-/** Seconds from now until the first equator crossing at or after `from`. */
-function timeToNode(from: number) {
-  const n = meanMotion(orbit.altitude);
-  const u = orbit.u + n * from;
-  return from + (Math.ceil(u / Math.PI - 1e-9) * Math.PI - u) / n;
-}
-
-/** Sub-satellite point [lon, lat, altitude], `ahead` seconds from now. */
-function groundPoint(ahead: number, burn: Burn = pendingBurn): [number, number, number] {
-  let alt = orbit.altitude;
-  let incDeg = orbit.inclination;
-  let u = orbit.u;
-  let node = orbit.node;
-  let t = ahead;
-  if (burn && ahead >= burn.at) {
-    u += meanMotion(alt) * burn.at;
-    node += nodeRate(alt, incDeg) * burn.at;
-    alt = burn.altitude;
-    incDeg = burn.inclination;
-    t = ahead - burn.at;
-  }
-  u += meanMotion(alt) * t;
-  node += nodeRate(alt, incDeg) * t;
-  const inc = incDeg * DEG;
+/** Sub-satellite point [lon, lat] in degrees, `ahead` seconds from now. */
+function groundPoint(o: Orbit, ahead: number): [number, number] {
+  const inc = o.inclination * DEG;
+  const u = o.u + meanMotion(o.altitude) * ahead;
+  const node = o.node + nodeRate(o.altitude, o.inclination) * ahead;
   const theta = earthAngle + EARTH_RATE * ahead;
   const lat = Math.asin(Math.sin(inc) * Math.sin(u));
   const lon = node + Math.atan2(Math.cos(inc) * Math.sin(u), Math.cos(u)) - theta;
-  return [wrapLon(lon / DEG), lat / DEG, alt];
+  return [wrapLon(lon / DEG), lat / DEG];
 }
 
 function wrapLon(lon: number) {
   return ((((lon + 180) % 360) + 360) % 360) - 180;
 }
 
-function advance(dt: number) {
-  orbit.u += meanMotion(orbit.altitude) * dt;
-  orbit.node += nodeRate(orbit.altitude, orbit.inclination) * dt;
-  earthAngle += EARTH_RATE * dt;
-  simTime += dt;
+/** Angle at Earth's center between two points given in degrees. */
+function angleBetween(lon1: number, lat1: number, lon2: number, lat2: number) {
+  const a = lat1 * DEG;
+  const b = lat2 * DEG;
+  const cos = Math.sin(a) * Math.sin(b) + Math.cos(a) * Math.cos(b) * Math.cos((lon1 - lon2) * DEG);
+  return Math.acos(Math.min(1, Math.max(-1, cos)));
 }
 
-/** Edge of the area that can see the satellite above the horizon. */
-function footprint(lonDeg: number, latDeg: number, radius = viewAngle()): [number, number][] {
+/** A circle of angular radius `radius` around a point, as lon/lat points. */
+function circle(lonDeg: number, latDeg: number, radius: number): number[][] {
   const lat = latDeg * DEG;
-  const points: [number, number][] = [];
+  const points: number[][] = [];
   for (let b = 0; b <= 360; b += 3) {
     const bearing = b * DEG;
     const lat2 = Math.asin(
@@ -98,76 +78,73 @@ function footprint(lonDeg: number, latDeg: number, radius = viewAngle()): [numbe
   return points;
 }
 
-// ---------- Ground station and contact ----------
+// ---------- What an orbit is worth: the numbers shown before launch ----------
 
+const CAMERA_MAX_TILT = 30 * DEG; // how far to the side the camera can point
+const EDGE_PAY = 0.6; // share of the price paid for an image taken at the edge of reach
+const STORAGE = 4; // images per satellite
+const DOWNLINK_TIME = 120; // seconds of contact to send one image down
+const LAUNCH_LON = -52.8; // satellites enter orbit over the equator at this longitude
+
+/** Angular radius of the area that can see the satellite above the horizon. */
+const viewAngle = (alt: number) => Math.acos(RE / (RE + alt));
+
+/** Angular distance to each side of the track that the camera can reach. */
+const reachAngle = (alt: number) =>
+  Math.min((alt * Math.tan(CAMERA_MAX_TILT)) / RE, 0.9 * viewAngle(alt));
+
+/** Share of the list price an image earns for its sharpness. Lower orbits see more detail. */
+const sharpness = (alt: number) => Math.min(1.5, 500 / alt);
+
+/** Seconds a satellite lasts. Drag ends low orbits early; hardware wears out after 60 days. */
+const lifeOf = (alt: number) => Math.min(60, 5 * 2 ** ((alt - 300) / 100)) * DAY;
+
+/** Thousands of dollars. Higher and more inclined orbits need a bigger rocket. */
+const launchCost = (alt: number, inc: number) => Math.round((500 + 0.2 * alt + 0.5 * inc) / 5) * 5;
+
+/** Highest latitude the camera ever reaches. */
+function maxLatitude(alt: number, inc: number) {
+  return Math.min(90, Math.min(inc, 180 - inc) + reachAngle(alt) / DEG);
+}
+
+// ---------- Company state ----------
+
+type Stats = { images: number; earned: number; list: number; sharp: number; angle: number; fresh: number };
+type Sat = Orbit & {
+  name: string;
+  launchedAt: number;
+  cost: number;
+  downlinkTimer: number;
+  lastDist: Map<Request, number>;
+  trail: number[][];
+  lastTrail: number;
+  stats: Stats;
+};
+type Request = {
+  name: string;
+  lon: number;
+  lat: number;
+  payout: number; // list price, thousands of dollars
+  deadline: number; // sim time
+  sat: Sat | null; // the satellite holding the image, once taken
+  capturedAt: number;
+  sharp: number;
+  angle: number;
+};
+
+let money = 700; // thousands of dollars
+const sats: Sat[] = [];
+let satCount = 0;
+let selected: Sat | null = null;
 const stations = [{ lon: -3.7, lat: 40.4 }];
-const STATION_BASE_PRICE = 300; // thousands of dollars; doubles with each station bought
+const STATION_BASE_PRICE = 300;
 const stationPrice = () => STATION_BASE_PRICE * 2 ** (stations.length - 1);
 let placing = false;
-/** What the player has asked for. It reaches the satellite only during contact. */
-const planned = { altitude: orbit.altitude, inclination: orbit.inclination };
-/** The plan the satellite has received and will carry out at its next equator crossing. */
-let uploaded: { altitude: number; inclination: number } | null = null;
 
-const sameOrbit = (
-  a: { altitude: number; inclination: number },
-  b: { altitude: number; inclination: number },
-) => a.altitude === b.altitude && a.inclination === b.inclination;
-
-/** During contact, the satellite receives the current plan. */
-function syncUpload() {
-  if (!inContact(0, null)) return;
-  uploaded = sameOrbit(planned, orbit) ? null : { ...planned };
-}
-
-function viewAngle(alt = orbit.altitude) {
-  return Math.acos(RE / (RE + alt));
-}
-
-/** Angle at Earth's center between two points given in degrees. */
-function angleBetween(lon1: number, lat1: number, lon2: number, lat2: number) {
-  const a = lat1 * DEG;
-  const b = lat2 * DEG;
-  const cos = Math.sin(a) * Math.sin(b) + Math.cos(a) * Math.cos(b) * Math.cos((lon1 - lon2) * DEG);
-  return Math.acos(Math.min(1, Math.max(-1, cos)));
-}
-
-function inContact(ahead: number, burn: Burn = pendingBurn) {
-  const [lon, lat, alt] = groundPoint(ahead, burn);
-  return stations.some((s) => angleBetween(lon, lat, s.lon, s.lat) <= viewAngle(alt));
-}
-
-/** The moment between t0 and t1 where contact starts or ends, found by bisection. */
-function contactEdge(t0: number, t1: number) {
-  const atStart = inContact(t0);
-  for (let i = 0; i < 16; i++) {
-    const mid = (t0 + t1) / 2;
-    if (inContact(mid) === atStart) t0 = mid;
-    else t1 = mid;
-  }
-  return (t0 + t1) / 2;
-}
-
-const LOOKAHEAD = 86400;
-const PASS_STEP = 20;
-
-/** Contact windows in the next 24 hours, as [start, end] in seconds from now. */
-function upcomingPasses(): [number, number][] {
-  const passes: [number, number][] = [];
-  let start: number | null = null;
-  for (let t = 0; t <= LOOKAHEAD; t += PASS_STEP) {
-    const c = inContact(t);
-    if (c && start === null) start = t === 0 ? 0 : contactEdge(t - PASS_STEP, t);
-    if (!c && start !== null) {
-      passes.push([start, contactEdge(t - PASS_STEP, t)]);
-      start = null;
-    }
-  }
-  if (start !== null) passes.push([start, LOOKAHEAD]);
-  return passes;
-}
-
-// ---------- Imaging requests ----------
+// The launch being planned.
+let planning = true;
+const plan = { altitude: 550, inclination: 53 };
+const planOrbit = (): Orbit => ({ ...plan, u: 0, node: LAUNCH_LON * DEG + earthAngle });
 
 // [name, latitude, longitude]
 const CITIES: [string, number, number][] = [
@@ -188,20 +165,8 @@ const CITIES: [string, number, number][] = [
   ["Stockholm", 59.3, 18.1], ["Moscow", 55.75, 37.6], ["Reykjavik", 64.1, -21.9],
 ];
 
-const CAMERA_HALF_ANGLE = 25 * DEG; // how far off straight-down the camera sees
-const CAMERA_MAX_ALT = 1000; // km; above this the camera cannot resolve a target
-const STORAGE = 4; // images
 const MAX_REQUESTS = 6;
 const SPAWN_EVERY = 4 * 3600;
-
-type Request = {
-  name: string;
-  lon: number;
-  lat: number;
-  payout: number; // thousands of dollars
-  deadline: number; // sim time
-  capturedAt: number | null; // sim time the image was taken; it is on board from then on
-};
 const requests: Request[] = [];
 const messages: string[] = [];
 let nextSpawn = SPAWN_EVERY;
@@ -211,35 +176,6 @@ function say(text: string) {
   messages.length = Math.min(messages.length, 4);
 }
 
-/** Angular radius of the strip of ground the camera sees. */
-function swathAngle(alt = orbit.altitude) {
-  return (alt * Math.tan(CAMERA_HALF_ANGLE)) / RE;
-}
-
-// Short-lived flashes on the map, timed in real seconds.
-type Effect = { lon: number; lat: number; text: string; color: string; start: number };
-const effects: Effect[] = [];
-function flash(lon: number, lat: number, text: string, color: string) {
-  effects.push({ lon, lat, text, color, start: performance.now() });
-}
-
-// Where the satellite has actually been, for the dim trail behind it.
-const trail: number[][] = [];
-let lastTrail = -Infinity;
-
-const DOWNLINK_TIME = 120; // seconds of contact to send one image down
-let money = 0; // thousands of dollars
-let downlinkTimer = 0;
-
-/** What an image is worth now: it loses 5% per hour on board, down to 30%. */
-function valueNow(r: Request) {
-  if (r.capturedAt === null) return r.payout;
-  const hours = (simTime - r.capturedAt) / 3600;
-  return Math.round(r.payout * Math.max(0.3, 1 - 0.05 * hours));
-}
-
-const onBoard = () => requests.filter((r) => r.capturedAt !== null);
-
 function spawnRequest() {
   const free = CITIES.filter(([name]) => !requests.some((r) => r.name === name));
   const [name, lat, lon] = free[Math.floor(Math.random() * free.length)];
@@ -248,75 +184,136 @@ function spawnRequest() {
     lon,
     lat,
     payout: 20 + 5 * Math.floor(Math.random() * 9),
-    deadline: simTime + (2 + 2 * Math.random()) * 86400,
-    capturedAt: null,
+    deadline: simTime + (2 + 2 * Math.random()) * DAY,
+    sat: null,
+    capturedAt: 0,
+    sharp: 1,
+    angle: 1,
   });
 }
 for (let i = 0; i < 4; i++) spawnRequest();
 
+function removeRequest(r: Request) {
+  requests.splice(requests.indexOf(r), 1);
+  for (const s of sats) s.lastDist.delete(r);
+}
+
+/** Share of its value an image keeps: it loses 5% per hour on board, down to 30%. */
+function freshness(r: Request) {
+  return Math.max(0.3, 1 - (0.05 * (simTime - r.capturedAt)) / 3600);
+}
+
+/** What a request pays if delivered right now. */
+function valueNow(r: Request) {
+  return r.sat ? Math.round(r.payout * r.sharp * r.angle * freshness(r)) : r.payout;
+}
+
+function inContact(o: Orbit, ahead: number) {
+  const [lon, lat] = groundPoint(o, ahead);
+  return stations.some((s) => angleBetween(lon, lat, s.lon, s.lat) <= viewAngle(o.altitude));
+}
+
+function launch() {
+  const cost = launchCost(plan.altitude, plan.inclination);
+  if (money < cost) return;
+  money -= cost;
+  const sat: Sat = {
+    ...planOrbit(),
+    name: `Sat ${++satCount}`,
+    launchedAt: simTime,
+    cost,
+    downlinkTimer: 0,
+    lastDist: new Map(),
+    trail: [],
+    lastTrail: -Infinity,
+    stats: { images: 0, earned: 0, list: 0, sharp: 0, angle: 0, fresh: 0 },
+  };
+  sats.push(sat);
+  selected = sat;
+  planning = false;
+  say(`Launched ${sat.name} to ${km(sat.altitude)}, ${sat.inclination}°`);
+  flash(LAUNCH_LON, 0, "Launch", PLAN_COLOR);
+}
+
 // ---------- Simulation step ----------
 
 function tick(dt: number) {
-  const before = orbit.u;
-  advance(dt);
-  const crossing = Math.floor(orbit.u / Math.PI);
-  if (uploaded && crossing > Math.floor(before / Math.PI)) {
-    // Burn at the equator crossing, where a change of inclination does not move the satellite.
-    const sinceCrossing = (orbit.u - crossing * Math.PI) / meanMotion(orbit.altitude);
-    orbit.altitude = uploaded.altitude;
-    orbit.inclination = uploaded.inclination;
-    orbit.u = crossing * Math.PI + meanMotion(orbit.altitude) * sinceCrossing;
-    uploaded = null;
-    pendingBurn = null;
-    say(`Burn done: now at ${km(orbit.altitude)}, ${orbit.inclination}°`);
-    const [bx, by] = groundPoint(0, null);
-    flash(bx, by, "Burn", "#ffc85a");
-  }
-  syncUpload();
-  if (simTime - lastTrail >= 10) {
-    trail.push(groundPoint(0, null));
-    if (trail.length > 570) trail.shift();
-    lastTrail = simTime;
-  }
+  earthAngle += EARTH_RATE * dt;
+  simTime += dt;
 
   if (simTime >= nextSpawn) {
     if (requests.length < MAX_REQUESTS) spawnRequest();
     nextSpawn = simTime + SPAWN_EVERY;
   }
 
-  const [lon, lat] = groundPoint(0, null);
-  if (orbit.altitude <= CAMERA_MAX_ALT) {
+  for (const sat of [...sats]) {
+    sat.u += meanMotion(sat.altitude) * dt;
+    sat.node += nodeRate(sat.altitude, sat.inclination) * dt;
+    const [lon, lat] = groundPoint(sat, 0);
+    if (simTime - sat.lastTrail >= 10) {
+      sat.trail.push([lon, lat]);
+      if (sat.trail.length > 400) sat.trail.shift();
+      sat.lastTrail = simTime;
+    }
+
+    // The camera takes each open request at its closest approach, if that is within reach.
+    const reach = reachAngle(sat.altitude);
+    const stored = requests.filter((r) => r.sat === sat);
     for (const r of requests) {
-      if (r.capturedAt !== null || onBoard().length >= STORAGE) continue;
-      if (angleBetween(lon, lat, r.lon, r.lat) <= swathAngle()) {
-        r.capturedAt = simTime;
-        say(`Imaged ${r.name}`);
-        flash(r.lon, r.lat, "Imaged", "#6fb6ff");
+      if (r.sat) continue;
+      const d = angleBetween(lon, lat, r.lon, r.lat);
+      const prev = sat.lastDist.get(r);
+      sat.lastDist.set(r, d);
+      if (prev === undefined || prev > reach || d <= prev || stored.length >= STORAGE) continue;
+      r.sat = sat;
+      r.capturedAt = simTime;
+      r.sharp = sharpness(sat.altitude);
+      r.angle = 1 - (1 - EDGE_PAY) * (prev / reach);
+      stored.push(r);
+      say(`${sat.name} imaged ${r.name}`);
+      flash(r.lon, r.lat, "Imaged", "#6fb6ff");
+    }
+
+    // In contact, the oldest image goes down first.
+    if (stored.length > 0 && inContact(sat, 0)) {
+      sat.downlinkTimer += dt;
+      if (sat.downlinkTimer >= DOWNLINK_TIME) {
+        sat.downlinkTimer = 0;
+        const r = stored.sort((a, b) => a.capturedAt - b.capturedAt)[0];
+        const pay = valueNow(r);
+        money += pay;
+        const st = sat.stats;
+        st.images++;
+        st.earned += pay;
+        st.list += r.payout;
+        st.sharp += r.sharp;
+        st.angle += r.angle;
+        st.fresh += freshness(r);
+        say(`Delivered ${r.name}, +${dollars(pay)}`);
+        const to = stations.find(
+          (s) => angleBetween(lon, lat, s.lon, s.lat) <= viewAngle(sat.altitude),
+        );
+        if (to) flash(to.lon, to.lat, `+${dollars(pay)}`, "#5fe08a");
+        moneyEl.animate([{ transform: "scale(1.6)" }, { transform: "scale(1)" }], 600);
+        removeRequest(r);
       }
+    } else {
+      sat.downlinkTimer = 0;
+    }
+
+    if (simTime - sat.launchedAt >= lifeOf(sat.altitude)) {
+      sats.splice(sats.indexOf(sat), 1);
+      for (const r of requests) if (r.sat === sat) r.sat = null;
+      if (selected === sat) selected = sats[sats.length - 1] ?? null;
+      say(`${sat.name} reached the end of its life`);
+      flash(lon, lat, `${sat.name} lost`, "#ff7a6b");
     }
   }
 
-  const waiting = onBoard().sort((a, b) => a.capturedAt! - b.capturedAt!);
-  if (inContact(0, null) && waiting.length > 0) {
-    downlinkTimer += dt;
-    if (downlinkTimer >= DOWNLINK_TIME) {
-      downlinkTimer = 0;
-      const r = waiting[0];
-      money += valueNow(r);
-      say(`Delivered ${r.name}, +$${valueNow(r)}k`);
-      const to = stations.find((s) => angleBetween(lon, lat, s.lon, s.lat) <= viewAngle());
-      if (to) flash(to.lon, to.lat, `+$${valueNow(r)}k`, "#5fe08a");
-      moneyEl.animate([{ transform: "scale(1.6)" }, { transform: "scale(1)" }], 600);
-      requests.splice(requests.indexOf(r), 1);
-    }
-  } else {
-    downlinkTimer = 0;
-  }
-
-  for (let i = requests.length - 1; i >= 0; i--) {
-    if (simTime > requests[i].deadline) {
-      say(`Request for ${requests[i].name} expired`);
-      requests.splice(i, 1);
+  for (const r of [...requests]) {
+    if (simTime > r.deadline) {
+      say(`Request for ${r.name} expired`);
+      removeRequest(r);
     }
   }
 }
@@ -330,39 +327,73 @@ function simulate(total: number) {
   }
 }
 
-const FORECAST_STEP = 20;
-const FORECAST_SPAN = 2 * 86400;
+// ---------- Predictions ----------
 
-/** Seconds until the camera next sees each open request, or null if not within two days. */
-function flyovers(burn: Burn): Map<Request, number | null> {
-  const result = new Map<Request, number | null>();
-  const open = requests.filter((r) => r.capturedAt === null);
-  for (const r of open) result.set(r, null);
-  let left = open.length;
-  for (let t = 0; t <= FORECAST_SPAN && left > 0; t += FORECAST_STEP) {
-    const [lon, lat, alt] = groundPoint(t, burn);
-    if (alt > CAMERA_MAX_ALT) continue;
+/** The moment between t0 and t1 where contact starts or ends, found by bisection. */
+function contactEdge(o: Orbit, t0: number, t1: number) {
+  const atStart = inContact(o, t0);
+  for (let i = 0; i < 16; i++) {
+    const mid = (t0 + t1) / 2;
+    if (inContact(o, mid) === atStart) t0 = mid;
+    else t1 = mid;
+  }
+  return (t0 + t1) / 2;
+}
+
+const PASS_STEP = 20;
+
+/** Contact windows in the next 24 hours, as [start, end] in seconds from now. */
+function upcomingPasses(o: Orbit): [number, number][] {
+  const passes: [number, number][] = [];
+  let start: number | null = null;
+  for (let t = 0; t <= DAY; t += PASS_STEP) {
+    const c = inContact(o, t);
+    if (c && start === null) start = t === 0 ? 0 : contactEdge(o, t - PASS_STEP, t);
+    if (!c && start !== null) {
+      passes.push([start, contactEdge(o, t - PASS_STEP, t)]);
+      start = null;
+    }
+  }
+  if (start !== null) passes.push([start, DAY]);
+  return passes;
+}
+
+const FORECAST_STEP = 30;
+const FORECAST_SPAN = 2 * DAY;
+
+/** Seconds until this orbit's camera can next reach each open request, within two days. */
+function flyovers(o: Orbit): Map<Request, number> {
+  const result = new Map<Request, number>();
+  const open = requests.filter((r) => !r.sat);
+  const reach = reachAngle(o.altitude);
+  for (let t = 0; t <= FORECAST_SPAN && result.size < open.length; t += FORECAST_STEP) {
+    const [lon, lat] = groundPoint(o, t);
     for (const r of open) {
-      if (result.get(r) === null && angleBetween(lon, lat, r.lon, r.lat) <= swathAngle(alt)) {
-        result.set(r, t);
-        left--;
-      }
+      if (!result.has(r) && angleBetween(lon, lat, r.lon, r.lat) <= reach) result.set(r, t);
     }
   }
   return result;
 }
-let forecast = new Map<Request, number | null>();
-/** The same forecast for the plan that has not been sent yet, when there is one. */
-let planForecast: Map<Request, number | null> | null = null;
-let previewBurn: Burn = null;
-let passes: [number, number][] = [];
 
-/** The burn that the unsent plan would lead to: sent at the next pass, done at the equator. */
-function planBurn(): Burn {
-  if (sameOrbit(planned, uploaded ?? orbit)) return null;
-  const sentAt = passes.length > 0 && passes[0][0] === 0 ? 0 : passes.find(([a]) => a > 0)?.[0];
-  if (sentAt === undefined) return null;
-  return { at: timeToNode(sentAt), ...planned };
+// Refreshed a few times a second, since they are the costly part of a frame.
+let fleetForecast = new Map<Request, { t: number; sat: Sat }>();
+let planForecast = new Map<Request, number>();
+let planPasses: [number, number][] = [];
+let passes: [number, number][] = [];
+let lastForecast = -Infinity;
+
+function refreshForecasts() {
+  fleetForecast = new Map();
+  for (const sat of sats) {
+    for (const [r, t] of flyovers(sat)) {
+      const best = fleetForecast.get(r);
+      if (!best || t < best.t) fleetForecast.set(r, { t, sat });
+    }
+  }
+  if (planning) {
+    planForecast = flyovers(planOrbit());
+    planPasses = upcomingPasses(planOrbit());
+  }
 }
 
 // ---------- Map ----------
@@ -437,6 +468,13 @@ function drawLand(dpr: number) {
   }
   g.fill();
   g.stroke();
+
+  // Every place a request can come from.
+  g.fillStyle = "rgba(255, 200, 90, 0.45)";
+  for (const [, lat, lon] of CITIES) {
+    const [x, y] = px(lon, lat);
+    g.fillRect(x - 1.5, y - 1.5, 3, 3);
+  }
 }
 
 /** Stroke a lon/lat line, breaking it where it wraps around the map edge. */
@@ -452,19 +490,117 @@ function strokeLine(points: number[][]) {
   ctx.stroke();
 }
 
+function track(o: Orbit, from: number, to: number, step: number) {
+  const points: number[][] = [];
+  for (let t = from; t <= to; t += step) points.push(groundPoint(o, t));
+  return points;
+}
+
+// Short-lived flashes on the map, timed in real seconds.
+type Effect = { lon: number; lat: number; text: string; color: string; start: number };
+const effects: Effect[] = [];
+function flash(lon: number, lat: number, text: string, color: string) {
+  effects.push({ lon, lat, text, color, start: performance.now() });
+}
+
 const CONTACT_COLOR = "#5fe08a";
 const PLAN_COLOR = "#c9a0ff";
-const FUTURE_ORBITS = 3;
-const SAMPLES_PER_ORBIT = 240;
+const TRACK_COLOR = "rgba(255, 200, 90, 0.8)";
 
-function track(fromOrbits: number, toOrbits: number) {
-  const period = (2 * Math.PI) / meanMotion(orbit.altitude);
-  const points: number[][] = [];
-  const steps = Math.round((toOrbits - fromOrbits) * SAMPLES_PER_ORBIT);
-  for (let i = 0; i <= steps; i++) {
-    points.push(groundPoint((fromOrbits + (toOrbits - fromOrbits) * (i / steps)) * period));
+function drawPlan() {
+  const o = planOrbit();
+  const period = periodOf(o.altitude);
+
+  // Latitudes this orbit's camera never reaches.
+  const top = maxLatitude(o.altitude, o.inclination);
+  if (top < 90) {
+    ctx.fillStyle = "rgba(0, 0, 0, 0.5)";
+    const [, yN] = px(0, top);
+    const [, yS] = px(0, -top);
+    ctx.fillRect(view.x, view.y, view.w, yN - view.y);
+    ctx.fillRect(view.x, yS, view.w, view.y + view.h - yS);
+    ctx.fillStyle = PLAN_COLOR;
+    ctx.font = "11px system-ui, sans-serif";
+    ctx.fillText("Out of this orbit's reach", view.x + 8, yN - 6);
   }
-  return points;
+
+  // Ground within the camera's reach over the next day.
+  ctx.strokeStyle = "rgba(201, 160, 255, 0.13)";
+  ctx.lineWidth = Math.max(2, ((2 * reachAngle(o.altitude)) / DEG) * (view.h / 180));
+  strokeLine(track(o, 0, DAY, period / 120));
+
+  ctx.strokeStyle = PLAN_COLOR;
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([6, 5]);
+  strokeLine(track(o, 0, 2 * period, period / 240));
+  ctx.setLineDash([]);
+  const [x, y] = px(LAUNCH_LON, 0);
+  ctx.fillStyle = PLAN_COLOR;
+  ctx.beginPath();
+  ctx.arc(x, y, 4, 0, 2 * Math.PI);
+  ctx.fill();
+  ctx.fillText("enters orbit here", x + 8, y - 6);
+}
+
+function drawSat(sat: Sat) {
+  const isSel = sat === selected;
+  const period = periodOf(sat.altitude);
+  const [lon, lat] = groundPoint(sat, 0);
+  const [x, y] = px(lon, lat);
+
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = "rgba(255, 200, 90, 0.25)";
+  strokeLine(sat.trail);
+  ctx.strokeStyle = isSel ? TRACK_COLOR : "rgba(255, 200, 90, 0.35)";
+  const ahead = (isSel ? 3 : 1) * period;
+  strokeLine(track(sat, 0, ahead, period / 240));
+
+  if (isSel) {
+    // Parts of the coming track where a station can see the satellite.
+    const step = period / 240;
+    let run: number[][] = [];
+    let before = false;
+    ctx.strokeStyle = CONTACT_COLOR;
+    ctx.lineWidth = 3;
+    for (let t = 0; t <= ahead; t += step) {
+      const c = inContact(sat, t);
+      if (t > 0 && c !== before) run.push(groundPoint(sat, contactEdge(sat, t - step, t)));
+      if (c) run.push(groundPoint(sat, t));
+      if (run.length && (!c || t + step > ahead)) {
+        strokeLine(run);
+        run = [];
+      }
+      before = c;
+    }
+  }
+
+  const contact = inContact(sat, 0);
+  ctx.lineWidth = 1;
+  if (isSel) {
+    ctx.strokeStyle = contact ? CONTACT_COLOR : "rgba(120, 190, 255, 0.7)";
+    strokeLine(circle(lon, lat, viewAngle(sat.altitude)));
+  }
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.8)";
+  strokeLine(circle(lon, lat, reachAngle(sat.altitude)));
+
+  ctx.strokeStyle = CONTACT_COLOR;
+  ctx.setLineDash([4, 4]);
+  for (const s of stations) {
+    if (angleBetween(lon, lat, s.lon, s.lat) > viewAngle(sat.altitude)) continue;
+    if (Math.abs(lon - s.lon) > 180) continue;
+    ctx.beginPath();
+    ctx.moveTo(...px(s.lon, s.lat));
+    ctx.lineTo(x, y);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+
+  ctx.fillStyle = "#fff";
+  ctx.beginPath();
+  ctx.arc(x, y, isSel ? 4.5 : 3, 0, 2 * Math.PI);
+  ctx.fill();
+  ctx.font = "11px system-ui, sans-serif";
+  ctx.fillText(sat.name, x + 8, y - 6);
 }
 
 function draw() {
@@ -479,85 +615,18 @@ function draw() {
   ctx.rect(view.x, view.y, view.w, view.h);
   ctx.clip();
 
-  ctx.lineWidth = 1.5;
-  ctx.strokeStyle = "rgba(255, 200, 90, 0.25)";
-  strokeLine(trail);
-  ctx.strokeStyle = "rgba(255, 200, 90, 0.8)";
-  strokeLine(track(0, FUTURE_ORBITS));
-
-  // The unsent plan: where the satellite would go after the burn.
-  if (previewBurn) {
-    const newPeriod = (2 * Math.PI) / meanMotion(previewBurn.altitude);
-    const preview: number[][] = [];
-    for (let i = 0; i <= FUTURE_ORBITS * SAMPLES_PER_ORBIT; i++) {
-      preview.push(groundPoint(previewBurn.at + (i / SAMPLES_PER_ORBIT) * newPeriod, previewBurn));
-    }
-    ctx.strokeStyle = PLAN_COLOR;
-    ctx.setLineDash([6, 5]);
-    strokeLine(preview);
-    ctx.setLineDash([]);
-  }
-  for (const [burn, color] of [
-    [pendingBurn, "#ffc85a"],
-    [previewBurn, PLAN_COLOR],
-  ] as const) {
-    if (!burn) continue;
-    const [bx, by] = px(...(groundPoint(burn.at, burn).slice(0, 2) as [number, number]));
-    ctx.strokeStyle = color;
-    ctx.fillStyle = color;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(bx - 5, by - 5);
-    ctx.lineTo(bx + 5, by + 5);
-    ctx.moveTo(bx + 5, by - 5);
-    ctx.lineTo(bx - 5, by + 5);
-    ctx.stroke();
-    ctx.font = "11px system-ui, sans-serif";
-    ctx.fillText("burn", bx + 8, by - 6);
-  }
-
-  // Parts of the coming track where the station can see the satellite.
-  const period = (2 * Math.PI) / meanMotion(orbit.altitude);
-  const steps = FUTURE_ORBITS * SAMPLES_PER_ORBIT;
-  let run: number[][] = [];
-  ctx.strokeStyle = CONTACT_COLOR;
-  ctx.lineWidth = 3;
-  let before = false;
-  for (let i = 0; i <= steps; i++) {
-    const t = (i / steps) * FUTURE_ORBITS * period;
-    const prevT = ((i - 1) / steps) * FUTURE_ORBITS * period;
-    const c = inContact(t);
-    if (i > 0 && c !== before) run.push(groundPoint(contactEdge(prevT, t)));
-    if (c) run.push(groundPoint(t));
-    if (run.length && (!c || i === steps)) {
-      strokeLine(run);
-      run = [];
-    }
-    before = c;
-  }
-
-  const [lon, lat] = groundPoint(0);
-  const contact = inContact(0);
-  ctx.strokeStyle = contact ? CONTACT_COLOR : "rgba(120, 190, 255, 0.7)";
-  ctx.lineWidth = 1;
-  strokeLine(footprint(lon, lat));
-
-  if (orbit.altitude <= CAMERA_MAX_ALT) {
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.8)";
-    strokeLine(footprint(lon, lat, swathAngle()));
-  }
+  if (planning) drawPlan();
+  for (const sat of sats) drawSat(sat);
 
   ctx.font = "11px system-ui, sans-serif";
   for (const r of requests) {
     const [rx, ry] = px(r.lon, r.lat);
-    const taken = r.capturedAt !== null;
-    const next = forecast.get(r);
-    const reachable = next != null && simTime + next <= r.deadline;
-    const color = taken ? "#6fb6ff" : reachable ? "#ffc85a" : "#b0763a";
+    const next = fleetForecast.get(r);
+    const reachable = next !== undefined && simTime + next.t <= r.deadline;
+    const color = r.sat ? "#6fb6ff" : reachable ? "#ffc85a" : "#b0763a";
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
     ctx.lineWidth = 1.5;
-    // A small diamond: the city is a point, not an area.
     ctx.beginPath();
     ctx.moveTo(rx, ry - 5);
     ctx.lineTo(rx + 5, ry);
@@ -565,25 +634,15 @@ function draw() {
     ctx.lineTo(rx - 5, ry);
     ctx.closePath();
     ctx.stroke();
-    if (taken) ctx.fill();
+    if (r.sat) ctx.fill();
     ctx.fillText(r.name, rx + 9, ry + 4);
   }
-  ctx.lineWidth = 1;
-  ctx.strokeStyle = contact ? CONTACT_COLOR : "rgba(120, 190, 255, 0.7)";
 
-  const [x, y] = px(lon, lat);
   for (const s of stations) {
     const [sx, sy] = px(s.lon, s.lat);
-    const linked = angleBetween(lon, lat, s.lon, s.lat) <= viewAngle();
-    ctx.strokeStyle = CONTACT_COLOR;
-    if (linked && Math.abs(lon - s.lon) < 180) {
-      ctx.setLineDash([4, 4]);
-      ctx.beginPath();
-      ctx.moveTo(sx, sy);
-      ctx.lineTo(x, y);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
+    const linked = sats.some(
+      (sat) => angleBetween(...groundPoint(sat, 0), s.lon, s.lat) <= viewAngle(sat.altitude),
+    );
     ctx.fillStyle = linked ? CONTACT_COLOR : "#8fa3bd";
     ctx.beginPath();
     ctx.moveTo(sx, sy - 7);
@@ -592,11 +651,6 @@ function draw() {
     ctx.closePath();
     ctx.fill();
   }
-
-  ctx.fillStyle = "#fff";
-  ctx.beginPath();
-  ctx.arc(x, y, 4, 0, 2 * Math.PI);
-  ctx.fill();
 
   const nowMs = performance.now();
   ctx.font = "bold 14px system-ui, sans-serif";
@@ -658,38 +712,53 @@ function updateSpeedButtons() {
   speedButtons.forEach((b, i) => b.classList.toggle("active", !paused && SPEEDS[i] === speed));
 }
 
-window.addEventListener("keydown", (e) => {
-  if (e.code === "Space") {
-    e.preventDefault();
-    setPaused(!paused);
-  }
-  const n = Number(e.key);
-  if (n >= 1 && n <= SPEEDS.length) setSpeed(SPEEDS[n - 1]);
-});
+// ---------- Controls ----------
 
-// ---------- Orbit controls and readouts ----------
-
-const altInput = document.querySelector<HTMLInputElement>("#alt")!;
-const incInput = document.querySelector<HTMLInputElement>("#inc")!;
-const altValue = document.querySelector<HTMLElement>("#alt-value")!;
-const incValue = document.querySelector<HTMLElement>("#inc-value")!;
-const readout = document.querySelector<HTMLTableElement>("#readout")!;
-const clock = document.querySelector<HTMLElement>("#clock")!;
+const $ = <T extends HTMLElement>(id: string) => document.querySelector<T>(`#${id}`)!;
+const altInput = $<HTMLInputElement>("alt");
+const incInput = $<HTMLInputElement>("inc");
+const moneyEl = $("money");
+const planLaunch = $<HTMLButtonElement>("plan-launch");
+const launchGo = $<HTMLButtonElement>("launch-go");
+const launchCancel = $<HTMLButtonElement>("launch-cancel");
+const skipButton = $<HTMLButtonElement>("skip");
+const buyButton = $<HTMLButtonElement>("buy");
+const fleetList = $("fleet-list");
 
 // The altitude slider is logarithmic, so low orbits get most of its travel.
 const sliderToAlt = (s: number) => ALT_MIN * (ALT_MAX / ALT_MIN) ** (s / 1000);
 const altToSlider = (alt: number) => (1000 * Math.log(alt / ALT_MIN)) / Math.log(ALT_MAX / ALT_MIN);
-
-altInput.value = String(altToSlider(orbit.altitude));
-incInput.value = String(orbit.inclination);
+altInput.value = String(altToSlider(plan.altitude));
+incInput.value = String(plan.inclination);
 altInput.oninput = () => {
   const alt = sliderToAlt(Number(altInput.value));
-  planned.altitude = alt < 2000 ? Math.round(alt / 10) * 10 : Math.round(alt / 100) * 100;
+  plan.altitude = alt < 2000 ? Math.round(alt / 10) * 10 : Math.round(alt / 100) * 100;
+  lastForecast = -Infinity;
 };
 incInput.oninput = () => {
-  planned.inclination = Number(incInput.value);
+  plan.inclination = Number(incInput.value);
+  lastForecast = -Infinity;
 };
 
+function setPlanning(p: boolean) {
+  planning = p;
+  lastForecast = -Infinity;
+}
+planLaunch.onclick = () => setPlanning(true);
+launchCancel.onclick = () => setPlanning(false);
+launchGo.onclick = launch;
+
+// The list is redrawn often, so select on press instead of on a full click.
+fleetList.addEventListener("pointerdown", (e) => {
+  const row = (e.target as HTMLElement).closest<HTMLElement>("[data-i]");
+  if (row) selected = sats[Number(row.dataset.i)] ?? selected;
+});
+
+function setPlacing(p: boolean) {
+  placing = p;
+  canvas.style.cursor = p ? "crosshair" : "";
+}
+buyButton.onclick = () => setPlacing(!placing);
 canvas.addEventListener("click", (e) => {
   const lon = ((e.clientX - view.x) / view.w) * 360 - 180;
   const lat = 90 - ((e.clientY - view.y) / view.h) * 180;
@@ -697,142 +766,194 @@ canvas.addEventListener("click", (e) => {
   money -= stationPrice();
   stations.push({ lon, lat });
   say("Built a ground station");
+  flash(lon, lat, "Station built", CONTACT_COLOR);
   setPlacing(false);
+  lastForecast = -Infinity;
 });
 
-const buyButton = document.querySelector<HTMLButtonElement>("#buy")!;
-function setPlacing(p: boolean) {
-  placing = p;
-  canvas.style.cursor = p ? "crosshair" : "";
-}
-buyButton.onclick = () => setPlacing(!placing);
-window.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") setPlacing(false);
-});
-
-const planStatus = document.querySelector<HTMLElement>("#plan-status")!;
-const clearPlan = document.querySelector<HTMLButtonElement>("#clear-plan")!;
-clearPlan.onclick = () => {
-  Object.assign(planned, {
-    altitude: (uploaded ?? orbit).altitude,
-    inclination: (uploaded ?? orbit).inclination,
-  });
-  altInput.value = String(altToSlider(planned.altitude));
-  incInput.value = String(planned.inclination);
-};
-
-const contactEl = document.querySelector<HTMLElement>("#contact")!;
-const timelineEl = document.querySelector<HTMLElement>("#timeline")!;
-const passSummary = document.querySelector<HTMLElement>("#pass-summary")!;
-const skipButton = document.querySelector<HTMLButtonElement>("#skip")!;
 let nextContactIn: number | null = null;
 function skipToContact() {
   if (nextContactIn) simulate(nextContactIn + PASS_STEP);
 }
 skipButton.onclick = skipToContact;
+
 window.addEventListener("keydown", (e) => {
+  if (e.code === "Space") {
+    e.preventDefault();
+    setPaused(!paused);
+  }
+  const n = Number(e.key);
+  if (n >= 1 && n <= SPEEDS.length) setSpeed(SPEEDS[n - 1]);
   if (e.key === "n") skipToContact();
+  if (e.key === "Escape") setPlacing(false);
 });
 // Keep keyboard shortcuts working after using a slider or button.
 document.addEventListener("pointerup", () => (document.activeElement as HTMLElement | null)?.blur());
 
-const moneyEl = document.querySelector<HTMLElement>("#money")!;
-const storageEl = document.querySelector<HTMLElement>("#storage")!;
-const requestList = document.querySelector<HTMLElement>("#request-list")!;
-const messagesEl = document.querySelector<HTMLElement>("#messages")!;
+// ---------- Text ----------
 
 const km = (n: number) => `${Math.round(n).toLocaleString("en-US")} km`;
+const dollars = (k: number) =>
+  Math.abs(k) >= 1000 ? `$${(k / 1000).toFixed(2)}M` : `$${Math.round(k)}k`;
+const percent = (x: number) => `${Math.round(x * 100)}%`;
 
 function formatDuration(seconds: number) {
-  if (seconds >= 86400) {
-    return `${Math.floor(seconds / 86400)} d ${String(Math.floor((seconds % 86400) / 3600)).padStart(2, "0")} h`;
+  if (seconds >= DAY) {
+    return `${Math.floor(seconds / DAY)} d ${String(Math.floor((seconds % DAY) / 3600)).padStart(2, "0")} h`;
   }
   const h = Math.floor(seconds / 3600);
   const m = Math.floor((seconds % 3600) / 60);
   return h > 0 ? `${h} h ${String(m).padStart(2, "0")} min` : `${m} min`;
 }
 
+/** Only touch the page when the text changes, so buttons and rows stay clickable. */
+const shown = new Map<HTMLElement, string>();
+function setHTML(el: HTMLElement, html: string) {
+  if (shown.get(el) === html) return;
+  shown.set(el, html);
+  el.innerHTML = html;
+}
+
+function passSummary(list: [number, number][]) {
+  const total = list.reduce((sum, [a, b]) => sum + (b - a), 0);
+  return `${list.length} passes, ${formatDuration(total)}`;
+}
+
+function describeFlyover(r: Request, t: number | undefined) {
+  if (t === undefined) return "no flyover in 2 days";
+  if (simTime + t > r.deadline) return "flyover is too late";
+  return `flyover in ${formatDuration(t)}`;
+}
+
 function updateText() {
-  const days = Math.floor(simTime / 86400);
-  const rest = new Date((simTime % 86400) * 1000).toISOString().slice(11, 19);
-  clock.textContent = `Day ${days + 1}, ${rest}`;
-  if (placing && money < stationPrice()) setPlacing(false);
-  buyButton.disabled = money < stationPrice();
-  buyButton.textContent = placing
-    ? "Click the map to place it (Esc cancels)"
-    : `Buy a ground station ($${stationPrice()}k)`;
-  buyButton.classList.toggle("active", placing);
-  moneyEl.textContent = `$${money.toLocaleString("en-US")}k`;
+  const days = Math.floor(simTime / DAY);
+  const rest = new Date((simTime % DAY) * 1000).toISOString().slice(11, 19);
+  $("clock").textContent = `Day ${days + 1}, ${rest}`;
+  moneyEl.textContent = dollars(money);
 
-  altValue.textContent = km(planned.altitude);
-  incValue.textContent = `${planned.inclination}°`;
-  altValue.classList.toggle("pending", planned.altitude !== orbit.altitude);
-  incValue.classList.toggle("pending", planned.inclination !== orbit.inclination);
+  // Requests
+  setHTML(
+    $("request-list"),
+    requests
+      .map((r) => {
+        const next = fleetForecast.get(r);
+        const ok = next !== undefined && simTime + next.t <= r.deadline;
+        const status = r.sat
+          ? `On ${r.sat.name}, losing value`
+          : sats.length === 0
+            ? "No satellite yet"
+            : next
+              ? `${next.sat.name}: ${describeFlyover(r, next.t)}`
+              : "Not reached within 2 days";
+        const planLine =
+          planning && !r.sat
+            ? `<span class="plan"><em>Plan: ${describeFlyover(r, planForecast.get(r))}</em></span>`
+            : "";
+        return `<li class="${r.sat ? "taken" : ok ? "" : "miss"}">
+          <span><b>${r.name}</b><b>${dollars(valueNow(r))}</b></span>
+          <span><em>${status}</em><em>due in ${formatDuration(r.deadline - simTime)}</em></span>${planLine}</li>`;
+      })
+      .join(""),
+  );
+  setHTML($("messages"), messages.map((m) => `<li>${m}</li>`).join(""));
 
-  const unsent = !sameOrbit(planned, uploaded ?? orbit);
-  clearPlan.disabled = !unsent;
-  planStatus.className = unsent ? "plan" : uploaded ? "pending" : "";
-  planStatus.textContent = previewBurn
-    ? `Plan not sent yet. Burn would be in ${formatDuration(previewBurn.at)}, at the first equator crossing after the next pass`
-    : unsent
-      ? "Plan not sent yet, and there is no pass in the next 24 hours"
-      : uploaded && pendingBurn
-        ? `Plan sent. Burn at the equator in ${formatDuration(pendingBurn.at)}`
-        : "Drag the sliders to plan a new orbit";
+  // Satellites
+  setHTML(
+    fleetList,
+    sats.length === 0
+      ? `<li class="empty">Nothing in orbit. Choose an orbit below and launch your first satellite.</li>`
+      : sats
+          .map((sat, i) => {
+            const life = lifeOf(sat.altitude);
+            const age = simTime - sat.launchedAt;
+            const left = life - age;
+            const st = sat.stats;
+            const stored = requests.filter((r) => r.sat === sat).length;
+            const record =
+              st.images === 0
+                ? "<span><em>No images delivered yet</em></span>"
+                : `<span><em>${st.images} images, ${dollars(st.earned)}</em><em>${dollars(st.earned / Math.max(age / DAY, 0.5))} per day</em></span>
+                   <span><em>Paid ${percent(st.earned / st.list)} of list price: sharpness ${percent(st.sharp / st.images)}, angle ${percent(st.angle / st.images)}, wait ${percent(st.fresh / st.images)}</em></span>`;
+            return `<li data-i="${i}" class="${sat === selected ? "sel" : ""}">
+              <span><b>${sat.name}</b><b>${km(sat.altitude)}, ${sat.inclination}°</b></span>
+              <div class="life"><i class="${left < 0.2 * life ? "low" : ""}" style="width:${(100 * left) / life}%"></i></div>
+              <span><em>${formatDuration(left)} of life left</em><em>${stored} of ${STORAGE} stored</em></span>
+              ${record}
+              <span><em>Cost ${dollars(sat.cost)}</em><em>${st.earned >= sat.cost ? "paid back" : `${dollars(sat.cost - st.earned)} to pay back`}</em></span>
+            </li>`;
+          })
+          .join(""),
+  );
+
+  // Launch plan
+  $("launch").style.display = planning ? "" : "none";
+  planLaunch.style.display = planning ? "none" : "";
+  launchCancel.style.display = sats.length > 0 ? "" : "none";
+  if (planning) {
+    const { altitude: alt, inclination: inc } = plan;
+    const cost = launchCost(alt, inc);
+    const top = maxLatitude(alt, inc);
+    const cities = CITIES.filter(([, lat]) => Math.abs(lat) <= top).length;
+    const open = requests.filter((r) => !r.sat);
+    const reached = open.filter((r) => {
+      const t = planForecast.get(r);
+      return t !== undefined && simTime + t <= r.deadline;
+    }).length;
+    const life = lifeOf(alt);
+    $("alt-value").textContent = km(alt);
+    $("inc-value").textContent = `${inc}°`;
+    const rows: [string, string][] = [
+      ["Launch cost", dollars(cost)],
+      ["Lifetime", `${formatDuration(life)}${life >= 60 * DAY ? " (hardware limit)" : " (drag)"}`],
+      ["Image sharpness", `${percent(sharpness(alt))} of list price`],
+      ["Camera reach", `${km(reachAngle(alt) * RE)} each side, edge pays ${percent(EDGE_PAY)}`],
+      ["Latitudes reached", `up to ${Math.round(top)}°, ${cities} of ${CITIES.length} cities`],
+      ["Current requests", `${reached} of ${open.length} reached in time`],
+      ["Station contact", `${passSummary(planPasses)} per day`],
+      ["Orbit period", formatDuration(periodOf(alt))],
+    ];
+    setHTML($("plan-info"), rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join(""));
+    launchGo.disabled = money < cost;
+    launchGo.textContent =
+      money < cost ? `Launch (${dollars(cost)}, not enough money)` : `Launch (${dollars(cost)})`;
+  }
+
+  // Ground stations, for the selected satellite
   const now = passes.length > 0 && passes[0][0] === 0;
   const next = passes.find(([start]) => start > 0);
   nextContactIn = now ? null : (next?.[0] ?? null);
   skipButton.disabled = nextContactIn === null;
+  const contactEl = $("contact");
   contactEl.className = now ? "on" : "";
-  contactEl.textContent = now
-    ? `In contact, ${formatDuration(passes[0][1])} left`
-    : next
-      ? `No contact. Next pass in ${formatDuration(next[0])}`
-      : "No contact in the next 24 hours";
-  const total = passes.reduce((sum, [a, b]) => sum + (b - a), 0);
-  passSummary.textContent = `${passes.length} passes, ${formatDuration(total)} of contact in the next 24 h`;
-  timelineEl.innerHTML = passes
-    .map(
-      ([a, b]) =>
-        `<i style="left:${(a / LOOKAHEAD) * 100}%;width:${Math.max(((b - a) / LOOKAHEAD) * 100, 0.6)}%"></i>`,
-    )
-    .join("");
+  contactEl.textContent = !selected
+    ? "No satellite selected"
+    : now
+      ? `${selected.name} in contact, ${formatDuration(passes[0][1])} left`
+      : next
+        ? `${selected.name}: next pass in ${formatDuration(next[0])}`
+        : `${selected.name}: no contact in the next 24 hours`;
+  $("pass-summary").textContent = selected
+    ? `${passSummary(passes)} of contact in the next 24 h`
+    : "";
+  setHTML(
+    $("timeline"),
+    passes
+      .map(
+        ([a, b]) =>
+          `<i style="left:${(a / DAY) * 100}%;width:${Math.max(((b - a) / DAY) * 100, 0.6)}%"></i>`,
+      )
+      .join(""),
+  );
 
-  const tooHigh = orbit.altitude > CAMERA_MAX_ALT;
-  storageEl.textContent = tooHigh
-    ? `Camera cannot resolve targets above ${km(CAMERA_MAX_ALT)}`
-    : `Camera sees ${km(swathAngle() * RE)} to each side. On board: ${onBoard().length} of ${STORAGE} images`;
-  storageEl.classList.toggle("pending", tooHigh || onBoard().length >= STORAGE);
-  requestList.innerHTML = requests
-    .map((r) => {
-      const describe = (next: number | null | undefined) =>
-        next == null
-          ? "no flyover in 2 days"
-          : simTime + next > r.deadline
-            ? "flyover is too late"
-            : `flyover in ${formatDuration(next)}`;
-      const next = forecast.get(r);
-      const late = next != null && simTime + next > r.deadline;
-      const status = r.capturedAt !== null ? "On board, losing value" : `Now: ${describe(next)}`;
-      const plan =
-        planForecast && r.capturedAt === null
-          ? `<span class="plan"><em>Plan: ${describe(planForecast.get(r))}</em></span>`
-          : "";
-      return `<li class="${r.capturedAt !== null ? "taken" : next != null && !late ? "" : "miss"}">
-        <span><b>${r.name}</b><b>$${valueNow(r)}k</b></span>
-        <span><em>${status}</em><em>due in ${formatDuration(r.deadline - simTime)}</em></span>${plan}</li>`;
-    })
-    .join("");
-  messagesEl.innerHTML = messages.map((m) => `<li>${m}</li>`).join("");
+  if (placing && money < stationPrice()) setPlacing(false);
+  buyButton.disabled = money < stationPrice();
+  buyButton.textContent = placing
+    ? "Click the map to place it (Esc cancels)"
+    : `Buy a ground station (${dollars(stationPrice())})`;
+  buyButton.classList.toggle("active", placing);
 
-  const period = (2 * Math.PI) / meanMotion(orbit.altitude);
-  const viewRadius = Math.acos(RE / (RE + orbit.altitude)) * RE;
-  const rows: [string, string][] = [
-    ["Now at", `${km(orbit.altitude)}, ${orbit.inclination}°`],
-    ["Period", formatDuration(period)],
-    ["Visible from within", km(viewRadius)],
-  ];
-  readout.innerHTML = rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");
+  const broke = sats.length === 0 && money < launchCost(ALT_MIN, 0);
+  $("gameover").classList.toggle("on", broke);
 }
 
 // ---------- Main loop ----------
@@ -842,12 +963,11 @@ function frame(now: number) {
   const dt = Math.min((now - last) / 1000, 0.1);
   last = now;
   if (!paused) simulate(dt * speed);
-  syncUpload();
-  pendingBurn = uploaded ? { at: timeToNode(0), ...uploaded } : null;
-  passes = upcomingPasses();
-  previewBurn = planBurn();
-  forecast = flyovers(pendingBurn);
-  planForecast = previewBurn ? flyovers(previewBurn) : null;
+  if (now - lastForecast > 200) {
+    refreshForecasts();
+    lastForecast = now;
+  }
+  passes = selected ? upcomingPasses(selected) : [];
   draw();
   updateText();
   requestAnimationFrame(frame);

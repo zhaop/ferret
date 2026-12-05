@@ -24,17 +24,23 @@ body {
   top: 0;
   left: 0;
   right: 0;
+  height: 22px;
   display: flex;
   align-items: center;
   gap: 16px;
   padding: 8px 12px;
-  background: rgba(8, 11, 18, 0.85);
+  background: #080b12;
   border-bottom: 1px solid #1c2433;
 }
 
 #clock {
   font-variant-numeric: tabular-nums;
   color: #9fb0c8;
+}
+
+#money {
+  color: #5fe08a;
+  font-variant-numeric: tabular-nums;
 }
 
 #speeds {
@@ -63,68 +69,176 @@ button.active {
   color: #fff;
 }
 
-#panel {
-  position: fixed;
-  left: 12px;
-  bottom: 12px;
-  width: 260px;
-  padding: 12px 14px;
-  background: rgba(8, 11, 18, 0.88);
-  border: 1px solid #1c2433;
-  border-radius: 8px;
+button:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
-#panel h2 {
-  margin: 12px 0 8px;
+button.wide {
+  width: 100%;
+  margin-top: 8px;
+}
+
+/* Panels sit in a sidebar, so they never cover the map. */
+#sidebar {
+  position: fixed;
+  left: 0;
+  top: 39px;
+  bottom: 0;
+  width: 310px;
+  overflow-y: auto;
+  background: #080b12;
+  border-right: 1px solid #1c2433;
+}
+
+section {
+  padding: 12px 14px;
+  border-bottom: 1px solid #1c2433;
+}
+
+h2 {
+  margin: 0 0 8px;
   font-size: 13px;
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: #9fb0c8;
 }
 
-#panel label {
-  display: block;
-  margin-bottom: 10px;
-}
-
-#panel label span {
-  display: flex;
-  justify-content: space-between;
-}
-
-#panel input[type="range"] {
-  width: 100%;
-  margin: 4px 0 0;
-}
-
-#readout {
-  width: 100%;
-  border-collapse: collapse;
-  font-variant-numeric: tabular-nums;
-}
-
-#readout td {
-  padding: 2px 0;
-  color: #9fb0c8;
-}
-
-#readout td:last-child {
-  text-align: right;
-  color: #e6e6e6;
-}
-
 .hint {
-  margin: 10px 0 0;
+  margin: 8px 0 0;
   font-size: 12px;
   color: #6f7f96;
 }
 
-#panel h2:first-child {
-  margin-top: 0;
+h2 + .hint {
+  margin: 0 0 8px;
 }
 
-.pending {
+ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+li span {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+li em {
+  font-style: normal;
+  font-size: 12px;
+  color: #8a99ad;
+}
+
+#request-list li {
+  padding: 5px 0;
+  border-top: 1px solid #1c2433;
   color: #ffc85a;
+}
+
+#request-list li.miss {
+  color: #b0763a;
+}
+
+#request-list li.taken {
+  color: #6fb6ff;
+}
+
+#request-list .plan em {
+  color: #c9a0ff;
+}
+
+#messages {
+  border-top: 1px solid #1c2433;
+  padding-top: 6px;
+  font-size: 12px;
+  color: #8a99ad;
+}
+
+#messages li:first-child {
+  color: #e6e6e6;
+}
+
+#fleet-list li {
+  padding: 6px 8px;
+  margin-bottom: 6px;
+  border: 1px solid #1c2433;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+#fleet-list li.sel {
+  border-color: #4c8fd6;
+  background: #0f1724;
+}
+
+#fleet-list li.empty {
+  cursor: default;
+  color: #8a99ad;
+  font-size: 12px;
+}
+
+.life {
+  position: relative;
+  height: 5px;
+  margin: 4px 0;
+  background: #141b28;
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.life i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: #6fb6ff;
+}
+
+.life i.low {
+  background: #ff7a6b;
+}
+
+#launch {
+  margin-top: 10px;
+  padding: 10px;
+  border: 1px solid #5a4a7a;
+  border-radius: 6px;
+}
+
+#launch label {
+  display: block;
+  margin-bottom: 10px;
+}
+
+#launch label span {
+  display: flex;
+  justify-content: space-between;
+  color: #c9a0ff;
+}
+
+input[type="range"] {
+  width: 100%;
+  margin: 4px 0 0;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+td {
+  padding: 2px 0;
+  color: #9fb0c8;
+  vertical-align: top;
+}
+
+td:last-child {
+  text-align: right;
+  color: #e6e6e6;
 }
 
 #contact {
@@ -151,134 +265,23 @@ button.active {
   background: #5fe08a;
 }
 
-#skip,
-#buy {
-  margin-top: 8px;
-  width: 100%;
-}
-
-button:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
-#requests {
+#gameover {
   position: fixed;
-  right: 12px;
-  top: 52px;
-  width: 270px;
-  padding: 12px 14px;
-  background: rgba(8, 11, 18, 0.88);
-  border: 1px solid #1c2433;
-  border-radius: 8px;
+  inset: 0;
+  display: none;
+  place-items: center;
+  background: rgba(5, 7, 11, 0.8);
+  text-align: center;
 }
 
-#requests h2 {
-  margin: 0 0 8px;
-  font-size: 13px;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: #9fb0c8;
+#gameover.on {
+  display: grid;
 }
 
-#storage {
-  margin: 0 0 8px;
-  font-size: 12px;
-  color: #9fb0c8;
+li em {
+  white-space: nowrap;
 }
 
-#requests ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-#request-list li {
-  padding: 5px 0;
-  border-top: 1px solid #1c2433;
-  color: #ffc85a;
-}
-
-#request-list li.miss {
-  color: #b0763a;
-}
-
-#request-list li.taken {
-  color: #6fb6ff;
-}
-
-#request-list span {
-  display: flex;
-  justify-content: space-between;
-  font-variant-numeric: tabular-nums;
-}
-
-#request-list em {
-  font-style: normal;
-  font-size: 12px;
-  color: #8a99ad;
-}
-
-#messages {
-  border-top: 1px solid #1c2433;
-  margin-top: 4px !important;
-  padding-top: 6px !important;
-  font-size: 12px;
-  color: #8a99ad;
-}
-
-#messages li:first-child {
-  color: #e6e6e6;
-}
-
-#money {
-  color: #5fe08a;
-  font-variant-numeric: tabular-nums;
-}
-
-#requests .hint {
-  margin: 0 0 8px;
-}
-
-/* Panels sit in a sidebar, so they never cover the map. */
-#sidebar {
-  position: fixed;
-  left: 0;
-  top: 38px;
-  bottom: 0;
-  width: 300px;
-  overflow-y: auto;
-  background: #080b12;
-  border-right: 1px solid #1c2433;
-}
-
-#panel,
-#requests {
-  position: static;
-  width: auto;
-  border: 0;
-  border-bottom: 1px solid #1c2433;
-  border-radius: 0;
-  background: none;
-}
-
-#plan-status {
-  margin: 0 0 8px;
-  font-size: 12px;
-  color: #6f7f96;
-}
-
-#plan-status.pending {
-  color: #ffc85a;
-}
-
-.plan,
-#plan-status.plan,
-#request-list .plan em {
-  color: #c9a0ff;
-}
-
-#clear-plan {
-  width: 100%;
-  margin-bottom: 8px;
+#fleet-list li em {
+  white-space: normal;
 }

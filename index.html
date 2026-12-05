@@ -16,41 +16,55 @@
     </div>
 
     <div id="sidebar">
-      <div id="requests">
+      <section>
         <h2>Imaging requests</h2>
         <p class="hint">
-          Pass the camera (small white circle) over a city, then pass a station to get paid.
-          Images lose 5% of their value per hour on board.
+          Satellites image any request their camera can reach, then send it down at a ground
+          station. Images lose 5% of their value per hour on board.
         </p>
-        <p id="storage"></p>
         <ul id="request-list"></ul>
         <ul id="messages"></ul>
-      </div>
+      </section>
 
-      <div id="panel">
-        <h2>Orbit plan</h2>
-        <label>
-          <span>Altitude <b id="alt-value"></b></span>
-          <input id="alt" type="range" min="0" max="1000" step="1" />
-        </label>
-        <label>
-          <span>Inclination <b id="inc-value"></b></span>
-          <input id="inc" type="range" min="0" max="180" step="1" />
-        </label>
-        <p id="plan-status"></p>
-        <button id="clear-plan">Clear plan</button>
-        <table id="readout"></table>
-        <p class="hint">
-          The dashed line shows the planned orbit. Plans go up at the next pass, and the burn
-          happens at the next equator crossing.
-        </p>
+      <section>
+        <h2>Satellites</h2>
+        <ul id="fleet-list"></ul>
+        <button id="plan-launch" class="wide">Plan a launch</button>
+        <div id="launch">
+          <label>
+            <span>Altitude <b id="alt-value"></b></span>
+            <input id="alt" type="range" min="0" max="1000" step="1" />
+          </label>
+          <label>
+            <span>Inclination <b id="inc-value"></b></span>
+            <input id="inc" type="range" min="0" max="180" step="1" />
+          </label>
+          <table id="plan-info"></table>
+          <p class="hint">
+            The purple band is the ground this orbit's camera can reach in a day. An orbit
+            cannot be changed after launch.
+          </p>
+          <button id="launch-go" class="wide"></button>
+          <button id="launch-cancel" class="wide">Cancel</button>
+        </div>
+      </section>
+
+      <section>
         <h2>Ground stations</h2>
         <p id="contact"></p>
         <div id="timeline"></div>
         <p class="hint" id="pass-summary"></p>
-        <button id="skip">Skip to next pass (N)</button>
-        <button id="buy"></button>
+        <button id="skip" class="wide">Skip to next pass (N)</button>
+        <button id="buy" class="wide"></button>
         <p class="hint">Space pauses. Keys 1 to 5 set the time warp.</p>
+      </section>
+    </div>
+
+    <div id="gameover">
+      <div>
+        <h1>Out of business</h1>
+        <p>No satellites are left in orbit, and there is not enough money to launch another.</p>
+        <button onclick="location.reload()">Start over</button>
       </div>
     </div>
 
