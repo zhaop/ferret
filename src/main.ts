@@ -54,8 +54,7 @@ function advance(dt: number) {
 }
 
 /** Edge of the area that can see the satellite above the horizon. */
-function footprint(lonDeg: number, latDeg: number): [number, number][] {
-  const radius = viewAngle();
+function footprint(lonDeg: number, latDeg: number, radius = viewAngle()): [number, number][] {
   const lat = latDeg * DEG;
   const points: [number, number][] = [];
   for (let b = 0; b <= 360; b += 3) {
@@ -84,13 +83,17 @@ function viewAngle() {
   return Math.acos(RE / (RE + orbit.altitude));
 }
 
+/** Angle at Earth's center between two points given in degrees. */
+function angleBetween(lon1: number, lat1: number, lon2: number, lat2: number) {
+  const a = lat1 * DEG;
+  const b = lat2 * DEG;
+  const cos = Math.sin(a) * Math.sin(b) + Math.cos(a) * Math.cos(b) * Math.cos((lon1 - lon2) * DEG);
+  return Math.acos(Math.min(1, Math.max(-1, cos)));
+}
+
 function inContact(ahead: number) {
   const [lon, lat] = groundPoint(ahead);
-  const a = lat * DEG;
-  const b = station.lat * DEG;
-  const cos =
-    Math.sin(a) * Math.sin(b) + Math.cos(a) * Math.cos(b) * Math.cos((lon - station.lon) * DEG);
-  return Math.acos(Math.min(1, Math.max(-1, cos))) <= viewAngle();
+  return angleBetween(lon, lat, station.lon, station.lat) <= viewAngle();
 }
 
 /** The moment between t0 and t1 where contact starts or ends, found by bisection. */
@@ -122,6 +125,136 @@ function upcomingPasses(): [number, number][] {
   if (start !== null) passes.push([start, LOOKAHEAD]);
   return passes;
 }
+
+// ---------- Imaging requests ----------
+
+// [name, latitude, longitude]
+const CITIES: [string, number, number][] = [
+  ["Lagos", 6.5, 3.4], ["Nairobi", -1.3, 36.8], ["Cairo", 30.0, 31.2], ["Cape Town", -33.9, 18.4],
+  ["Kinshasa", -4.3, 15.3], ["Addis Ababa", 9.0, 38.7], ["Dakar", 14.7, -17.5],
+  ["Casablanca", 33.6, -7.6], ["Mumbai", 19.1, 72.9], ["Delhi", 28.6, 77.2], ["Dhaka", 23.8, 90.4],
+  ["Karachi", 24.9, 67.0], ["Bangkok", 13.8, 100.5], ["Jakarta", -6.2, 106.8],
+  ["Manila", 14.6, 121.0], ["Singapore", 1.35, 103.8], ["Tokyo", 35.7, 139.7],
+  ["Seoul", 37.6, 127.0], ["Shanghai", 31.2, 121.5], ["Chengdu", 30.7, 104.1],
+  ["Tehran", 35.7, 51.4], ["Riyadh", 24.7, 46.7], ["Istanbul", 41.0, 29.0],
+  ["Sydney", -33.9, 151.2], ["Perth", -31.95, 115.9], ["Auckland", -36.85, 174.8],
+  ["Sao Paulo", -23.55, -46.6], ["Buenos Aires", -34.6, -58.4], ["Lima", -12.05, -77.0],
+  ["Bogota", 4.7, -74.1], ["Santiago", -33.45, -70.7], ["Manaus", -3.1, -60.0],
+  ["Mexico City", 19.4, -99.1], ["Los Angeles", 34.05, -118.25], ["Houston", 29.8, -95.4],
+  ["New York", 40.7, -74.0], ["Chicago", 41.9, -87.6], ["Denver", 39.7, -105.0],
+  ["Vancouver", 49.3, -123.1], ["Honolulu", 21.3, -157.9], ["Anchorage", 61.2, -149.9],
+  ["London", 51.5, -0.1], ["Paris", 48.85, 2.35], ["Rome", 41.9, 12.5], ["Berlin", 52.5, 13.4],
+  ["Stockholm", 59.3, 18.1], ["Moscow", 55.75, 37.6], ["Reykjavik", 64.1, -21.9],
+];
+
+const CAMERA_HALF_ANGLE = 25 * DEG; // how far off straight-down the camera sees
+const CAMERA_MAX_ALT = 1000; // km; above this the camera cannot resolve a target
+const STORAGE = 4; // images
+const MAX_REQUESTS = 6;
+const SPAWN_EVERY = 4 * 3600;
+
+type Request = {
+  name: string;
+  lon: number;
+  lat: number;
+  payout: number; // thousands of dollars
+  deadline: number; // sim time
+  capturedAt: number | null; // sim time the image was taken; it is on board from then on
+};
+const requests: Request[] = [];
+const messages: string[] = [];
+let nextSpawn = SPAWN_EVERY;
+
+function say(text: string) {
+  messages.unshift(text);
+  messages.length = Math.min(messages.length, 4);
+}
+
+/** Angular radius of the strip of ground the camera sees. */
+function swathAngle() {
+  return (orbit.altitude * Math.tan(CAMERA_HALF_ANGLE)) / RE;
+}
+
+const onBoard = () => requests.filter((r) => r.capturedAt !== null);
+
+function spawnRequest() {
+  const free = CITIES.filter(([name]) => !requests.some((r) => r.name === name));
+  const [name, lat, lon] = free[Math.floor(Math.random() * free.length)];
+  requests.push({
+    name,
+    lon,
+    lat,
+    payout: 20 + 5 * Math.floor(Math.random() * 9),
+    deadline: simTime + (2 + 2 * Math.random()) * 86400,
+    capturedAt: null,
+  });
+}
+for (let i = 0; i < 4; i++) spawnRequest();
+
+// ---------- Simulation step ----------
+
+function tick(dt: number) {
+  advance(dt);
+  if (inContact(0)) {
+    orbit.altitude = planned.altitude;
+    orbit.inclination = planned.inclination;
+  }
+
+  if (simTime >= nextSpawn) {
+    if (requests.length < MAX_REQUESTS) spawnRequest();
+    nextSpawn = simTime + SPAWN_EVERY;
+  }
+
+  const [lon, lat] = groundPoint(0);
+  if (orbit.altitude <= CAMERA_MAX_ALT) {
+    for (const r of requests) {
+      if (r.capturedAt !== null || onBoard().length >= STORAGE) continue;
+      if (angleBetween(lon, lat, r.lon, r.lat) <= swathAngle()) {
+        r.capturedAt = simTime;
+        say(`Imaged ${r.name}`);
+      }
+    }
+  }
+
+  for (let i = requests.length - 1; i >= 0; i--) {
+    if (simTime > requests[i].deadline) {
+      say(`Request for ${requests[i].name} expired`);
+      requests.splice(i, 1);
+    }
+  }
+}
+
+/** Run the game forward in small steps, so fast warp does not skip over events. */
+function simulate(total: number) {
+  while (total > 0) {
+    const dt = Math.min(total, 10);
+    tick(dt);
+    total -= dt;
+  }
+}
+
+const FORECAST_STEP = 20;
+const FORECAST_SPAN = 2 * 86400;
+
+/** Seconds until the camera next sees each open request, or null if not within two days. */
+function flyovers(): Map<Request, number | null> {
+  const result = new Map<Request, number | null>();
+  const open = requests.filter((r) => r.capturedAt === null);
+  for (const r of open) result.set(r, null);
+  if (orbit.altitude > CAMERA_MAX_ALT) return result;
+  let left = open.length;
+  for (let t = 0; t <= FORECAST_SPAN && left > 0; t += FORECAST_STEP) {
+    const [lon, lat] = groundPoint(t);
+    for (const r of open) {
+      if (result.get(r) === null && angleBetween(lon, lat, r.lon, r.lat) <= swathAngle()) {
+        result.set(r, t);
+        left--;
+      }
+    }
+  }
+  return result;
+}
+let forecast = new Map<Request, number | null>();
 
 // ---------- Map ----------
 
@@ -268,6 +401,28 @@ function draw() {
   ctx.lineWidth = 1;
   strokeLine(footprint(lon, lat));
 
+  if (orbit.altitude <= CAMERA_MAX_ALT) {
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.8)";
+    strokeLine(footprint(lon, lat, swathAngle()));
+  }
+
+  ctx.font = "11px system-ui, sans-serif";
+  for (const r of requests) {
+    const [rx, ry] = px(r.lon, r.lat);
+    const taken = r.capturedAt !== null;
+    const color = taken ? "#6fb6ff" : forecast.get(r) != null ? "#ffc85a" : "#b0763a";
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(rx, ry, 5, 0, 2 * Math.PI);
+    ctx.stroke();
+    if (taken) ctx.fill();
+    ctx.fillText(r.name, rx + 8, ry + 4);
+  }
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = contact ? CONTACT_COLOR : "rgba(120, 190, 255, 0.7)";
+
   const [x, y] = px(lon, lat);
   const [sx, sy] = px(station.lon, station.lat);
   if (contact && Math.abs(lon - station.lon) < 180) {
@@ -372,7 +527,7 @@ const passSummary = document.querySelector<HTMLElement>("#pass-summary")!;
 const skipButton = document.querySelector<HTMLButtonElement>("#skip")!;
 let nextContactIn: number | null = null;
 function skipToContact() {
-  if (nextContactIn) advance(nextContactIn + PASS_STEP);
+  if (nextContactIn) simulate(nextContactIn + PASS_STEP);
 }
 skipButton.onclick = skipToContact;
 window.addEventListener("keydown", (e) => {
@@ -381,9 +536,16 @@ window.addEventListener("keydown", (e) => {
 // Keep keyboard shortcuts working after using a slider or button.
 document.addEventListener("pointerup", () => (document.activeElement as HTMLElement | null)?.blur());
 
+const storageEl = document.querySelector<HTMLElement>("#storage")!;
+const requestList = document.querySelector<HTMLElement>("#request-list")!;
+const messagesEl = document.querySelector<HTMLElement>("#messages")!;
+
 const km = (n: number) => `${Math.round(n).toLocaleString("en-US")} km`;
 
 function formatDuration(seconds: number) {
+  if (seconds >= 86400) {
+    return `${Math.floor(seconds / 86400)} d ${String(Math.floor((seconds % 86400) / 3600)).padStart(2, "0")} h`;
+  }
   const h = Math.floor(seconds / 3600);
   const m = Math.floor((seconds % 3600) / 60);
   return h > 0 ? `${h} h ${String(m).padStart(2, "0")} min` : `${m} min`;
@@ -422,6 +584,28 @@ function updateText() {
     )
     .join("");
 
+  forecast = flyovers();
+  const tooHigh = orbit.altitude > CAMERA_MAX_ALT;
+  storageEl.textContent = tooHigh
+    ? `Camera cannot resolve targets above ${km(CAMERA_MAX_ALT)}`
+    : `Camera sees ${km(swathAngle() * RE)} to each side. On board: ${onBoard().length} of ${STORAGE} images`;
+  storageEl.classList.toggle("pending", tooHigh || onBoard().length >= STORAGE);
+  requestList.innerHTML = requests
+    .map((r) => {
+      const next = forecast.get(r);
+      const status =
+        r.capturedAt !== null
+          ? "Image on board"
+          : next != null
+            ? `Flyover in ${formatDuration(next)}`
+            : "No flyover in the next 2 days";
+      return `<li class="${r.capturedAt !== null ? "taken" : next != null ? "" : "miss"}">
+        <span><b>${r.name}</b><b>$${r.payout}k</b></span>
+        <span><em>${status}</em><em>due in ${formatDuration(r.deadline - simTime)}</em></span></li>`;
+    })
+    .join("");
+  messagesEl.innerHTML = messages.map((m) => `<li>${m}</li>`).join("");
+
   const period = (2 * Math.PI) / meanMotion(orbit.altitude);
   const viewRadius = Math.acos(RE / (RE + orbit.altitude)) * RE;
   const drift = (nodeRate(orbit.altitude, orbit.inclination) / DEG) * 86400;
@@ -445,8 +629,8 @@ let last = performance.now();
 function frame(now: number) {
   const dt = Math.min((now - last) / 1000, 0.1);
   last = now;
-  if (!paused) advance(dt * speed);
-  if (inContact(0)) {
+  if (!paused) simulate(dt * speed);
+  else if (inContact(0)) {
     orbit.altitude = planned.altitude;
     orbit.inclination = planned.inclination;
   }
