@@ -74,3 +74,14 @@ clearly marked.
   altitude and inclination. "As a KSP player this felt 'not real' in the sense that I know these
   burns take a lot of propellant, and is probably not the lever for an actual imaging satellite
   that is meant to sell images as a service." Asked what controls real operators have.
+
+### After `008e961`: direction
+
+- On a propellant budget: "from intuition I guess the prop budget would get used up quite
+  quickly, or conversely at this budget scale I'd want control over things like burn timing too.
+  And with prop gone it would be only a pointing game?"
+- "It kinda feels like aiming or pointing at cities by hand isn't the real fun and it wouldn't
+  be real either." Automated pointing "makes sense definitely".
+- If launch is where choices get made: "I'd want ways to know up front what kinds of places an
+  orbit can reach and what impact altitude has on my revenue, as well as ways to look back on my
+  current satellites and understand how well they have been performing."
