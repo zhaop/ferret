@@ -29,6 +29,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && usermod --password '*' dev \
     && install -d -o dev -g dev /workspace
 COPY --from=node /usr/local/ /usr/local/
+# System libraries for Playwright's Chromium. The browser itself is downloaded into the home
+# volume by `npx playwright install chromium`. Keep the version in sync with package.json.
+ARG PLAYWRIGHT_VERSION=1.65.1
+RUN npx --yes "playwright@${PLAYWRIGHT_VERSION}" install-deps chromium \
+    && rm -rf /var/lib/apt/lists/* /root/.npm
 # Client tools are installed into /home/dev. Docker copies them into an empty home volume
 # on first start; afterwards the home volume owns them and they update in place.
 # Keep the env vars in sync with docker/profile.sh and docker/sshd_config.

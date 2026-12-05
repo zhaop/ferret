@@ -47,6 +47,18 @@ development container is described in [docker/README.md](docker/README.md).
   `index.html` at the root and relative asset paths. `npm run preview` serves the build.
 - `npm run typecheck` type-checks without building.
 
+## Seeing the game
+
+Agents can drive the game themselves with [Playwright](https://playwright.dev) and headless
+Chromium.
+
+- `npm run shot -- [url] [file]` screenshots a page (default: the dev server on port 8080, saved
+  to `screenshots/shot.png`) and prints console errors. `screenshots/` is not committed.
+- For clicks, key presses or several steps, write a throwaway Playwright script, run it with
+  `node`, and keep it in `screenshots/` unless it is worth keeping.
+- If Playwright reports a missing browser, run `npx playwright install chromium`. When updating
+  the `playwright` package, update `PLAYWRIGHT_VERSION` in `Dockerfile` to match.
+
 ## Releases
 
 Pushing a version tag, for example `git tag v0.1.0 && git push origin v0.1.0`, runs
