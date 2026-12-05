@@ -6,7 +6,28 @@
     <title>Ferret</title>
   </head>
   <body>
-    <div id="app"></div>
+    <canvas id="map"></canvas>
+
+    <div id="topbar">
+      <strong>Ferret</strong>
+      <span id="clock"></span>
+      <span id="speeds"></span>
+    </div>
+
+    <div id="panel">
+      <h2>Orbit</h2>
+      <label>
+        <span>Altitude <b id="alt-value"></b></span>
+        <input id="alt" type="range" min="0" max="1000" step="1" />
+      </label>
+      <label>
+        <span>Inclination <b id="inc-value"></b></span>
+        <input id="inc" type="range" min="0" max="180" step="1" />
+      </label>
+      <table id="readout"></table>
+      <p class="hint">Space pauses. Keys 1 to 5 set the time warp.</p>
+    </div>
+
     <script type="module" src="./src/main.ts"></script>
   </body>
 </html>
