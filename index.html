@@ -15,38 +15,43 @@
       <span id="speeds"></span>
     </div>
 
-    <div id="panel">
-      <h2>Orbit</h2>
-      <label>
-        <span>Altitude <b id="alt-value"></b></span>
-        <input id="alt" type="range" min="0" max="1000" step="1" />
-      </label>
-      <label>
-        <span>Inclination <b id="inc-value"></b></span>
-        <input id="inc" type="range" min="0" max="180" step="1" />
-      </label>
-      <table id="readout"></table>
-      <h2>Ground stations</h2>
-      <p id="contact"></p>
-      <div id="timeline"></div>
-      <p class="hint" id="pass-summary"></p>
-      <button id="skip">Skip to next pass (N)</button>
-      <button id="buy"></button>
-      <p class="hint">
-        Orbit changes reach the satellite only during
-        contact. Space pauses. Keys 1 to 5 set the time warp.
-      </p>
-    </div>
+    <div id="sidebar">
+      <div id="requests">
+        <h2>Imaging requests</h2>
+        <p class="hint">
+          Pass the camera (small white circle) over a city, then pass a station to get paid.
+          Images lose 5% of their value per hour on board.
+        </p>
+        <p id="storage"></p>
+        <ul id="request-list"></ul>
+        <ul id="messages"></ul>
+      </div>
 
-    <div id="requests">
-      <h2>Imaging requests</h2>
-      <p id="storage"></p>
-      <p class="hint">
-        Fly the camera over a city to take its image, then pass a ground station to send it
-        down and get paid. An image loses 5% of its value per hour on board.
-      </p>
-      <ul id="request-list"></ul>
-      <ul id="messages"></ul>
+      <div id="panel">
+        <h2>Orbit plan</h2>
+        <label>
+          <span>Altitude <b id="alt-value"></b></span>
+          <input id="alt" type="range" min="0" max="1000" step="1" />
+        </label>
+        <label>
+          <span>Inclination <b id="inc-value"></b></span>
+          <input id="inc" type="range" min="0" max="180" step="1" />
+        </label>
+        <p id="plan-status"></p>
+        <button id="clear-plan">Clear plan</button>
+        <table id="readout"></table>
+        <p class="hint">
+          The dashed line shows the planned orbit. Plans go up at the next pass, and the burn
+          happens at the next equator crossing.
+        </p>
+        <h2>Ground stations</h2>
+        <p id="contact"></p>
+        <div id="timeline"></div>
+        <p class="hint" id="pass-summary"></p>
+        <button id="skip">Skip to next pass (N)</button>
+        <button id="buy"></button>
+        <p class="hint">Space pauses. Keys 1 to 5 set the time warp.</p>
+      </div>
     </div>
 
     <script type="module" src="./src/main.ts"></script>

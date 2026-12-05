@@ -239,3 +239,46 @@ button:disabled {
 #requests .hint {
   margin: 0 0 8px;
 }
+
+/* Panels sit in a sidebar, so they never cover the map. */
+#sidebar {
+  position: fixed;
+  left: 0;
+  top: 38px;
+  bottom: 0;
+  width: 300px;
+  overflow-y: auto;
+  background: #080b12;
+  border-right: 1px solid #1c2433;
+}
+
+#panel,
+#requests {
+  position: static;
+  width: auto;
+  border: 0;
+  border-bottom: 1px solid #1c2433;
+  border-radius: 0;
+  background: none;
+}
+
+#plan-status {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: #6f7f96;
+}
+
+#plan-status.pending {
+  color: #ffc85a;
+}
+
+.plan,
+#plan-status.plan,
+#request-list .plan em {
+  color: #c9a0ff;
+}
+
+#clear-plan {
+  width: 100%;
+  margin-bottom: 8px;
+}

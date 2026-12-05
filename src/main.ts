@@ -31,15 +31,40 @@ function nodeRate(alt: number, incDeg: number) {
   return -1.5 * meanMotion(alt) * J2 * (RE / a) ** 2 * Math.cos(incDeg * DEG);
 }
 
-/** Sub-satellite point [lon, lat] in degrees, `ahead` seconds from now. */
-function groundPoint(ahead: number): [number, number] {
-  const inc = orbit.inclination * DEG;
-  const u = orbit.u + meanMotion(orbit.altitude) * ahead;
-  const node = orbit.node + nodeRate(orbit.altitude, orbit.inclination) * ahead;
+/** A change of orbit, `at` seconds from now. It happens at an equator crossing. */
+type Burn = { at: number; altitude: number; inclination: number } | null;
+
+/** The burn the satellite has been told to make. Predictions of the future include it. */
+let pendingBurn: Burn = null;
+
+/** Seconds from now until the first equator crossing at or after `from`. */
+function timeToNode(from: number) {
+  const n = meanMotion(orbit.altitude);
+  const u = orbit.u + n * from;
+  return from + (Math.ceil(u / Math.PI - 1e-9) * Math.PI - u) / n;
+}
+
+/** Sub-satellite point [lon, lat, altitude], `ahead` seconds from now. */
+function groundPoint(ahead: number, burn: Burn = pendingBurn): [number, number, number] {
+  let alt = orbit.altitude;
+  let incDeg = orbit.inclination;
+  let u = orbit.u;
+  let node = orbit.node;
+  let t = ahead;
+  if (burn && ahead >= burn.at) {
+    u += meanMotion(alt) * burn.at;
+    node += nodeRate(alt, incDeg) * burn.at;
+    alt = burn.altitude;
+    incDeg = burn.inclination;
+    t = ahead - burn.at;
+  }
+  u += meanMotion(alt) * t;
+  node += nodeRate(alt, incDeg) * t;
+  const inc = incDeg * DEG;
   const theta = earthAngle + EARTH_RATE * ahead;
   const lat = Math.asin(Math.sin(inc) * Math.sin(u));
   const lon = node + Math.atan2(Math.cos(inc) * Math.sin(u), Math.cos(u)) - theta;
-  return [wrapLon(lon / DEG), lat / DEG];
+  return [wrapLon(lon / DEG), lat / DEG, alt];
 }
 
 function wrapLon(lon: number) {
@@ -81,9 +106,22 @@ const stationPrice = () => STATION_BASE_PRICE * 2 ** (stations.length - 1);
 let placing = false;
 /** What the player has asked for. It reaches the satellite only during contact. */
 const planned = { altitude: orbit.altitude, inclination: orbit.inclination };
+/** The plan the satellite has received and will carry out at its next equator crossing. */
+let uploaded: { altitude: number; inclination: number } | null = null;
 
-function viewAngle() {
-  return Math.acos(RE / (RE + orbit.altitude));
+const sameOrbit = (
+  a: { altitude: number; inclination: number },
+  b: { altitude: number; inclination: number },
+) => a.altitude === b.altitude && a.inclination === b.inclination;
+
+/** During contact, the satellite receives the current plan. */
+function syncUpload() {
+  if (!inContact(0, null)) return;
+  uploaded = sameOrbit(planned, orbit) ? null : { ...planned };
+}
+
+function viewAngle(alt = orbit.altitude) {
+  return Math.acos(RE / (RE + alt));
 }
 
 /** Angle at Earth's center between two points given in degrees. */
@@ -94,9 +132,9 @@ function angleBetween(lon1: number, lat1: number, lon2: number, lat2: number) {
   return Math.acos(Math.min(1, Math.max(-1, cos)));
 }
 
-function inContact(ahead: number) {
-  const [lon, lat] = groundPoint(ahead);
-  return stations.some((s) => angleBetween(lon, lat, s.lon, s.lat) <= viewAngle());
+function inContact(ahead: number, burn: Burn = pendingBurn) {
+  const [lon, lat, alt] = groundPoint(ahead, burn);
+  return stations.some((s) => angleBetween(lon, lat, s.lon, s.lat) <= viewAngle(alt));
 }
 
 /** The moment between t0 and t1 where contact starts or ends, found by bisection. */
@@ -174,9 +212,20 @@ function say(text: string) {
 }
 
 /** Angular radius of the strip of ground the camera sees. */
-function swathAngle() {
-  return (orbit.altitude * Math.tan(CAMERA_HALF_ANGLE)) / RE;
+function swathAngle(alt = orbit.altitude) {
+  return (alt * Math.tan(CAMERA_HALF_ANGLE)) / RE;
 }
+
+// Short-lived flashes on the map, timed in real seconds.
+type Effect = { lon: number; lat: number; text: string; color: string; start: number };
+const effects: Effect[] = [];
+function flash(lon: number, lat: number, text: string, color: string) {
+  effects.push({ lon, lat, text, color, start: performance.now() });
+}
+
+// Where the satellite has actually been, for the dim trail behind it.
+const trail: number[][] = [];
+let lastTrail = -Infinity;
 
 const DOWNLINK_TIME = 120; // seconds of contact to send one image down
 let money = 0; // thousands of dollars
@@ -208,10 +257,26 @@ for (let i = 0; i < 4; i++) spawnRequest();
 // ---------- Simulation step ----------
 
 function tick(dt: number) {
+  const before = orbit.u;
   advance(dt);
-  if (inContact(0)) {
-    orbit.altitude = planned.altitude;
-    orbit.inclination = planned.inclination;
+  const crossing = Math.floor(orbit.u / Math.PI);
+  if (uploaded && crossing > Math.floor(before / Math.PI)) {
+    // Burn at the equator crossing, where a change of inclination does not move the satellite.
+    const sinceCrossing = (orbit.u - crossing * Math.PI) / meanMotion(orbit.altitude);
+    orbit.altitude = uploaded.altitude;
+    orbit.inclination = uploaded.inclination;
+    orbit.u = crossing * Math.PI + meanMotion(orbit.altitude) * sinceCrossing;
+    uploaded = null;
+    pendingBurn = null;
+    say(`Burn done: now at ${km(orbit.altitude)}, ${orbit.inclination}°`);
+    const [bx, by] = groundPoint(0, null);
+    flash(bx, by, "Burn", "#ffc85a");
+  }
+  syncUpload();
+  if (simTime - lastTrail >= 10) {
+    trail.push(groundPoint(0, null));
+    if (trail.length > 570) trail.shift();
+    lastTrail = simTime;
   }
 
   if (simTime >= nextSpawn) {
@@ -219,25 +284,29 @@ function tick(dt: number) {
     nextSpawn = simTime + SPAWN_EVERY;
   }
 
-  const [lon, lat] = groundPoint(0);
+  const [lon, lat] = groundPoint(0, null);
   if (orbit.altitude <= CAMERA_MAX_ALT) {
     for (const r of requests) {
       if (r.capturedAt !== null || onBoard().length >= STORAGE) continue;
       if (angleBetween(lon, lat, r.lon, r.lat) <= swathAngle()) {
         r.capturedAt = simTime;
         say(`Imaged ${r.name}`);
+        flash(r.lon, r.lat, "Imaged", "#6fb6ff");
       }
     }
   }
 
   const waiting = onBoard().sort((a, b) => a.capturedAt! - b.capturedAt!);
-  if (inContact(0) && waiting.length > 0) {
+  if (inContact(0, null) && waiting.length > 0) {
     downlinkTimer += dt;
     if (downlinkTimer >= DOWNLINK_TIME) {
       downlinkTimer = 0;
       const r = waiting[0];
       money += valueNow(r);
       say(`Delivered ${r.name}, +$${valueNow(r)}k`);
+      const to = stations.find((s) => angleBetween(lon, lat, s.lon, s.lat) <= viewAngle());
+      if (to) flash(to.lon, to.lat, `+$${valueNow(r)}k`, "#5fe08a");
+      moneyEl.animate([{ transform: "scale(1.6)" }, { transform: "scale(1)" }], 600);
       requests.splice(requests.indexOf(r), 1);
     }
   } else {
@@ -265,16 +334,16 @@ const FORECAST_STEP = 20;
 const FORECAST_SPAN = 2 * 86400;
 
 /** Seconds until the camera next sees each open request, or null if not within two days. */
-function flyovers(): Map<Request, number | null> {
+function flyovers(burn: Burn): Map<Request, number | null> {
   const result = new Map<Request, number | null>();
   const open = requests.filter((r) => r.capturedAt === null);
   for (const r of open) result.set(r, null);
-  if (orbit.altitude > CAMERA_MAX_ALT) return result;
   let left = open.length;
   for (let t = 0; t <= FORECAST_SPAN && left > 0; t += FORECAST_STEP) {
-    const [lon, lat] = groundPoint(t);
+    const [lon, lat, alt] = groundPoint(t, burn);
+    if (alt > CAMERA_MAX_ALT) continue;
     for (const r of open) {
-      if (result.get(r) === null && angleBetween(lon, lat, r.lon, r.lat) <= swathAngle()) {
+      if (result.get(r) === null && angleBetween(lon, lat, r.lon, r.lat) <= swathAngle(alt)) {
         result.set(r, t);
         left--;
       }
@@ -283,6 +352,18 @@ function flyovers(): Map<Request, number | null> {
   return result;
 }
 let forecast = new Map<Request, number | null>();
+/** The same forecast for the plan that has not been sent yet, when there is one. */
+let planForecast: Map<Request, number | null> | null = null;
+let previewBurn: Burn = null;
+let passes: [number, number][] = [];
+
+/** The burn that the unsent plan would lead to: sent at the next pass, done at the equator. */
+function planBurn(): Burn {
+  if (sameOrbit(planned, uploaded ?? orbit)) return null;
+  const sentAt = passes.length > 0 && passes[0][0] === 0 ? 0 : passes.find(([a]) => a > 0)?.[0];
+  if (sentAt === undefined) return null;
+  return { at: timeToNode(sentAt), ...planned };
+}
 
 // ---------- Map ----------
 
@@ -298,11 +379,12 @@ function px(lon: number, lat: number): [number, number] {
 function resize() {
   const dpr = window.devicePixelRatio || 1;
   const top = document.querySelector<HTMLElement>("#topbar")!.offsetHeight;
-  const availW = window.innerWidth;
+  const side = document.querySelector<HTMLElement>("#sidebar")!.offsetWidth;
+  const availW = window.innerWidth - side;
   const availH = window.innerHeight - top;
   view.w = Math.min(availW, availH * 2);
   view.h = view.w / 2;
-  view.x = (availW - view.w) / 2;
+  view.x = side + (availW - view.w) / 2;
   view.y = top + (availH - view.h) / 2;
 
   for (const c of [canvas, landLayer]) {
@@ -358,7 +440,7 @@ function drawLand(dpr: number) {
 }
 
 /** Stroke a lon/lat line, breaking it where it wraps around the map edge. */
-function strokeLine(points: [number, number][]) {
+function strokeLine(points: number[][]) {
   ctx.beginPath();
   let prevLon: number | null = null;
   for (const [lon, lat] of points) {
@@ -371,13 +453,13 @@ function strokeLine(points: [number, number][]) {
 }
 
 const CONTACT_COLOR = "#5fe08a";
+const PLAN_COLOR = "#c9a0ff";
 const FUTURE_ORBITS = 3;
-const PAST_ORBITS = 1;
 const SAMPLES_PER_ORBIT = 240;
 
 function track(fromOrbits: number, toOrbits: number) {
   const period = (2 * Math.PI) / meanMotion(orbit.altitude);
-  const points: [number, number][] = [];
+  const points: number[][] = [];
   const steps = Math.round((toOrbits - fromOrbits) * SAMPLES_PER_ORBIT);
   for (let i = 0; i <= steps; i++) {
     points.push(groundPoint((fromOrbits + (toOrbits - fromOrbits) * (i / steps)) * period));
@@ -399,14 +481,45 @@ function draw() {
 
   ctx.lineWidth = 1.5;
   ctx.strokeStyle = "rgba(255, 200, 90, 0.25)";
-  strokeLine(track(-PAST_ORBITS, 0));
+  strokeLine(trail);
   ctx.strokeStyle = "rgba(255, 200, 90, 0.8)";
   strokeLine(track(0, FUTURE_ORBITS));
+
+  // The unsent plan: where the satellite would go after the burn.
+  if (previewBurn) {
+    const newPeriod = (2 * Math.PI) / meanMotion(previewBurn.altitude);
+    const preview: number[][] = [];
+    for (let i = 0; i <= FUTURE_ORBITS * SAMPLES_PER_ORBIT; i++) {
+      preview.push(groundPoint(previewBurn.at + (i / SAMPLES_PER_ORBIT) * newPeriod, previewBurn));
+    }
+    ctx.strokeStyle = PLAN_COLOR;
+    ctx.setLineDash([6, 5]);
+    strokeLine(preview);
+    ctx.setLineDash([]);
+  }
+  for (const [burn, color] of [
+    [pendingBurn, "#ffc85a"],
+    [previewBurn, PLAN_COLOR],
+  ] as const) {
+    if (!burn) continue;
+    const [bx, by] = px(...(groundPoint(burn.at, burn).slice(0, 2) as [number, number]));
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(bx - 5, by - 5);
+    ctx.lineTo(bx + 5, by + 5);
+    ctx.moveTo(bx + 5, by - 5);
+    ctx.lineTo(bx - 5, by + 5);
+    ctx.stroke();
+    ctx.font = "11px system-ui, sans-serif";
+    ctx.fillText("burn", bx + 8, by - 6);
+  }
 
   // Parts of the coming track where the station can see the satellite.
   const period = (2 * Math.PI) / meanMotion(orbit.altitude);
   const steps = FUTURE_ORBITS * SAMPLES_PER_ORBIT;
-  let run: [number, number][] = [];
+  let run: number[][] = [];
   ctx.strokeStyle = CONTACT_COLOR;
   ctx.lineWidth = 3;
   let before = false;
@@ -444,11 +557,16 @@ function draw() {
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
     ctx.lineWidth = 1.5;
+    // A small diamond: the city is a point, not an area.
     ctx.beginPath();
-    ctx.arc(rx, ry, 5, 0, 2 * Math.PI);
+    ctx.moveTo(rx, ry - 5);
+    ctx.lineTo(rx + 5, ry);
+    ctx.lineTo(rx, ry + 5);
+    ctx.lineTo(rx - 5, ry);
+    ctx.closePath();
     ctx.stroke();
     if (taken) ctx.fill();
-    ctx.fillText(r.name, rx + 8, ry + 4);
+    ctx.fillText(r.name, rx + 9, ry + 4);
   }
   ctx.lineWidth = 1;
   ctx.strokeStyle = contact ? CONTACT_COLOR : "rgba(120, 190, 255, 0.7)";
@@ -479,6 +597,29 @@ function draw() {
   ctx.beginPath();
   ctx.arc(x, y, 4, 0, 2 * Math.PI);
   ctx.fill();
+
+  const nowMs = performance.now();
+  ctx.font = "bold 14px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  for (let i = effects.length - 1; i >= 0; i--) {
+    const e = effects[i];
+    const age = (nowMs - e.start) / 1800;
+    if (age > 1) {
+      effects.splice(i, 1);
+      continue;
+    }
+    const [ex, ey] = px(e.lon, e.lat);
+    ctx.globalAlpha = 1 - age;
+    ctx.strokeStyle = e.color;
+    ctx.fillStyle = e.color;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(ex, ey, 6 + 40 * age, 0, 2 * Math.PI);
+    ctx.stroke();
+    ctx.fillText(e.text, ex, ey - 14 - 24 * age);
+  }
+  ctx.globalAlpha = 1;
+  ctx.textAlign = "start";
   ctx.restore();
 }
 
@@ -569,6 +710,17 @@ window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") setPlacing(false);
 });
 
+const planStatus = document.querySelector<HTMLElement>("#plan-status")!;
+const clearPlan = document.querySelector<HTMLButtonElement>("#clear-plan")!;
+clearPlan.onclick = () => {
+  Object.assign(planned, {
+    altitude: (uploaded ?? orbit).altitude,
+    inclination: (uploaded ?? orbit).inclination,
+  });
+  altInput.value = String(altToSlider(planned.altitude));
+  incInput.value = String(planned.inclination);
+};
+
 const contactEl = document.querySelector<HTMLElement>("#contact")!;
 const timelineEl = document.querySelector<HTMLElement>("#timeline")!;
 const passSummary = document.querySelector<HTMLElement>("#pass-summary")!;
@@ -617,9 +769,16 @@ function updateText() {
   altValue.classList.toggle("pending", planned.altitude !== orbit.altitude);
   incValue.classList.toggle("pending", planned.inclination !== orbit.inclination);
 
-  const pending =
-    planned.altitude !== orbit.altitude || planned.inclination !== orbit.inclination;
-  const passes = upcomingPasses();
+  const unsent = !sameOrbit(planned, uploaded ?? orbit);
+  clearPlan.disabled = !unsent;
+  planStatus.className = unsent ? "plan" : uploaded ? "pending" : "";
+  planStatus.textContent = previewBurn
+    ? `Plan not sent yet. Burn would be in ${formatDuration(previewBurn.at)}, at the first equator crossing after the next pass`
+    : unsent
+      ? "Plan not sent yet, and there is no pass in the next 24 hours"
+      : uploaded && pendingBurn
+        ? `Plan sent. Burn at the equator in ${formatDuration(pendingBurn.at)}`
+        : "Drag the sliders to plan a new orbit";
   const now = passes.length > 0 && passes[0][0] === 0;
   const next = passes.find(([start]) => start > 0);
   nextContactIn = now ? null : (next?.[0] ?? null);
@@ -630,7 +789,6 @@ function updateText() {
     : next
       ? `No contact. Next pass in ${formatDuration(next[0])}`
       : "No contact in the next 24 hours";
-  if (pending) contactEl.textContent += ". Orbit change waits for contact";
   const total = passes.reduce((sum, [a, b]) => sum + (b - a), 0);
   passSummary.textContent = `${passes.length} passes, ${formatDuration(total)} of contact in the next 24 h`;
   timelineEl.innerHTML = passes
@@ -640,7 +798,6 @@ function updateText() {
     )
     .join("");
 
-  forecast = flyovers();
   const tooHigh = orbit.altitude > CAMERA_MAX_ALT;
   storageEl.textContent = tooHigh
     ? `Camera cannot resolve targets above ${km(CAMERA_MAX_ALT)}`
@@ -648,36 +805,32 @@ function updateText() {
   storageEl.classList.toggle("pending", tooHigh || onBoard().length >= STORAGE);
   requestList.innerHTML = requests
     .map((r) => {
+      const describe = (next: number | null | undefined) =>
+        next == null
+          ? "no flyover in 2 days"
+          : simTime + next > r.deadline
+            ? "flyover is too late"
+            : `flyover in ${formatDuration(next)}`;
       const next = forecast.get(r);
       const late = next != null && simTime + next > r.deadline;
-      const status =
-        r.capturedAt !== null
-          ? "On board, losing value"
-          : late
-            ? "Next flyover is too late"
-            : next != null
-              ? `Flyover in ${formatDuration(next)}`
-              : "No flyover in the next 2 days";
+      const status = r.capturedAt !== null ? "On board, losing value" : `Now: ${describe(next)}`;
+      const plan =
+        planForecast && r.capturedAt === null
+          ? `<span class="plan"><em>Plan: ${describe(planForecast.get(r))}</em></span>`
+          : "";
       return `<li class="${r.capturedAt !== null ? "taken" : next != null && !late ? "" : "miss"}">
         <span><b>${r.name}</b><b>$${valueNow(r)}k</b></span>
-        <span><em>${status}</em><em>due in ${formatDuration(r.deadline - simTime)}</em></span></li>`;
+        <span><em>${status}</em><em>due in ${formatDuration(r.deadline - simTime)}</em></span>${plan}</li>`;
     })
     .join("");
   messagesEl.innerHTML = messages.map((m) => `<li>${m}</li>`).join("");
 
   const period = (2 * Math.PI) / meanMotion(orbit.altitude);
   const viewRadius = Math.acos(RE / (RE + orbit.altitude)) * RE;
-  const drift = (nodeRate(orbit.altitude, orbit.inclination) / DEG) * 86400;
-  const [lon, lat] = groundPoint(0);
   const rows: [string, string][] = [
+    ["Now at", `${km(orbit.altitude)}, ${orbit.inclination}°`],
     ["Period", formatDuration(period)],
-    ["Orbits per day", (86400 / period).toFixed(1)],
     ["Visible from within", km(viewRadius)],
-    ["Orbit plane drift", `${drift.toFixed(2)}° per day`],
-    [
-      "Over",
-      `${Math.abs(lat).toFixed(1)}° ${lat >= 0 ? "N" : "S"}, ${Math.abs(lon).toFixed(1)}° ${lon >= 0 ? "E" : "W"}`,
-    ],
   ];
   readout.innerHTML = rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");
 }
@@ -689,10 +842,12 @@ function frame(now: number) {
   const dt = Math.min((now - last) / 1000, 0.1);
   last = now;
   if (!paused) simulate(dt * speed);
-  else if (inContact(0)) {
-    orbit.altitude = planned.altitude;
-    orbit.inclination = planned.inclination;
-  }
+  syncUpload();
+  pendingBurn = uploaded ? { at: timeToNode(0), ...uploaded } : null;
+  passes = upcomingPasses();
+  previewBurn = planBurn();
+  forecast = flyovers(pendingBurn);
+  planForecast = previewBurn ? flyovers(previewBurn) : null;
   draw();
   updateText();
   requestAnimationFrame(frame);
