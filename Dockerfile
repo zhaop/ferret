@@ -29,6 +29,22 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && usermod --password '*' dev \
     && install -d -o dev -g dev /workspace
 COPY --from=node /usr/local/ /usr/local/
+# lazygit from its GitHub release. Update the version and both SHA-256s together from the
+# release's checksums.txt.
+ARG TARGETARCH
+ARG LAZYGIT_VERSION=0.66.3
+ARG LAZYGIT_SHA256_ARM64=ac0b48237f3d0283813e7154ec063237e519532feb0470c0881a1793ee78fd42
+ARG LAZYGIT_SHA256_AMD64=0a23f429a95f0d09db298b3c291536d818de066aa5a85c255806f0490ff6656b
+RUN case "$TARGETARCH" in \
+        arm64) arch=arm64; sha="$LAZYGIT_SHA256_ARM64" ;; \
+        amd64) arch=x86_64; sha="$LAZYGIT_SHA256_AMD64" ;; \
+        *) echo "Unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+    && curl --fail --silent --show-error --location --retry 3 --output /tmp/lazygit.tar.gz \
+        "https://github.com/jesseduffield/lazygit/releases/download/v${LAZYGIT_VERSION}/lazygit_${LAZYGIT_VERSION}_linux_${arch}.tar.gz" \
+    && printf '%s  %s\n' "$sha" /tmp/lazygit.tar.gz | sha256sum --check --strict \
+    && tar -xzf /tmp/lazygit.tar.gz -C /usr/local/bin lazygit \
+    && rm /tmp/lazygit.tar.gz
 # System libraries for Playwright's Chromium. The browser itself is downloaded into the home
 # volume by `npx playwright install chromium`. Keep the version in sync with package.json.
 ARG PLAYWRIGHT_VERSION=1.65.1

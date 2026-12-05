@@ -4,6 +4,7 @@ plugins=(gitfast common-aliases)
 source "$ZSH/oh-my-zsh.sh"
 alias sc=screen
 alias st="git status"
+alias gg=lazygit
 
 export CODEX_SSH_SKIP_APP_SERVER_BOOT=true
 
