@@ -58,3 +58,19 @@ clearly marked.
   much and suddenly it's out of range again (even paused)."
 - "Maybe the 'unrealism' of the sliders' effects contributes to making it harder to reason about
   how to aim at something."
+
+### Build `008e961`: orbit plan with preview, burn at the equator, sidebar, flashes
+
+- "This is all pretty cool!"
+- Got rich enough to buy a ground station in Hokkaido, "which felt awesome, I could finally get
+  more control over my trajectory (even if I wasn't exactly sure how I'd use that extra
+  control)".
+- "The choice of location was really cool, especially given I'd been given a few orbits and
+  interactions with Madrid at that point to see the importance of ground station location."
+- Sometimes lowered the inclination enough to forget that ground station passes were still a
+  thing, "but that's all part of the game".
+- "The ability to plan is nice too and seeing the plan; the visuals show things clearly."
+- Biggest feeling now: real imaging satellites probably don't do burns that drastically change
+  altitude and inclination. "As a KSP player this felt 'not real' in the sense that I know these
+  burns take a lot of propellant, and is probably not the lever for an actual imaging satellite
+  that is meant to sell images as a service." Asked what controls real operators have.
