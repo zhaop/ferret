@@ -55,6 +55,9 @@ itch.io API key. When updating butler, change its version and archive SHA-256 to
 
 The first upload must be marked as playable in the browser on the itch.io project page.
 
+Publishing to itch.io is always the lead's explicit decision. Do not push a `v*` tag, run the
+release workflow, or run `butler push` unless the lead has asked for that specific release.
+
 ## Text
 
 All text in a public release must be written by the lead, not by an AI model. During

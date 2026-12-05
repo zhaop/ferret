@@ -157,6 +157,27 @@ docker compose build --pull
 **`docker compose down --volumes` deletes the stored code, credentials, session
 history, and SSH identity.** Keep backups of work you need to preserve.
 
+### GitHub access
+
+The image includes the GitHub CLI (`gh`). Give it a fine-grained personal access
+token limited to this repository. To store the token, run **inside the container**
+and paste the token when prompted, then press Enter and Ctrl-D:
+
+```sh
+gh auth login --with-token
+gh auth setup-git
+```
+
+`gh` keeps the token in `~/.config/gh/hosts.yml` in the home volume, where every
+session in the container can use it. `gh auth setup-git` lets `git` use it for
+HTTPS remotes. Use an HTTPS URL for the GitHub remote:
+
+```sh
+git remote add origin https://github.com/<owner>/<repo>.git
+```
+
+To replace an expired token, run `gh auth login --with-token` again.
+
 ### Codex remote control
 
 Codex desktop and ChatGPT on iOS share the container's managed app-server.
