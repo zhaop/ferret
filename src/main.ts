@@ -93,6 +93,17 @@ function inContact(ahead: number) {
   return Math.acos(Math.min(1, Math.max(-1, cos))) <= viewAngle();
 }
 
+/** The moment between t0 and t1 where contact starts or ends, found by bisection. */
+function contactEdge(t0: number, t1: number) {
+  const atStart = inContact(t0);
+  for (let i = 0; i < 16; i++) {
+    const mid = (t0 + t1) / 2;
+    if (inContact(mid) === atStart) t0 = mid;
+    else t1 = mid;
+  }
+  return (t0 + t1) / 2;
+}
+
 const LOOKAHEAD = 86400;
 const PASS_STEP = 20;
 
@@ -102,9 +113,9 @@ function upcomingPasses(): [number, number][] {
   let start: number | null = null;
   for (let t = 0; t <= LOOKAHEAD; t += PASS_STEP) {
     const c = inContact(t);
-    if (c && start === null) start = t;
+    if (c && start === null) start = t === 0 ? 0 : contactEdge(t - PASS_STEP, t);
     if (!c && start !== null) {
-      passes.push([start, t]);
+      passes.push([start, contactEdge(t - PASS_STEP, t)]);
       start = null;
     }
   }
@@ -237,13 +248,18 @@ function draw() {
   let run: [number, number][] = [];
   ctx.strokeStyle = CONTACT_COLOR;
   ctx.lineWidth = 3;
+  let before = false;
   for (let i = 0; i <= steps; i++) {
     const t = (i / steps) * FUTURE_ORBITS * period;
-    if (inContact(t)) run.push(groundPoint(t));
-    if (run.length && (!inContact(t) || i === steps)) {
+    const prevT = ((i - 1) / steps) * FUTURE_ORBITS * period;
+    const c = inContact(t);
+    if (i > 0 && c !== before) run.push(groundPoint(contactEdge(prevT, t)));
+    if (c) run.push(groundPoint(t));
+    if (run.length && (!c || i === steps)) {
       strokeLine(run);
       run = [];
     }
+    before = c;
   }
 
   const [lon, lat] = groundPoint(0);
