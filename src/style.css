@@ -75,7 +75,7 @@ button.active {
 }
 
 #panel h2 {
-  margin: 0 0 8px;
+  margin: 12px 0 8px;
   font-size: 13px;
   text-transform: uppercase;
   letter-spacing: 0.08em;
@@ -117,4 +117,46 @@ button.active {
   margin: 10px 0 0;
   font-size: 12px;
   color: #6f7f96;
+}
+
+#panel h2:first-child {
+  margin-top: 0;
+}
+
+.pending {
+  color: #ffc85a;
+}
+
+#contact {
+  margin: 0 0 8px;
+  color: #9fb0c8;
+}
+
+#contact.on {
+  color: #5fe08a;
+}
+
+#timeline {
+  position: relative;
+  height: 10px;
+  background: #141b28;
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+#timeline i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: #5fe08a;
+}
+
+#skip {
+  margin-top: 8px;
+  width: 100%;
+}
+
+button:disabled {
+  opacity: 0.4;
+  cursor: default;
 }

@@ -25,7 +25,15 @@
         <input id="inc" type="range" min="0" max="180" step="1" />
       </label>
       <table id="readout"></table>
-      <p class="hint">Space pauses. Keys 1 to 5 set the time warp.</p>
+      <h2>Ground station</h2>
+      <p id="contact"></p>
+      <div id="timeline"></div>
+      <p class="hint" id="pass-summary"></p>
+      <button id="skip">Skip to next pass (N)</button>
+      <p class="hint">
+        Click the map to move the station. Orbit changes reach the satellite only during
+        contact. Space pauses. Keys 1 to 5 set the time warp.
+      </p>
     </div>
 
     <script type="module" src="./src/main.ts"></script>

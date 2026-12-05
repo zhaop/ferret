@@ -55,7 +55,7 @@ function advance(dt: number) {
 
 /** Edge of the area that can see the satellite above the horizon. */
 function footprint(lonDeg: number, latDeg: number): [number, number][] {
-  const radius = Math.acos(RE / (RE + orbit.altitude));
+  const radius = viewAngle();
   const lat = latDeg * DEG;
   const points: [number, number][] = [];
   for (let b = 0; b <= 360; b += 3) {
@@ -72,6 +72,44 @@ function footprint(lonDeg: number, latDeg: number): [number, number][] {
     points.push([wrapLon(lon2 / DEG), lat2 / DEG]);
   }
   return points;
+}
+
+// ---------- Ground station and contact ----------
+
+const station = { lon: -3.7, lat: 40.4 };
+/** What the player has asked for. It reaches the satellite only during contact. */
+const planned = { altitude: orbit.altitude, inclination: orbit.inclination };
+
+function viewAngle() {
+  return Math.acos(RE / (RE + orbit.altitude));
+}
+
+function inContact(ahead: number) {
+  const [lon, lat] = groundPoint(ahead);
+  const a = lat * DEG;
+  const b = station.lat * DEG;
+  const cos =
+    Math.sin(a) * Math.sin(b) + Math.cos(a) * Math.cos(b) * Math.cos((lon - station.lon) * DEG);
+  return Math.acos(Math.min(1, Math.max(-1, cos))) <= viewAngle();
+}
+
+const LOOKAHEAD = 86400;
+const PASS_STEP = 20;
+
+/** Contact windows in the next 24 hours, as [start, end] in seconds from now. */
+function upcomingPasses(): [number, number][] {
+  const passes: [number, number][] = [];
+  let start: number | null = null;
+  for (let t = 0; t <= LOOKAHEAD; t += PASS_STEP) {
+    const c = inContact(t);
+    if (c && start === null) start = t;
+    if (!c && start !== null) {
+      passes.push([start, t]);
+      start = null;
+    }
+  }
+  if (start !== null) passes.push([start, LOOKAHEAD]);
+  return passes;
 }
 
 // ---------- Map ----------
@@ -160,6 +198,7 @@ function strokeLine(points: [number, number][]) {
   ctx.stroke();
 }
 
+const CONTACT_COLOR = "#5fe08a";
 const FUTURE_ORBITS = 3;
 const PAST_ORBITS = 1;
 const SAMPLES_PER_ORBIT = 240;
@@ -192,12 +231,45 @@ function draw() {
   ctx.strokeStyle = "rgba(255, 200, 90, 0.8)";
   strokeLine(track(0, FUTURE_ORBITS));
 
+  // Parts of the coming track where the station can see the satellite.
+  const period = (2 * Math.PI) / meanMotion(orbit.altitude);
+  const steps = FUTURE_ORBITS * SAMPLES_PER_ORBIT;
+  let run: [number, number][] = [];
+  ctx.strokeStyle = CONTACT_COLOR;
+  ctx.lineWidth = 3;
+  for (let i = 0; i <= steps; i++) {
+    const t = (i / steps) * FUTURE_ORBITS * period;
+    if (inContact(t)) run.push(groundPoint(t));
+    if (run.length && (!inContact(t) || i === steps)) {
+      strokeLine(run);
+      run = [];
+    }
+  }
+
   const [lon, lat] = groundPoint(0);
-  ctx.strokeStyle = "rgba(120, 190, 255, 0.7)";
+  const contact = inContact(0);
+  ctx.strokeStyle = contact ? CONTACT_COLOR : "rgba(120, 190, 255, 0.7)";
   ctx.lineWidth = 1;
   strokeLine(footprint(lon, lat));
 
   const [x, y] = px(lon, lat);
+  const [sx, sy] = px(station.lon, station.lat);
+  if (contact && Math.abs(lon - station.lon) < 180) {
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(x, y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  ctx.fillStyle = contact ? CONTACT_COLOR : "#8fa3bd";
+  ctx.beginPath();
+  ctx.moveTo(sx, sy - 7);
+  ctx.lineTo(sx + 6, sy + 5);
+  ctx.lineTo(sx - 6, sy + 5);
+  ctx.closePath();
+  ctx.fill();
+
   ctx.fillStyle = "#fff";
   ctx.beginPath();
   ctx.arc(x, y, 4, 0, 2 * Math.PI);
@@ -266,11 +338,30 @@ altInput.value = String(altToSlider(orbit.altitude));
 incInput.value = String(orbit.inclination);
 altInput.oninput = () => {
   const alt = sliderToAlt(Number(altInput.value));
-  orbit.altitude = alt < 2000 ? Math.round(alt / 10) * 10 : Math.round(alt / 100) * 100;
+  planned.altitude = alt < 2000 ? Math.round(alt / 10) * 10 : Math.round(alt / 100) * 100;
 };
 incInput.oninput = () => {
-  orbit.inclination = Number(incInput.value);
+  planned.inclination = Number(incInput.value);
 };
+
+canvas.addEventListener("click", (e) => {
+  const lon = ((e.clientX - view.x) / view.w) * 360 - 180;
+  const lat = 90 - ((e.clientY - view.y) / view.h) * 180;
+  if (Math.abs(lon) <= 180 && Math.abs(lat) <= 90) Object.assign(station, { lon, lat });
+});
+
+const contactEl = document.querySelector<HTMLElement>("#contact")!;
+const timelineEl = document.querySelector<HTMLElement>("#timeline")!;
+const passSummary = document.querySelector<HTMLElement>("#pass-summary")!;
+const skipButton = document.querySelector<HTMLButtonElement>("#skip")!;
+let nextContactIn: number | null = null;
+function skipToContact() {
+  if (nextContactIn) advance(nextContactIn + PASS_STEP);
+}
+skipButton.onclick = skipToContact;
+window.addEventListener("keydown", (e) => {
+  if (e.key === "n") skipToContact();
+});
 // Keep keyboard shortcuts working after using a slider or button.
 document.addEventListener("pointerup", () => (document.activeElement as HTMLElement | null)?.blur());
 
@@ -287,8 +378,33 @@ function updateText() {
   const rest = new Date((simTime % 86400) * 1000).toISOString().slice(11, 19);
   clock.textContent = `Day ${days + 1}, ${rest}`;
 
-  altValue.textContent = km(orbit.altitude);
-  incValue.textContent = `${orbit.inclination}°`;
+  altValue.textContent = km(planned.altitude);
+  incValue.textContent = `${planned.inclination}°`;
+  altValue.classList.toggle("pending", planned.altitude !== orbit.altitude);
+  incValue.classList.toggle("pending", planned.inclination !== orbit.inclination);
+
+  const pending =
+    planned.altitude !== orbit.altitude || planned.inclination !== orbit.inclination;
+  const passes = upcomingPasses();
+  const now = passes.length > 0 && passes[0][0] === 0;
+  const next = passes.find(([start]) => start > 0);
+  nextContactIn = now ? null : (next?.[0] ?? null);
+  skipButton.disabled = nextContactIn === null;
+  contactEl.className = now ? "on" : "";
+  contactEl.textContent = now
+    ? `In contact, ${formatDuration(passes[0][1])} left`
+    : next
+      ? `No contact. Next pass in ${formatDuration(next[0])}`
+      : "No contact in the next 24 hours";
+  if (pending) contactEl.textContent += ". Orbit change waits for contact";
+  const total = passes.reduce((sum, [a, b]) => sum + (b - a), 0);
+  passSummary.textContent = `${passes.length} passes, ${formatDuration(total)} of contact in the next 24 h`;
+  timelineEl.innerHTML = passes
+    .map(
+      ([a, b]) =>
+        `<i style="left:${(a / LOOKAHEAD) * 100}%;width:${Math.max(((b - a) / LOOKAHEAD) * 100, 0.6)}%"></i>`,
+    )
+    .join("");
 
   const period = (2 * Math.PI) / meanMotion(orbit.altitude);
   const viewRadius = Math.acos(RE / (RE + orbit.altitude)) * RE;
@@ -314,6 +430,10 @@ function frame(now: number) {
   const dt = Math.min((now - last) / 1000, 0.1);
   last = now;
   if (!paused) advance(dt * speed);
+  if (inContact(0)) {
+    orbit.altitude = planned.altitude;
+    orbit.inclination = planned.inclination;
+  }
   draw();
   updateText();
   requestAnimationFrame(frame);
