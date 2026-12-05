@@ -477,15 +477,23 @@ function drawLand(dpr: number) {
   }
 }
 
-/** Stroke a lon/lat line, breaking it where it wraps around the map edge. */
+/** Stroke a lon/lat line. Where it wraps around the map, it runs off one edge and in at the other. */
 function strokeLine(points: number[][]) {
   ctx.beginPath();
-  let prevLon: number | null = null;
-  for (const [lon, lat] of points) {
-    const [x, y] = px(lon, lat);
-    if (prevLon === null || Math.abs(lon - prevLon) > 180) ctx.moveTo(x, y);
-    else ctx.lineTo(x, y);
-    prevLon = lon;
+  let prev: number[] | null = null;
+  for (const p of points) {
+    const [x, y] = px(p[0], p[1]);
+    if (!prev) {
+      ctx.moveTo(x, y);
+    } else if (Math.abs(p[0] - prev[0]) > 180) {
+      const shift = p[0] > prev[0] ? -360 : 360;
+      ctx.lineTo(...px(p[0] + shift, p[1]));
+      ctx.moveTo(...px(prev[0] - shift, prev[1]));
+      ctx.lineTo(x, y);
+    } else {
+      ctx.lineTo(x, y);
+    }
+    prev = p;
   }
   ctx.stroke();
 }
@@ -552,7 +560,7 @@ function drawSat(sat: Sat) {
   ctx.strokeStyle = "rgba(255, 200, 90, 0.25)";
   strokeLine(sat.trail);
   ctx.strokeStyle = isSel ? TRACK_COLOR : "rgba(255, 200, 90, 0.35)";
-  const ahead = (isSel ? 3 : 1) * period;
+  const ahead = (isSel ? 3 : 0.25) * period;
   strokeLine(track(sat, 0, ahead, period / 240));
 
   if (isSel) {
@@ -751,7 +759,9 @@ launchGo.onclick = launch;
 // The list is redrawn often, so select on press instead of on a full click.
 fleetList.addEventListener("pointerdown", (e) => {
   const row = (e.target as HTMLElement).closest<HTMLElement>("[data-i]");
-  if (row) selected = sats[Number(row.dataset.i)] ?? selected;
+  if (!row) return;
+  const sat = sats[Number(row.dataset.i)];
+  selected = sat === selected ? null : sat;
 });
 
 function setPlacing(p: boolean) {
@@ -785,7 +795,10 @@ window.addEventListener("keydown", (e) => {
   const n = Number(e.key);
   if (n >= 1 && n <= SPEEDS.length) setSpeed(SPEEDS[n - 1]);
   if (e.key === "n") skipToContact();
-  if (e.key === "Escape") setPlacing(false);
+  if (e.key === "Escape") {
+    if (placing) setPlacing(false);
+    else selected = null;
+  }
 });
 // Keep keyboard shortcuts working after using a slider or button.
 document.addEventListener("pointerup", () => (document.activeElement as HTMLElement | null)?.blur());
@@ -834,7 +847,8 @@ function updateText() {
   // Requests
   setHTML(
     $("request-list"),
-    requests
+    [...requests]
+      .sort((a, b) => a.deadline - b.deadline)
       .map((r) => {
         const next = fleetForecast.get(r);
         const ok = next !== undefined && simTime + next.t <= r.deadline;
@@ -873,7 +887,7 @@ function updateText() {
               st.images === 0
                 ? "<span><em>No images delivered yet</em></span>"
                 : `<span><em>${st.images} images, ${dollars(st.earned)}</em><em>${dollars(st.earned / Math.max(age / DAY, 0.5))} per day</em></span>
-                   <span><em>Paid ${percent(st.earned / st.list)} of list price: sharpness ${percent(st.sharp / st.images)}, angle ${percent(st.angle / st.images)}, wait ${percent(st.fresh / st.images)}</em></span>`;
+                   <span><em>Its images sold for ${percent(st.earned / st.list)} of list price on average. That is sharpness ${percent(st.sharp / st.images)} x viewing angle ${percent(st.angle / st.images)} x time on board ${percent(st.fresh / st.images)}.</em></span>`;
             return `<li data-i="${i}" class="${sat === selected ? "sel" : ""}">
               <span><b>${sat.name}</b><b>${km(sat.altitude)}, ${sat.inclination}°</b></span>
               <div class="life"><i class="${left < 0.2 * life ? "low" : ""}" style="width:${(100 * left) / life}%"></i></div>
@@ -926,7 +940,7 @@ function updateText() {
   const contactEl = $("contact");
   contactEl.className = now ? "on" : "";
   contactEl.textContent = !selected
-    ? "No satellite selected"
+    ? "Select a satellite to see its passes"
     : now
       ? `${selected.name} in contact, ${formatDuration(passes[0][1])} left`
       : next
