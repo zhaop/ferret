@@ -31,6 +31,8 @@ feedback.
   Ask when a choice changes the direction of the game or would be expensive to undo.
 - Bring design observations to the lead: dominant strategies, dead time, confusing feedback,
   systems that do not affect decisions.
+- Append the lead's impressions of each build to [docs/playtest-notes.md](docs/playtest-notes.md)
+  as they come in, under the commit they played.
 - Taking screenshots for your own iteration is fine. The lead does not need them in the chat.
 
 ## Commands
