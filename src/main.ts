@@ -267,7 +267,7 @@ const CUSTOMERS = [
   "Orchard Mutual", "Bluewater Logistics", "Sable Mining", "Civic Atlas", "Greenline Rail",
 ];
 const contracts: Contract[] = [];
-const MAX_OFFERS = 4;
+const MAX_OFFERS = 3;
 const OFFER_EVERY = 1.5 * DAY;
 const OFFER_OPEN = 2 * DAY;
 const SAFETY = 3 * 3600; // forecasts want the image taken this long before it is due
@@ -398,7 +398,7 @@ let lastContractForecast = -Infinity;
 
 function say(text: string) {
   messages.unshift(text);
-  messages.length = Math.min(messages.length, 4);
+  messages.length = Math.min(messages.length, 3);
 }
 
 function spawnRequest() {
@@ -922,18 +922,14 @@ function draw() {
   for (const sat of sats) drawSat(sat);
 
   ctx.textAlign = "center";
+  ctx.font = "10px system-ui, sans-serif";
   for (const region of REGIONS) {
-    const [gx, gy] = px(region.lon, region.lat);
     const recent = simTime - region.trendAt < 2 * DAY ? region.trend : 0;
-    ctx.font = "11px system-ui, sans-serif";
-    ctx.fillStyle = "rgba(159, 176, 200, 0.75)";
-    ctx.fillText(region.name, gx, gy);
-    ctx.font = "bold 13px system-ui, sans-serif";
-    ctx.fillStyle = recent > 0 ? "#5fe08a" : recent < 0 ? "#ff7a6b" : "#c9d3e2";
+    ctx.fillStyle =
+      recent > 0 ? "rgba(95, 224, 138, 0.8)" : recent < 0 ? "rgba(255, 122, 107, 0.8)" : "rgba(159, 176, 200, 0.6)";
     ctx.fillText(
-      `demand x${region.demand.toFixed(1)}${recent > 0 ? " ▲" : recent < 0 ? " ▼" : ""}`,
-      gx,
-      gy + 15,
+      `${region.name} x${region.demand.toFixed(1)}${recent > 0 ? " ▲" : recent < 0 ? " ▼" : ""}`,
+      ...px(region.lon, region.lat),
     );
   }
   ctx.textAlign = "start";
@@ -1177,6 +1173,9 @@ window.addEventListener("keydown", (e) => {
     else selected = null;
   }
 });
+$("help-button").onclick = () => $("help").classList.add("on");
+$("help").onclick = () => $("help").classList.remove("on");
+
 // Keep keyboard shortcuts working after using a slider or button.
 document.addEventListener("pointerup", () => (document.activeElement as HTMLElement | null)?.blur());
 
@@ -1230,78 +1229,67 @@ function updateText() {
         const next = fleetForecast.get(r);
         const ok = next !== undefined && simTime + next.t <= r.deadline;
         const status = r.sat
-          ? `On ${r.sat.name}, waiting for a station`
-          : sats.length === 0
-            ? "No satellite yet"
-            : next
-              ? `${next.sat.name}: ${describeFlyover(r, next.t)}`
-              : "Not reached within 2 days";
-        const planLine =
+          ? `on ${r.sat.name}`
+          : !next
+            ? "no flyover"
+            : !ok
+              ? "too late"
+              : `${next.sat.name} in ${formatDuration(next.t)}`;
+        const planNext = planForecast.get(r);
+        const planNote =
           planning && !r.sat
-            ? `<span class="plan"><em>Plan: ${describeFlyover(r, planForecast.get(r))}</em></span>`
+            ? `<em class="plan">plan ${planNext === undefined ? "none" : formatDuration(planNext)}</em>`
             : "";
-        const who = r.contract ? `<span><em>For ${r.contract.customer}</em></span>` : "";
-        return `<li data-lon="${r.lon}" data-lat="${r.lat}" class="${r.sat ? "taken" : ok ? "" : "miss"}">
-          <span><b>${r.name}</b><b>${dollars(valueNow(r))}</b></span>${who}
-          <span><em>${status}</em><em>due in ${formatDuration(r.deadline - simTime)}</em></span>${planLine}</li>`;
+        const title = `${r.contract ? `For ${r.contract.customer}` : "One-off request"}, due in ${formatDuration(r.deadline - simTime)}`;
+        return `<li title="${title}" data-lon="${r.lon}" data-lat="${r.lat}" class="${r.sat ? "taken" : ok ? "" : "miss"}">
+          <span><b>${r.name}${r.contract ? " ★" : ""}</b><em>${status}</em>${planNote}<b>${dollars(valueNow(r))}</b></span></li>`;
       })
       .join(""),
   );
   setHTML($("messages"), messages.map((m) => `<li>${m}</li>`).join(""));
 
-  // Markets
-  setHTML(
-    $("markets"),
-    `<tr><td>Region</td><td>Demand</td><td>Delivered</td><td>Missed</td></tr>` +
-      REGIONS.map((r) => {
-        const recent = simTime - r.trendAt < 2 * DAY ? r.trend : 0;
-        return `<tr><td>${r.name}</td>
-          <td class="${recent > 0 ? "good" : recent < 0 ? "bad" : ""}">x${r.demand.toFixed(1)}${recent > 0 ? " ▲" : recent < 0 ? " ▼" : ""}</td>
-          <td>${r.delivered}</td><td>${r.missed}</td></tr>`;
-      }).join(""),
-  );
-
-  // Contracts
+  // Contracts: offers first with the newest on the left, then contracts under way.
   const grade = (can: number, of: number) => (can >= of ? "good" : can === 0 ? "bad" : "mid");
+  const indexed = contracts.map((c, i) => ({ c, i }));
+  const offers = indexed
+    .filter((x) => x.c.acceptedAt === null)
+    .sort((a, b) => b.c.offeredUntil - a.c.offeredUntil);
+  const active = indexed.filter((x) => x.c.acceptedAt !== null);
   setHTML(
     $("contract-cards"),
-    contracts.length === 0
-      ? `<p class="hint">No offers right now. A new one arrives every day or two.</p>`
-      : contracts
-          .map((c, i) => {
-            const every = c.interval === DAY ? "one a day" : "one every 2 days";
-            const left = c.images - c.issued;
-            if (c.acceptedAt === null) {
-              const outcome = outcomeOf(c);
-              return `<div class="card offer" data-c="${i}" data-lon="${c.lon}" data-lat="${c.lat}">
-                <b>${c.customer}</b>
-                <span>${c.city}: ${c.images} images, ${every}</span>
-                <span>${dollars(c.price)} each, ${dollars(c.penalty)} penalty per miss</span>
-                <span class="${grade(c.fleetCan, left)}">Your fleet can take ${c.fleetCan} of ${left}</span>
-                <span class="${outcome >= 0 ? "good" : "bad"}">Expected: ${outcome >= 0 ? "+" : "-"}${dollars(Math.abs(outcome))}</span>
-                <span><em>Your images sell for about ${percent(paidShare())} of the price</em></span>
-                <span><em>Offer ends in ${formatDuration(c.offeredUntil - simTime)}</em></span>
-                <div><button data-act="accept" data-i="${i}">Accept</button><button data-act="decline" data-i="${i}">Decline</button></div>
-              </div>`;
-            }
-            const net = c.earned - c.missed * c.penalty;
-            const open = requests.find((r) => r.contract === c);
-            return `<div class="card" data-lon="${c.lon}" data-lat="${c.lat}">
+    (offers.length === 0
+      ? `<div class="card none">No offers right now</div>`
+      : offers
+          .map(({ c, i }) => {
+            const outcome = outcomeOf(c);
+            return `<div class="card offer" data-c="${i}" data-lon="${c.lon}" data-lat="${c.lat}">
               <b>${c.customer}</b>
-              <span>${c.city}: ${c.delivered} delivered, ${c.missed} missed, ${c.images - c.delivered - c.missed} to go</span>
-              <span>${net >= 0 ? "+" : "-"}${dollars(Math.abs(net))} so far</span>
-              ${left > 0 ? `<span class="${grade(c.fleetCan, left)}">Your fleet can take ${Math.min(c.fleetCan, left)} of the ${left} still to come</span>` : ""}
-              <span><em>${open ? `Current image due in ${formatDuration(open.deadline - simTime)}` : "Waiting for the next image"}</em></span>
+              <span>${c.city}, ${c.images} images, ${c.interval === DAY ? "daily" : "every 2 days"}</span>
+              <span>${dollars(c.price)} each, ${dollars(c.penalty)} per miss</span>
+              <span class="${grade(c.fleetCan, c.images)}">Can take ${c.fleetCan} of ${c.images}, expect ${outcome >= 0 ? "+" : "-"}${dollars(Math.abs(outcome))}</span>
+              <span><em>${formatDuration(c.offeredUntil - simTime)} to decide</em></span>
+              <div><button data-act="accept" data-i="${i}">Accept</button><button data-act="decline" data-i="${i}">Decline</button></div>
             </div>`;
           })
-          .join(""),
+          .join("")) +
+      `<div id="active">` +
+      active
+        .map(({ c }) => {
+          const left = c.images - c.issued;
+          return `<div class="row" data-lon="${c.lon}" data-lat="${c.lat}">
+            <span><b>${c.city}</b> <em>${c.customer}</em></span>
+            <span class="${c.missed ? "bad" : left > 0 ? grade(c.fleetCan, left) : "good"}">${c.delivered} of ${c.images} delivered${c.missed ? `, ${c.missed} missed` : ""}${left > 0 ? `, can take ${Math.min(c.fleetCan, left)} of ${left} left` : ""}</span>
+          </div>`;
+        })
+        .join("") +
+      `</div>`,
   );
 
   // Satellites
   setHTML(
     fleetList,
     sats.length === 0
-      ? `<li class="empty">Nothing in orbit. Choose an orbit below and launch your first satellite.</li>`
+      ? `<li class="empty">Nothing in orbit. Choose an orbit and launch.</li>`
       : sats
           .map((sat, i) => {
             const life = lifeOf(sat.altitude);
@@ -1309,17 +1297,20 @@ function updateText() {
             const left = life - age;
             const st = sat.stats;
             const stored = requests.filter((r) => r.sat === sat).length;
-            const record =
-              st.images === 0
-                ? "<span><em>No images delivered yet</em></span>"
-                : `<span><em>${st.images} images, ${dollars(st.earned)}</em><em>${dollars(st.earned / Math.max(age / DAY, 0.5))} per day</em></span>
-                   <span><em>Its images sold for ${percent(st.earned / st.list)} of list price on average. That is sharpness ${percent(st.sharp / st.images)} x viewing angle ${percent(st.angle / st.images)} x speed of delivery ${percent(st.fresh / st.images)}.</em></span>`;
+            const perDay = dollars(st.earned / Math.max(age / DAY, 0.5));
+            const detail =
+              sat !== selected
+                ? ""
+                : `<span><em>${formatDuration(left)} of life left</em><em>${stored} of ${STORAGE} stored</em></span>` +
+                  (st.images === 0
+                    ? "<span><em>No images delivered yet</em></span>"
+                    : `<span><em>${st.images} images, ${dollars(st.earned)}</em><em>sold at ${percent(st.earned / st.list)} of price</em></span>
+                       <span><em>sharpness ${percent(st.sharp / st.images)} x angle ${percent(st.angle / st.images)} x speed ${percent(st.fresh / st.images)}</em></span>`) +
+                  `<span><em>Cost ${dollars(sat.cost)}</em><em>${st.earned >= sat.cost ? "paid back" : `${dollars(sat.cost - st.earned)} to pay back`}</em></span>`;
             return `<li data-i="${i}" class="${sat === selected ? "sel" : ""}">
-              <span><b>${sat.name}</b><b>${km(sat.altitude)}, ${sat.inclination}°</b></span>
+              <span><b>${sat.name}</b><em>${km(sat.altitude)}, ${sat.inclination}°</em><b>${perDay}/day</b></span>
               <div class="life"><i class="${left < 0.2 * life ? "low" : ""}" style="width:${(100 * left) / life}%"></i></div>
-              <span><em>${formatDuration(left)} of life left</em><em>${stored} of ${STORAGE} stored</em></span>
-              ${record}
-              <span><em>Cost ${dollars(sat.cost)}</em><em>${st.earned >= sat.cost ? "paid back" : `${dollars(sat.cost - st.earned)} to pay back`}</em></span>
+              ${detail}
             </li>`;
           })
           .join(""),
@@ -1400,9 +1391,8 @@ function updateText() {
   $("pass-summary").textContent =
     sats.length === 0
       ? ""
-      : `Fleet contact in the next 24 h: ${formatDuration(total("now"))}` +
-        (ghost ? `, and ${formatDuration(total("added"))} more with a station here` : "") +
-        (placing && !ghost ? ". Move over the map to see what a new station adds" : "");
+      : `Contact per day: ${formatDuration(total("now"))}` +
+        (ghost ? `, +${formatDuration(total("added"))} with a station here` : "");
   setHTML(
     $("pass-bars"),
     bars
@@ -1562,9 +1552,7 @@ function drawChart() {
 
   const r = baseRate();
   $("chart-caption").textContent =
-    `One-off requests less upkeep: ${r >= 0 ? "+" : "-"}${dollars(Math.abs(r))} per day. ` +
-    `Dashed: the next 10 days, with contract payments and penalties as forecast. ` +
-    `Red marks: a satellite wears out. Point at an offer to see it added in white.`;
+    `${r >= 0 ? "+" : "-"}${dollars(Math.abs(r))} per day before contracts`;
 }
 
 // ---------- Main loop ----------

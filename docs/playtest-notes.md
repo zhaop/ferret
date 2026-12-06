@@ -179,3 +179,10 @@ Pace and controls:
   auto-accept doubtful.
 - Forecasts that flip without anything happening ("3 of 4" to "4 of 4" and back, "flyover is
   too late" to "flyover in x h") undermine trust in them.
+
+### Build `b5834e0`: regional markets
+
+- The markets added a lot of text: "the left sidebar and the map are a bit text-swamped now".
+  Satellites became hard to reach in the sidebar, and contracts ran off the right of the screen.
+  "There's a little too much text all over the place to the point where I don't see the things I
+  care about at once anymore." New contracts should be on the left where they can be seen.
