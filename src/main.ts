@@ -208,6 +208,7 @@ type Request = {
   payout: number; // list price, thousands of dollars
   deadline: number; // sim time
   issuedAt: number;
+  aged: number; // seconds it has been losing value: a camera request waiting for an image does not age at night
   sat: Sat | null; // the satellite holding the image, once taken
   capturedAt: number;
   sharp: number;
@@ -372,11 +373,9 @@ const SAFETY = 3 * 3600; // forecasts want the image taken this long before it i
 let nextOffer = 0.2 * DAY;
 
 /** A city in the region with no open request or contract, if there is one. */
-function freeCity(region: number, inDaylight = false): [string, number, number, number] | undefined {
+function freeCity(region: number): [string, number, number, number] | undefined {
   const used = new Set([...requests.map((r) => r.name), ...contracts.map((c) => c.city)]);
-  const free = CITIES.filter(
-    (c) => c[3] === region && !used.has(c[0]) && (!inDaylight || daylit(c[2], c[1], 0)),
-  );
+  const free = CITIES.filter((c) => c[3] === region && !used.has(c[0]));
   return free[Math.floor(Math.random() * free.length)];
 }
 
@@ -430,6 +429,7 @@ function updateContracts() {
         payout: c.price,
         deadline: c.acceptedAt + c.issued * c.interval,
         issuedAt: simTime,
+    aged: 0,
         sat: null,
         capturedAt: 0,
         sharp: 1,
@@ -549,19 +549,19 @@ let nextEvent = 0.6 * DAY;
 
 /** An urgent request at a random place on land, as far north or south as people live. */
 function spawnEvent() {
-  const [name, wants] = EVENTS[Math.floor(Math.random() * EVENTS.length)];
   let lon = 0;
   let lat = 0;
   for (let tries = 0; tries < 200; tries++) {
     lon = -180 + 360 * Math.random();
     lat = Math.asin(-0.82 + 1.78 * Math.random()) / DEG; // 55 S to 74 N, even by area
-    if (isLand(lon, lat) && (wants === "radar" || daylit(lon, lat, 0))) break;
+    if (isLand(lon, lat)) break;
   }
-  if (!isLand(lon, lat) || (wants === "camera" && !daylit(lon, lat, 0))) return;
+  if (!isLand(lon, lat)) return;
   let region = 0;
   REGIONS.forEach((r, i) => {
     if (angleBetween(lon, lat, r.lon, r.lat) < angleBetween(lon, lat, REGIONS[region].lon, REGIONS[region].lat)) region = i;
   });
+  const [name, wants] = EVENTS[Math.floor(Math.random() * EVENTS.length)];
   requests.push({
     contract: null,
     region,
@@ -572,8 +572,9 @@ function spawnEvent() {
     lon,
     lat,
     payout: 80 + 10 * Math.floor(Math.random() * 9),
-    deadline: simTime + (0.5 + 0.5 * Math.random()) * DAY,
+    deadline: simTime + (wants === "camera" ? 1 + 0.5 * Math.random() : 0.5 + 0.5 * Math.random()) * DAY,
     issuedAt: simTime,
+    aged: 0,
     sat: null,
     capturedAt: 0,
     sharp: 1,
@@ -584,13 +585,10 @@ function spawnEvent() {
 }
 
 function spawnRequest() {
-  // A camera request is only made where it is day, so it never loses value to a night
-  // nothing could have been done about.
-  const wants: Sensor = Math.random() < RADAR_SHARE ? "radar" : "camera";
-  let city: [string, number, number, number] | undefined;
-  for (let tries = 0; tries < 8 && !city; tries++) city = freeCity(pickRegion(), wants === "camera");
+  const city = freeCity(pickRegion());
   if (!city) return;
   const [name, lat, lon, region] = city;
+  const wants: Sensor = Math.random() < RADAR_SHARE ? "radar" : "camera";
   requests.push({
     wants,
     contract: null,
@@ -603,6 +601,7 @@ function spawnRequest() {
     payout: Math.round(((20 + 5 * Math.floor(Math.random() * 9)) * (wants === "radar" ? RADAR_PRICE : 1)) / 5) * 5,
     deadline: simTime + (2 + 2 * Math.random()) * DAY,
     issuedAt: simTime,
+    aged: 0,
     sat: null,
     capturedAt: 0,
     sharp: 1,
@@ -618,7 +617,7 @@ function removeRequest(r: Request) {
 
 /** Share of its value a request keeps: it loses 1% per hour from the moment it is made, down to 30%. */
 function freshness(r: Request) {
-  return Math.max(0.3, 1 - (r.decay * (simTime - r.issuedAt)) / 3600);
+  return Math.max(0.3, 1 - (r.decay * r.aged) / 3600);
 }
 
 /** What a request pays if delivered right now. An image not yet taken is valued as a perfect one. */
@@ -781,6 +780,9 @@ function tick(dt: number) {
     }
   }
   updateContracts();
+  for (const r of requests) {
+    if (r.sat || r.wants === "radar" || daylit(r.lon, r.lat, 0)) r.aged += dt;
+  }
 }
 
 /** Run the game forward in small steps, so fast warp does not skip over events. */
@@ -1502,7 +1504,7 @@ function requestTip(r: Request) {
         ? `${next.sat.name} gets there too late`
         : `${next.sat.name} flies over in ${formatDuration(next.t)}`;
   return `<b>${r.name}</b>, ${r.wants} image<br>${r.contract ? `for ${r.contract.customer}` : r.event ? `in ${REGIONS[r.region].name}, loses ${percent(r.decay)} of its value per hour` : "one-off request"}<br>
-    Price ${dollars(r.payout)}, now worth ${dollars(valueNow(r))}<br>
+    Price ${dollars(r.payout)}, now worth ${dollars(valueNow(r))}${!r.sat && r.wants === "camera" && !daylit(r.lon, r.lat, 0) ? ", holds its value until morning" : ""}<br>
     Due in ${formatDuration(r.deadline - simTime)}<br>${status}`;
 }
 

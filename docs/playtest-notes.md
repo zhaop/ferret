@@ -304,3 +304,5 @@ The reboost story was "one sample out of a distribution", so the lead reacted to
   events only appear where it is day. Rejected: creating them at local sunrise, because every
   request would then be freshest just after sunrise and an early-morning sun-synchronous orbit
   would be the single best slot, a recipe made by the rule and not by physics.
+- Reversed soon after in favor of a more general rule: camera requests do not lose value
+  overnight. It also covers contract images, which are requested on a fixed schedule.
