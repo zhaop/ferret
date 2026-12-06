@@ -224,3 +224,30 @@ Pace and controls:
   vertically integrated space company, not "just" an Earth imaging company. Going deep on
   imaging alone is not everything the lead wants to explore. Aware this pulls toward
   overscoping, and wants to test for it without blowing up scope.
+
+### Interview on direction (2026-12-06)
+
+- Twenty hours in, it should feel like RimWorld, Factorio or Simutrans: a system that runs on
+  its own, whose pieces can be seen working, with an overview of larger goals. The system is
+  ground infrastructure (launch sites, downlink, uplink, radars) and space infrastructure
+  (relays, trackers).
+- The imagined moment: a space agency offers a well-paid contract to reboost a failing
+  satellite within months. The lead works out how: a prototype lab builds a servicer (robot
+  arm, attitude determination, power, comms), a launch slot is ordered from a medium-lift
+  provider, a few launch windows fit the rendezvous, and four relay satellites placed "last
+  year" give coverage for the planned orbit.
+- "Vertically integrated" means seeing my own pieces work together: ground, space, perhaps also
+  automations, procedures, people and assignments.
+- Design is satisfying for seeing it succeed afterward, and for tinkering until the predictions
+  line up.
+- What keeps play going: "there's so much more I could link up on this map", and marginal
+  improvements to profit, coverage and delivery time. It stops when keeping track of the state
+  and the interface is more work than thinking about the game.
+- What should be hard: not the unfamiliar geometry of orbits, which should get easier as the
+  player learns. The hard part should be that the system could always work better if the
+  physics and its nonlinearities were understood better. More pressure is welcome if it forces
+  interesting choices: people (survival), or the unpredictability of space. The imaging
+  satellites feel "on rails on a predictable timeline".
+- Of rockets, satellite design, a second business and going beyond Earth orbit, the one the
+  lead would be saddest to lose is going beyond Earth orbit.
+- A buy-or-own launch choice "lands a lot in economic simulation".
