@@ -1555,8 +1555,12 @@ function contractEvents(c: Contract): [number, number][] {
   return events;
 }
 
-/** Money over the next ten days if nothing changes, with accepted contracts and `extra`. */
-function projection(extra: Contract | null) {
+/**
+ * Money over the next ten days if nothing changes, with accepted contracts and `extra`.
+ * `cost` is spent now and `upkeep` is added per day, to preview a purchase. Only the known
+ * costs are shown; what the purchase would earn is not guessed.
+ */
+function projection(extra: Contract | null, cost = 0, upkeep = 0) {
   const t1 = simTime + 10 * DAY;
   const events: { t: number; add: number; drop: number }[] = [];
   for (const c of contracts) {
@@ -1568,10 +1572,11 @@ function projection(extra: Contract | null) {
   const perSat = sats.length ? Math.max(0, rate + stations.length * STATION_UPKEEP) / sats.length : 0;
   for (const s of sats) events.push({ t: s.launchedAt + lifeOf(s.altitude), add: 0, drop: perSat });
   events.sort((a, b) => a.t - b.t);
+  rate -= upkeep;
 
-  const points = [[simTime, money]];
+  const points = [[simTime, money], [simTime, money - cost]];
   let t = simTime;
-  let m = money;
+  let m = money - cost;
   for (const e of events) {
     if (e.t > t1) break;
     m += (rate * (e.t - t)) / DAY;
@@ -1590,7 +1595,15 @@ function drawChart() {
   const past = history.filter((h) => h.t >= t0).map((h) => [h.t, h.money]);
   past.push([simTime, money]);
   const future = projection(null);
-  const withOffer = hoveredOffer && hoveredOffer.acceptedAt === null ? projection(hoveredOffer) : null;
+  // In white: the offer under the pointer, or the launch or station being planned.
+  const withOffer =
+    hoveredOffer && hoveredOffer.acceptedAt === null
+      ? projection(hoveredOffer)
+      : placing
+        ? projection(null, stationPrice(), STATION_UPKEEP)
+        : planning
+          ? projection(null, launchCost(plan.altitude, plan.inclination))
+          : null;
 
   const values = [...past, ...future, ...(withOffer ?? [])].map((p) => p[1]);
   const lo = Math.min(0, ...values);
@@ -1644,7 +1657,11 @@ function drawChart() {
 
   const r = baseRate();
   $("chart-caption").textContent =
-    `${r >= 0 ? "+" : "-"}${dollars(Math.abs(r))} per day before contracts`;
+    placing
+      ? "White: after building this station"
+      : planning
+        ? "White: after this launch"
+        : `${r >= 0 ? "+" : "-"}${dollars(Math.abs(r))} per day before contracts`;
 }
 
 // ---------- Main loop ----------
