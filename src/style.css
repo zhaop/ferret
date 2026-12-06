@@ -894,3 +894,8 @@ h2 em {
 #topbar > :not(#stats) {
   flex-shrink: 0;
 }
+
+/* The money chart lives in the sidebar now that the bottom panel is gone. */
+#money-box {
+  flex: none;
+}

@@ -37,7 +37,7 @@ const ALT_MAX = 40000;
 // take it. A camera needs daylight. A radar lights the ground itself, so it works at night, and
 // the satellite costs more.
 type Sensor = "camera" | "radar" | "scanner";
-const RADAR_SHARE = 0.3; // share of city requests and contracts that want radar
+const RADAR_SHARE = 0.3; // share of city requests that want radar
 const RADAR_PRICE = 1.3; // radar images sell for this much more
 const RADAR_COST = 250; // thousands of dollars on top of a camera satellite
 
@@ -267,7 +267,6 @@ type Sat = Orbit & {
   stats: Stats;
   // Forecasts, refreshed one satellite at a time to keep frames short.
   fly: Map<Request, number>; // sim time its camera next reaches each open request
-  takes: Map<Contract, Set<number>>; // which images of each contract it can take in time
   bar: PassBar;
 };
 type Request = {
@@ -282,35 +281,10 @@ type Request = {
   capturedAt: number;
   sharp: number;
   angle: number;
-  contract: Contract | null;
   region: number;
   wants: Sensor;
   event: boolean; // something happening now, anywhere on land: pays well, loses value fast
   decay: number; // share of its value lost per hour
-};
-
-/** A customer's offer: a series of images of one city, one per interval, with a penalty per miss. */
-type Contract = {
-  customer: string;
-  city: string;
-  region: number;
-  wants: Sensor;
-  lon: number;
-  lat: number;
-  images: number;
-  interval: number; // seconds between images
-  price: number; // per image, thousands of dollars
-  penalty: number; // per missed image
-  offeredUntil: number; // sim time the offer lapses
-  acceptedAt: number | null;
-  issued: number; // image requests raised so far
-  delivered: number;
-  missed: number;
-  earned: number;
-  fleetCan: number; // images still to come that the fleet is forecast to take
-  hits: boolean[]; // the same forecast, one entry per image still to come
-  planCan: number | null; // the same with the planned launch added
-  checkedAt: number; // real time by which every satellite has looked at it
 };
 
 // Thousands of dollars. For testing, `?money=5000` in the address sets the starting amount.
@@ -329,8 +303,7 @@ const stationPrice = () => STATION_PRICE;
 
 // Money over time, for the chart. `capex` is the total spent on launches and stations.
 let capex = 0;
-let contractNet = 0; // contract payments less penalties so far
-const history = [{ t: START, money, capex, contractNet }];
+const history = [{ t: START, money, capex }];
 let lastSample = START;
 
 // The books, one entry per day, in thousands of dollars. `wear` spreads each launch's cost
@@ -350,10 +323,8 @@ const regionBooks = (region: number) =>
 type Retired = { sensor: Sensor; name: string; altitude: number; inclination: number; lived: number; cost: number; stats: Stats };
 const retired: Retired[] = [];
 
-let autoAccept = true;
 /** The place under the pointer in a list or card, ringed on the map. */
 let hovered: { lon: number; lat: number } | null = null;
-let hoveredOffer: Contract | null = null;
 /** Where a new station would go, while one is being placed. */
 let ghost: { lon: number; lat: number } | null = null;
 let placing = false;
@@ -481,178 +452,14 @@ type Kind = "gain" | "loss" | "info";
 const messages: { text: string; kind: Kind; t: number }[] = [];
 let nextSpawn = SPAWN_EVERY;
 
-const CUSTOMERS = [
-  "Northlight Insurance", "Halden Agri", "Meridian Ports", "Tessel Mapping", "Kestrel Energy",
-  "Orchard Mutual", "Bluewater Logistics", "Sable Mining", "Civic Atlas", "Greenline Rail",
-];
-const contracts: Contract[] = [];
-const MAX_OFFERS = 3;
-const OFFER_EVERY = 1.5 * DAY;
-const OFFER_OPEN = 2 * DAY;
-const SAFETY = 3 * 3600; // forecasts want the image taken this long before it is due
-let nextOffer = 0.2 * DAY;
-
-/** A city in the region with no open request or contract, if there is one. */
+/** A city in the region with no open request, if there is one. */
 function freeCity(region: number): [string, number, number, number] | undefined {
-  const used = new Set([...requests.map((r) => r.name), ...contracts.map((c) => c.city)]);
+  const used = new Set(requests.map((r) => r.name));
   const free = CITIES.filter((c) => c[3] === region && !used.has(c[0]));
   return free[Math.floor(Math.random() * free.length)];
 }
 
-function offerContract() {
-  const found = freeCity(pickRegion());
-  if (!found) return;
-  const [city, lat, lon, region] = found;
-  const wants: Sensor = Math.random() < RADAR_SHARE ? "radar" : "camera";
-  const price = Math.round(((50 + 5 * Math.floor(Math.random() * 9)) * (wants === "radar" ? RADAR_PRICE : 1)) / 5) * 5;
-  contracts.push({
-    wants,
-    customer: CUSTOMERS[Math.floor(Math.random() * CUSTOMERS.length)],
-    city,
-    region,
-    lon,
-    lat,
-    images: 3 + Math.floor(Math.random() * 3),
-    interval: (1 + Math.floor(Math.random() * 2)) * DAY,
-    price,
-    penalty: Math.round(price / 10) * 5,
-    offeredUntil: simTime + OFFER_OPEN,
-    acceptedAt: null,
-    issued: 0,
-    delivered: 0,
-    missed: 0,
-    earned: 0,
-    fleetCan: 0,
-    checkedAt: performance.now() + 2200,
-    hits: [],
-    planCan: null,
-  });
-  lastContractForecast = -Infinity;
-}
-
-function updateContracts() {
-  if (simTime >= nextOffer) {
-    if (contracts.filter((c) => c.acceptedAt === null).length < MAX_OFFERS) offerContract();
-    nextOffer = simTime + OFFER_EVERY / (totalDemand() / REGIONS.length);
-  }
-  for (const c of [...contracts]) {
-    if (c.acceptedAt === null) {
-      if (simTime > c.offeredUntil) {
-        record("offer lapsed", { city: c.city, wants: c.wants, images: c.images, fleetCan: c.fleetCan });
-        contracts.splice(contracts.indexOf(c), 1);
-      }
-      continue;
-    }
-    if (c.issued < c.images && simTime >= c.acceptedAt + c.issued * c.interval) {
-      c.issued++;
-      requests.push({
-        name: c.city,
-        lon: c.lon,
-        lat: c.lat,
-        payout: c.price,
-        deadline: c.acceptedAt + c.issued * c.interval,
-        issuedAt: simTime,
-    aged: 0,
-        sat: null,
-        capturedAt: 0,
-        sharp: 1,
-        angle: 1,
-        contract: c,
-        region: c.region,
-        wants: c.wants,
-        event: false,
-        decay: CITY_DECAY,
-      });
-    }
-    if (c.delivered + c.missed >= c.images) {
-      say(`${c.customer} contract done: ${c.delivered} of ${c.images} delivered`);
-      contracts.splice(contracts.indexOf(c), 1);
-    }
-  }
-}
-
-/** What an offer is expected to net: forecast images at what the fleet's images sell for, less penalties. */
-const outcomeOf = (c: Contract) =>
-  c.fleetCan * c.price * paidShare() - (c.images - c.fleetCan) * c.penalty;
-
-let acceptingByHand = false;
-function accept(c: Contract) {
-  record("accept", { byHand: acceptingByHand, city: c.city, wants: c.wants, images: c.images, price: c.price, fleetCan: c.fleetCan });
-  c.acceptedAt = simTime;
-  say(`Accepted ${c.customer}: ${c.images} images of ${c.city}`);
-  flash(c.lon, c.lat, c.customer, "#fff");
-}
-
-/** The images of a contract still to be requested, as [start, end] seconds from now. */
-function windowsOf(c: Contract): [number, number][] {
-  const base = c.acceptedAt ?? simTime;
-  const windows: [number, number][] = [];
-  for (let k = c.issued; k < c.images; k++) {
-    windows.push([
-      Math.max(0, base + k * c.interval - simTime),
-      base + (k + 1) * c.interval - simTime - SAFETY,
-    ]);
-  }
-  return windows;
-}
-
-/** The images of each contract, by number, that this orbit's camera can take in time. */
-function scanContracts(o: Orbit, life: number) {
-  const windows = contracts.map(windowsOf);
-  const horizon = Math.min(life, Math.max(0, ...windows.flat().map((w) => w[1])));
-  const result = new Map<Contract, Set<number>>(contracts.map((c) => [c, new Set()]));
-  const reach = reachAngle(o.altitude);
-  for (let t = gridStart(); t <= horizon; t += FORECAST_STEP) {
-    const [lon, lat] = groundPoint(o, t);
-    contracts.forEach((c, i) => {
-      if (c.wants !== o.sensor || Math.abs(lat - c.lat) * DEG > reach) return;
-      if (angleBetween(lon, lat, c.lon, c.lat) > reach || !canSee(o, c.lon, c.lat, t)) return;
-      const k = windows[i].findIndex(([a, b]) => t >= a && t <= b);
-      if (k >= 0) result.get(c)!.add(c.issued + k);
-    });
-  }
-  return result;
-}
-
 const lifeLeft = (sat: Sat) => lifeOf(sat.altitude) - (simTime - sat.launchedAt);
-let planTakes = new Map<Contract, Set<number>>();
-let lastContractForecast = -Infinity;
-let lastSatScan = -Infinity;
-let scanTurn = 0;
-
-/** For each contract, count the coming images some satellite can take in time. */
-function refreshContractForecasts(now: number) {
-  let changed = false;
-  if (sats.length > 0 && now - lastSatScan >= 2000 / sats.length) {
-    scanTurn = (scanTurn + 1) % sats.length;
-    const sat = sats[scanTurn];
-    sat.takes = scanContracts(sat, lifeLeft(sat));
-    lastSatScan = now;
-    changed = true;
-  }
-  if (now - lastContractForecast > 2000) {
-    if (planning) planTakes = scanContracts(planOrbit(), lifeOf(plan.altitude));
-    lastContractForecast = now;
-    changed = true;
-  }
-  if (!changed) return;
-  for (const c of contracts) {
-    const hits: boolean[] = [];
-    const withPlan: boolean[] = [];
-    for (let k = c.issued; k < c.images; k++) {
-      hits.push(sats.some((sat) => sat.takes.get(c)?.has(k)));
-      withPlan.push(hits[hits.length - 1] || !!planTakes.get(c)?.has(k));
-    }
-    c.hits = hits;
-    c.fleetCan = hits.filter(Boolean).length;
-    c.planCan = planning ? withPlan.filter(Boolean).length : null;
-  }
-  if (autoAccept) {
-    for (const c of contracts) {
-      if (c.acceptedAt === null && now >= c.checkedAt && c.fleetCan >= c.images) accept(c);
-    }
-  }
-}
 
 /** Add a line to the event log: money in, money or capability lost, or a decision taken. */
 function say(text: string, kind: Kind = "info") {
@@ -689,7 +496,6 @@ function spawnEvent() {
     if (angleBetween(lon, lat, r.lon, r.lat) < angleBetween(lon, lat, REGIONS[region].lon, REGIONS[region].lat)) region = i;
   });
   requests.push({
-    contract: null,
     region,
     wants,
     event: true,
@@ -717,7 +523,6 @@ function spawnRequest() {
   const wants: Sensor = Math.random() < RADAR_SHARE ? "radar" : "camera";
   requests.push({
     wants,
-    contract: null,
     region,
     event: false,
     decay: CITY_DECAY,
@@ -779,15 +584,12 @@ function launch() {
     lastTrail: -Infinity,
     stats: { images: 0, earned: 0, list: 0, sharp: 0, angle: 0, fresh: 0 },
     fly: new Map(),
-    takes: new Map(),
     bar: { sat: null!, now: [], added: [] },
   };
-  sat.takes = scanContracts(sat, lifeOf(sat.altitude));
   refreshSat(sat);
   sats.push(sat);
   selected = sat;
   planning = false;
-  lastContractForecast = -Infinity;
   record("launch", {
     name: sat.name, altitude: sat.altitude, inclination: sat.inclination, sensor: sat.sensor, cost,
     moneyAfter: Math.round(money), crossing: Number(crossingTime(sat).toFixed(2)), tweaks: planTweaks,
@@ -857,7 +659,6 @@ function changeAltitude() {
   say(`${sat.name} moved from ${km(sat.altitude)} to ${km(change.altitude)}`);
   sat.fuel -= cost;
   sat.altitude = change.altitude;
-  sat.takes = scanContracts(sat, lifeLeft(sat));
   refreshSat(sat);
 }
 
@@ -904,18 +705,17 @@ function tick(dt: number) {
       sats: sats.map((x) => ({ name: x.name, altitude: x.altitude, inclination: x.inclination, sensor: x.sensor, earning: Math.round(earning(x)) })),
       demand: REGIONS.map((r) => Number(r.demand.toFixed(2))),
       coverage: PRODUCTS.map((_, k) => REGIONS.map((_, i) => Number(coverage(i, k).toFixed(2)))),
-      open: requests.length, offers: contracts.filter((c) => c.acceptedAt === null).length,
-      contracts: contracts.filter((c) => c.acceptedAt !== null).length,
+      open: requests.length,
     });
   }
   if (simTime - lastSample >= DAY / 4) {
-    history.push({ t: simTime, money, capex, contractNet });
+    history.push({ t: simTime, money, capex });
     lastSample = simTime;
   }
 
   if (simTime >= nextSpawn) {
     const scale = totalDemand() / REGIONS.length;
-    if (requests.filter((r) => !r.contract && !r.event).length < Math.round(MAX_REQUESTS * scale)) spawnRequest();
+    if (requests.filter((r) => !r.event).length < Math.round(MAX_REQUESTS * scale)) spawnRequest();
     nextSpawn = simTime + SPAWN_EVERY / scale;
   }
   if (simTime >= nextEvent) {
@@ -1026,11 +826,6 @@ function tick(dt: number) {
         const r = stored.sort((a, b) => a.capturedAt - b.capturedAt)[0];
         const pay = valueNow(r);
         money += pay;
-        if (r.contract) {
-          r.contract.delivered++;
-          r.contract.earned += pay;
-          contractNet += pay;
-        }
         const st = sat.stats;
         st.images++;
         st.earned += pay;
@@ -1055,7 +850,7 @@ function tick(dt: number) {
         inDay.list += r.payout;
         grow(r.region, 0.025 * freshness(r));
         record("delivered", {
-          name: r.name, wants: r.wants, event: r.event, contract: !!r.contract, sat: sat.name, pay, price: r.payout,
+          name: r.name, wants: r.wants, event: r.event, sat: sat.name, pay, price: r.payout,
           waitHours: Number(((r.capturedAt - r.issuedAt) / 3600).toFixed(1)),
           boardHours: Number(((simTime - r.capturedAt) / 3600).toFixed(1)),
         });
@@ -1080,27 +875,16 @@ function tick(dt: number) {
   for (const r of [...requests]) {
     if (simTime > r.deadline) {
       record("missed", {
-        name: r.name, wants: r.wants, event: r.event, contract: !!r.contract, price: r.payout, lat: Math.round(r.lat),
+        name: r.name, wants: r.wants, event: r.event, price: r.payout, lat: Math.round(r.lat),
         onBoard: !!r.sat, haveSensor: sats.some((x) => x.sensor === r.wants),
       });
-      if (r.contract) {
-        r.contract.missed++;
-        grow(r.region, -0.1);
-        money -= r.contract.penalty;
-        books().penalties += r.contract.penalty;
-        contractNet -= r.contract.penalty;
-        say(`Missed ${r.name} for ${r.contract.customer}, -${dollars(r.contract.penalty)}`, "loss");
-        flash(r.lon, r.lat, `-${dollars(r.contract.penalty)}`, "#ff7a6b");
-      } else {
-        say(`Request for ${r.name} expired`, "loss");
-        if (sats.some((sat) => sat.sensor === r.wants)) grow(r.region, -0.02);
-      }
+      say(`Request for ${r.name} expired`, "loss");
+      if (sats.some((sat) => sat.sensor === r.wants)) grow(r.region, -0.02);
       REGIONS[r.region].missed++;
       regionBooks(r.region).missed++;
       removeRequest(r);
     }
   }
-  updateContracts();
   for (const r of requests) {
     if (r.sat || r.wants === "radar" || daylit(r.lon, r.lat, 0)) r.aged += dt;
   }
@@ -1255,7 +1039,7 @@ function resize() {
   const top = document.querySelector<HTMLElement>("#topbar")!.offsetHeight;
   const side = document.querySelector<HTMLElement>("#sidebar")!.offsetWidth;
   const availW = window.innerWidth - side;
-  const availH = window.innerHeight - top - $("contracts").offsetHeight;
+  const availH = window.innerHeight - top;
   view.w = Math.min(availW, availH * 2);
   view.h = view.w / 2;
   view.x = side + (availW - view.w) / 2;
@@ -1630,18 +1414,6 @@ function draw() {
     ctx.stroke();
   }
 
-  // Cities under contract or on offer, when no request for them is open right now.
-  for (const c of contracts) {
-    if (requests.some((r) => r.contract === c)) continue;
-    const [cx, cy] = px(c.lon, c.lat);
-    ctx.strokeStyle = "#fff";
-    ctx.fillStyle = "#fff";
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(cx - 4, cy - 4, 8, 8);
-    ctx.strokeStyle = ctx.fillStyle = "#fff";
-    ctx.fillText(c.acceptedAt === null ? `${c.city} (offer)` : c.city, cx + 9, cy + 4);
-  }
-
   for (const s of stations) {
     const [sx, sy] = px(s.lon, s.lat);
     ctx.fillStyle = s.user ? CONTACT_COLOR : "#8fa3bd";
@@ -1764,12 +1536,12 @@ altInput.oninput = () => {
   const alt = sliderToAlt(Number(altInput.value));
   plan.altitude = alt < 2000 ? Math.round(alt / 10) * 10 : Math.round(alt / 100) * 100;
   planTweaks++;
-  lastForecast = lastContractForecast = -Infinity;
+  lastForecast = -Infinity;
 };
 incInput.oninput = () => {
   plan.inclination = Number(incInput.value);
   planTweaks++;
-  lastForecast = lastContractForecast = -Infinity;
+  lastForecast = -Infinity;
 };
 
 for (const button of document.querySelectorAll<HTMLButtonElement>("#sensor button")) {
@@ -1781,32 +1553,16 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("#sensor butto
     altInput.value = String(altToSlider(plan.altitude));
     incInput.value = String(plan.inclination);
     planTweaks++;
-    lastForecast = lastContractForecast = -Infinity;
+    lastForecast = -Infinity;
   };
 }
 
 function setPlanning(p: boolean) {
   planning = p;
   record(p ? "plan opened" : "plan closed");
-  lastForecast = lastContractForecast = -Infinity;
+  lastForecast = -Infinity;
 }
 
-// Cards are redrawn often, so act on press instead of on a full click.
-$("contract-cards").addEventListener("pointerdown", (e) => {
-  const button = (e.target as HTMLElement).closest<HTMLElement>("[data-act]");
-  if (!button) return;
-  const c = contracts[Number(button.dataset.i)];
-  if (!c) return;
-  if (button.dataset.act === "accept") {
-    acceptingByHand = true;
-    accept(c);
-    acceptingByHand = false;
-  } else {
-    record("decline", { city: c.city, wants: c.wants, images: c.images, price: c.price, fleetCan: c.fleetCan });
-    contracts.splice(contracts.indexOf(c), 1);
-  }
-  lastContractForecast = -Infinity;
-});
 planLaunch.onclick = () => setPlanning(true);
 launchCancel.onclick = () => setPlanning(false);
 
@@ -1874,16 +1630,9 @@ canvas.addEventListener("click", (e) => {
   lastForecast = -Infinity;
 });
 
-$<HTMLInputElement>("auto-accept").onchange = (e) => {
-  autoAccept = (e.target as HTMLInputElement).checked;
-  record("auto-accept", { on: autoAccept });
-  lastContractForecast = -Infinity;
-};
-
 document.addEventListener("pointermove", (e) => {
   const el = (e.target as HTMLElement).closest<HTMLElement>("[data-lon]");
   hovered = el ? { lon: Number(el.dataset.lon), lat: Number(el.dataset.lat) } : null;
-  hoveredOffer = el?.dataset.c ? (contracts[Number(el.dataset.c)] ?? null) : null;
   ghost = null;
   if (placing && e.target === canvas) {
     const lon = ((e.clientX - view.x) / view.w) * 360 - 180;
@@ -1957,18 +1706,9 @@ function requestTip(r: Request) {
       : simTime + next.t > r.deadline
         ? `${next.sat.name} gets there too late`
         : `${next.sat.name} flies over in ${formatDuration(next.t)}`;
-  return `<b>${r.name}</b>, ${r.wants} image<br>${r.contract ? `for ${r.contract.customer}` : r.event ? `in ${REGIONS[r.region].name}, loses ${percent(r.decay)} of its value per hour` : "one-off request"}<br>
+  return `<b>${r.name}</b>, ${r.wants} image<br>${r.event ? `in ${REGIONS[r.region].name}, loses ${percent(r.decay)} of its value per hour` : "one-off request"}<br>
     Price ${dollars(r.payout)}, now worth ${dollars(valueNow(r))}${!r.sat && r.wants === "camera" && !daylit(r.lon, r.lat, 0) ? ", holds its value until morning" : ""}<br>
     Due in ${formatDuration(r.deadline - simTime)}<br>${status}`;
-}
-
-function contractTip(c: Contract) {
-  const terms = `${c.images} ${c.wants} images, ${c.interval === DAY ? "one a day" : "one every 2 days"}<br>
-    ${dollars(c.price)} each, ${dollars(c.penalty)} penalty per miss`;
-  if (c.acceptedAt === null) return `<b>${c.city}</b> offer from ${c.customer}<br>${terms}`;
-  const net = c.earned - c.missed * c.penalty;
-  return `<b>${c.city}</b> for ${c.customer}<br>${terms}<br>
-    ${c.delivered} delivered, ${c.missed} missed, ${net >= 0 ? "+" : "-"}${dollars(Math.abs(net))} so far`;
 }
 
 function regionTip(region: Region) {
@@ -1977,8 +1717,7 @@ function regionTip(region: Region) {
   return `<b>${region.name}</b><br>
     Demand x${region.demand.toFixed(2)}${recent > 0 ? ", growing" : recent < 0 ? ", shrinking" : ""}<br>
     ${region.delivered} delivered, ${region.missed} missed<br>
-    ${requests.filter((r) => r.region === i).length} open requests,
-    ${contracts.filter((c) => c.region === i && c.acceptedAt !== null).length} contracts<br>
+    ${requests.filter((r) => r.region === i).length} open requests<br>
     ${PRODUCTS.map((product, k) => `${product.name}: ${percent(coverage(i, k))} covered ${product.every}, pays up to ${dollars(subscriptionWorth(i, k))} per day`).join("<br>")}`;
 }
 
@@ -2020,7 +1759,6 @@ function mapTip() {
   };
   for (const sat of sats) if (near(...groundPoint(sat, 0))) return satTip(sat);
   for (const r of requests) if (near(r.lon, r.lat)) return requestTip(r);
-  for (const c of contracts) if (near(c.lon, c.lat)) return contractTip(c);
   for (const st of stations) {
     if (near(st.lon, st.lat)) {
       const age = Math.max(simTime - st.builtAt, 3600);
@@ -2106,7 +1844,7 @@ function updateText() {
             ? `<em class="plan">plan ${planNext === undefined ? "none" : formatDuration(planNext)}</em>`
             : "";
         return `<li ${tipAttr(requestTip(r))} data-lon="${r.lon}" data-lat="${r.lat}" class="${r.sat ? "taken" : ok ? "" : "miss"} ${r.event ? "event" : ""} ${r.wants}">
-          <span><b>${r.name}${r.contract ? " □" : r.event ? " ◎" : ""}</b><em>${r.wants === "radar" ? "radar, " : ""}${status}</em>${planNote}<b>${dollars(valueNow(r))}</b></span></li>`;
+          <span><b>${r.name}${r.event ? " ◎" : ""}</b><em>${r.wants === "radar" ? "radar, " : ""}${status}</em>${planNote}<b>${dollars(valueNow(r))}</b></span></li>`;
       })
       .join(""),
   );
@@ -2120,47 +1858,6 @@ function updateText() {
             return `<li class="${m.kind}"><em>Day ${Math.floor(m.t / DAY) + 1}, ${clock}</em>${m.text}</li>`;
           })
           .join(""),
-  );
-
-  // Contracts: offers first with the newest on the left, then contracts under way.
-  const grade = (can: number, of: number) => (can >= of ? "good" : can === 0 ? "bad" : "mid");
-  const indexed = contracts.map((c, i) => ({ c, i }));
-  const offers = indexed
-    .filter((x) => x.c.acceptedAt === null)
-    .sort((a, b) => b.c.offeredUntil - a.c.offeredUntil);
-  const active = indexed.filter((x) => x.c.acceptedAt !== null);
-  setHTML(
-    $("contract-cards"),
-    (offers.length === 0
-      ? `<div class="card none">No offers right now</div>`
-      : offers
-          .map(({ c, i }) => {
-            const outcome = outcomeOf(c);
-            const forecast =
-              performance.now() < c.checkedAt
-                ? `<span><em>Checking your fleet...</em></span>`
-                : `<span class="${grade(c.fleetCan, c.images)}">Can take ${c.fleetCan} of ${c.images}, expect ${outcome >= 0 ? "+" : "-"}${dollars(Math.abs(outcome))}</span>`;
-            return `<div class="card offer" data-c="${i}" data-lon="${c.lon}" data-lat="${c.lat}">
-              <b>□ ${c.customer}</b>
-              <span>${c.city}, ${c.images} ${c.wants === "radar" ? `<b class="radar">radar</b> ` : ""}images, ${c.interval === DAY ? "daily" : "every 2 days"}</span>
-              <span>${dollars(c.price)} each, ${dollars(c.penalty)} per miss</span>
-              ${forecast}
-              <span><em>${formatDuration(c.offeredUntil - simTime)} to decide</em></span>
-              <div><button data-act="accept" data-i="${i}">Accept</button><button data-act="decline" data-i="${i}">Decline</button></div>
-            </div>`;
-          })
-          .join("")) +
-      `<div id="active">` +
-      active
-        .map(({ c }) => {
-          const left = c.images - c.issued;
-          return `<div class="row" ${tipAttr(contractTip(c))} data-lon="${c.lon}" data-lat="${c.lat}">
-            <span><b>□ ${c.city}</b> <em>${c.customer}${c.wants === "radar" ? ", radar" : ""}</em></span>
-            <span class="${c.missed ? "bad" : left > 0 ? grade(c.fleetCan, left) : "good"}">${c.delivered} of ${c.images} delivered${c.missed ? `, ${c.missed} missed` : ""}${left > 0 ? `, can take ${Math.min(c.fleetCan, left)} of ${left} left` : ""}</span>
-          </div>`;
-        })
-        .join("") +
-      `</div>`,
   );
 
   // Satellites
@@ -2380,13 +2077,12 @@ const CH = 112;
   cg.scale(dpr, dpr);
 }
 
-/** Thousands of dollars per day over the last five days from one-off requests, less upkeep. */
+/** Thousands of dollars per day earned over the last five days, less upkeep. */
 function baseRate() {
   const past = [...history].reverse().find((h) => simTime - h.t >= 5 * DAY) ?? history[0];
   const span = simTime - past.t;
   if (span <= 0) return 0;
-  const now = money + capex - contractNet;
-  return ((now - (past.money + past.capex - past.contractNet)) / span) * DAY;
+  return ((money + capex - (past.money + past.capex)) / span) * DAY;
 }
 
 /** The share of list price the fleet has been paid on average. */
@@ -2400,32 +2096,14 @@ function paidShare() {
   return list ? earned / list : 0.6;
 }
 
-/** Forecast payments and penalties of a contract, as [seconds from now, amount]. */
-function contractEvents(c: Contract): [number, number][] {
-  const pay = c.price * paidShare();
-  const events: [number, number][] = [];
-  const open = requests.find((r) => r.contract === c);
-  if (open) {
-    const next = fleetForecast.get(open);
-    const ok = open.sat !== null || (next !== undefined && simTime + next.t <= open.deadline);
-    events.push([open.deadline - simTime, ok ? pay : -c.penalty]);
-  }
-  windowsOf(c).forEach(([, end], k) => events.push([end + SAFETY, c.hits[k] ? pay : -c.penalty]));
-  return events;
-}
-
 /**
- * Money over the next ten days if nothing changes, with accepted contracts and `extra`.
+ * Money over the next ten days if nothing changes.
  * `cost` is spent now and `upkeep` is added per day, to preview a purchase. Only the known
  * costs are shown; what the purchase would earn is not guessed.
  */
-function projection(extra: Contract | null, cost = 0, upkeep = 0) {
+function projection(cost = 0, upkeep = 0) {
   const t1 = simTime + 10 * DAY;
   const events: { t: number; add: number; drop: number }[] = [];
-  for (const c of contracts) {
-    if (c.acceptedAt === null && c !== extra) continue;
-    for (const [dt, add] of contractEvents(c)) events.push({ t: simTime + dt, add, drop: 0 });
-  }
   // One-off income is split evenly between satellites, and stops for each as it wears out.
   let rate = baseRate();
   const perSat = sats.length
@@ -2455,16 +2133,13 @@ function drawChart() {
   const t1 = simTime + 10 * DAY;
   const past = history.filter((h) => h.t >= t0).map((h) => [h.t, h.money]);
   past.push([simTime, money]);
-  const future = projection(null);
-  // In white: the offer under the pointer, or the launch or station being planned.
-  const withOffer =
-    hoveredOffer && hoveredOffer.acceptedAt === null
-      ? projection(hoveredOffer)
-      : placing
-        ? projection(null, stationPrice(), STATION_UPKEEP)
-        : planning
-          ? projection(null, launchCost(plan.altitude, plan.inclination, plan.sensor), SAT_UPKEEP)
-          : null;
+  const future = projection();
+  // In white: the launch or station being planned.
+  const withOffer = placing
+    ? projection(stationPrice(), STATION_UPKEEP)
+    : planning
+      ? projection(launchCost(plan.altitude, plan.inclination, plan.sensor), SAT_UPKEEP)
+      : null;
 
   const values = [...past, ...future, ...(withOffer ?? [])].map((p) => p[1]);
   const lo = Math.min(0, ...values);
@@ -2522,7 +2197,7 @@ function drawChart() {
       ? "White: after building this station"
       : planning
         ? "White: after this launch"
-        : `${r >= 0 ? "+" : "-"}${dollars(Math.abs(r))}/d before contracts`;
+        : `${r >= 0 ? "+" : "-"}${dollars(Math.abs(r))}/d lately`;
 }
 
 // ---------- Company figures ----------
@@ -2602,7 +2277,6 @@ function updateCompany() {
       `<table class="grid"><tr><td></td>${heads.map((h) => `<td>${h}</td>`).join("")}<td></td></tr>` +
       row("Image income", (b) => b.income) +
       row("Subscriptions", (b) => b.scans) +
-      row("Contract penalties", (b) => -b.penalties) +
       row("Running the ground stations", (b) => -b.upkeep) +
       row("Operating the satellites", (b) => -b.operations) +
       row("Operating profit", operating, "sum") +
@@ -2851,13 +2525,12 @@ function playedMs() {
 function saveGame() {
   if (!SAVING || abandoned || $("gameover").classList.contains("on")) return;
   const data = {
-    simTime, earthAngle, START, money, satCount, capex, contractNet, history, lastSample, ledger, regionLedger,
-    autoAccept, plan, planSets, messages, points: POINTS.map((q) => q.last), nextSpawn, nextOffer, nextEvent, speed, planning,
+    simTime, earthAngle, START, money, satCount, capex, history, lastSample, ledger, regionLedger,
+    plan, planSets, messages, points: POINTS.map((q) => q.last), nextSpawn, nextEvent, speed, planning,
     played: playedMs(),
     regions: REGIONS,
     retired: retired.map(({ sensor, name, altitude, inclination, lived, cost, stats }) => ({ sensor, name, altitude, inclination, lived, cost, stats })),
-    contracts: contracts.map((c) => ({ ...c, checkedAt: 0 })),
-    requests: requests.map((r) => ({ ...r, sat: r.sat ? sats.indexOf(r.sat) : -1, contract: r.contract ? contracts.indexOf(r.contract) : -1 })),
+    requests: requests.map((r) => ({ ...r, sat: r.sat ? sats.indexOf(r.sat) : -1 })),
     sats: sats.map(({ sensor, altitude, inclination, u, node, name, launchedAt, cost, downlinkTimer, daily, fuel, shift, stats, buffer }) => ({
       sensor, altitude, inclination, u, node, name, launchedAt, cost, downlinkTimer, daily: [...daily], fuel, shift, stats, buffer,
     })),
@@ -2882,7 +2555,7 @@ function loadGame() {
       if (x !== null) target[i] = x;
     });
   };
-  ({ simTime, earthAngle, START, money, satCount, capex, contractNet, lastSample, autoAccept, nextSpawn, nextOffer, nextEvent, speed, planning } = d);
+  ({ simTime, earthAngle, START, money, satCount, capex, lastSample, nextSpawn, nextEvent, speed, planning } = d);
   playedBefore = d.played;
   Object.assign(plan, d.plan);
   Object.assign(planSets, d.planSets);
@@ -2896,7 +2569,6 @@ function loadGame() {
   });
   fill(messages, d.messages);
   fill(retired, d.retired);
-  fill(contracts, d.contracts);
   REGIONS.forEach((r, i) => Object.assign(r, d.regions[i]));
   sats.length = 0;
   for (const x of d.sats) {
@@ -2909,21 +2581,24 @@ function loadGame() {
       trail: [],
       lastTrail: -Infinity,
       fly: new Map(),
-      takes: new Map(),
       bar: { sat: null!, now: [], added: [] },
     };
     sats.push(sat);
   }
-  fill(requests, d.requests.map((r: { sat: number; contract: number }) => ({ ...r, sat: sats[r.sat] ?? null, contract: contracts[r.contract] ?? null })));
+  // Saves from before contracts were removed may hold their requests: those are dropped.
+  fill(
+    requests,
+    d.requests
+      .filter((r: { contract?: number }) => r.contract === undefined || r.contract < 0)
+      .map((r: { sat: number }) => ({ ...r, sat: sats[r.sat] ?? null })),
+  );
   fill(stations, d.stations.map((st: { user: number }) => ({ ...st, user: sats[st.user] ?? null })));
   selected = sats[d.selected] ?? null;
   for (const sat of sats) {
-    sat.takes = scanContracts(sat, lifeLeft(sat));
     refreshSat(sat);
   }
   altInput.value = String(altToSlider(plan.altitude));
   incInput.value = String(plan.inclination);
-  $<HTMLInputElement>("auto-accept").checked = autoAccept;
   return true;
 }
 
@@ -2987,7 +2662,6 @@ function frame(now: number) {
   if (pastBedtime()) paused = true;
   if (!paused) simulate(dt * (TEST_SPEED || speed));
   refreshForecasts(now);
-  refreshContractForecasts(now);
   draw();
   // The page's text changes all the time at high warp; ten times a second is plenty.
   if (now - lastText > 100) {

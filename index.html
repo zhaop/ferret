@@ -80,6 +80,11 @@
         <button id="buy" class="wide"></button>
       </section>
 
+      <section id="money-box">
+        <h2>Money <em id="chart-caption"></em></h2>
+        <canvas id="chart"></canvas>
+      </section>
+
       <section>
         <h2>Requests</h2>
         <ul id="request-list"></ul>
@@ -98,20 +103,6 @@
       </section>
     </div>
 
-    <div id="contracts">
-      <div id="money-box">
-        <h2>Money <em id="chart-caption"></em></h2>
-        <canvas id="chart"></canvas>
-      </div>
-      <div id="contract-box">
-        <h2>
-          □ Contracts
-          <label><input type="checkbox" id="auto-accept" checked /> Accept offers my fleet can fully deliver</label>
-        </h2>
-        <div id="contract-cards"></div>
-      </div>
-    </div>
-
     <div id="bedtime" class="overlay">
       <div>
         <h1>21:20. Time for bed.</h1>
@@ -126,8 +117,7 @@
           <b>Requests.</b> Cities ask for images. A satellite takes an image when the city comes
           within its camera's reach (the small white circle) in daylight, then sends it down the next time
           it passes a ground station. A request loses 1% of its value per hour from the moment
-          it is made, so quick delivery pays more. Requests marked with a square belong to a
-          contract, and the same square marks contract cities on the map.
+          it is made, so quick delivery pays more.
         </p>
         <p>
           <b>Events.</b> Now and then something happens somewhere on land, or an oil spill at sea: a wildfire, a flood,
@@ -162,7 +152,7 @@
           for its whole life, so the moment of launch decides whether that is noon or dusk.
         </p>
         <p>
-          <b>Camera and radar.</b> Each request and contract asks for a camera image or a radar
+          <b>Camera and radar.</b> Each request asks for a camera image or a radar
           image, and only a satellite with that sensor can take it. Radar requests are shown in
           cyan and pay more. A radar satellite images day and night and costs $250k more.
           Requests of a kind you have no satellite for do not hurt a region's demand.
@@ -196,20 +186,15 @@
           scale as the orbit planes diagram above the list. While placing a station, the
           passes it would add are shown in pink.
         </p>
-        <p>
-          <b>Contracts.</b> A customer wants a series of images of one city. Each card says how
-          many your fleet is forecast to take in time, and what you can expect to net, using
-          what your images have been selling for. Point at an offer to see it on the money
-          chart in white.
-        </p>
+        
         <p>
           <b>Markets.</b> Each region's demand (the number by its name on the map) grows when
           you deliver its requests, faster for quick deliveries, and shrinks when they are
-          missed. More demand means more requests and offers from that region.
+          missed. More demand means more requests from that region.
         </p>
         <p>
-          <b>Money chart.</b> The last 30 days, and a dashed forecast of the next 10 with
-          contract payments and penalties. Red marks are satellites wearing out. While you plan
+          <b>Money chart.</b> The last 30 days, and a dashed forecast of the next 10 at the
+          recent rate. Red marks are satellites wearing out. While you plan
           a launch or place a station, a white line shows your money after paying for it,
           including a station's running cost. It does not guess what the purchase will earn.
         </p>
