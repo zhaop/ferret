@@ -180,12 +180,24 @@ function isLand(lon: number, lat: number) {
 
 const CAMERA_MAX_TILT = 45 * DEG; // how far to the side the camera can point
 const EDGE_PAY = 0.6; // share of the price paid for an image taken at the edge of reach
-const STORAGE = 4; // images per satellite
+// Data. Everything a satellite images takes room on board, in gigabytes, until a ground
+// station has taken it down. Storage and radio are chosen at launch and cost money.
+const IMAGE_GB = 10; // one tasked camera or radar image
+const STORE_TIERS = [
+  { name: "Small", gb: 40, cost: 0 },
+  { name: "Medium", gb: 120, cost: 100 },
+  { name: "Large", gb: 360, cost: 250 },
+];
+const RADIO_TIERS = [
+  { name: "Slow", rate: 5, cost: 0 },
+  { name: "Medium", rate: 15, cost: 150 },
+  { name: "Fast", rate: 45, cost: 400 },
+]; // rate in GB per minute of contact
+/** Size of one scanner scene. The same ground at twice the sharpness is four times the data. */
+const sceneGb = (alt: number) => (10 / scanResolution(alt)) ** 2;
 
 // A scanner images all land under it in a wide strip, for regional subscriptions. The higher
 // it flies, the wider the strip and the coarser the image.
-const SCAN_STORAGE = 40; // scenes a scanner can hold
-const SCAN_DOWNLINK = 20; // seconds of contact to send one scene down
 const scanResolution = (alt: number) => alt / 100; // meters per pixel
 const swathAngle = (alt: number) => (0.75 * alt) / RE; // to each side of the track, rad
 /** How far to each side of its track a satellite images. */
@@ -193,7 +205,6 @@ const reachOf = (o: { sensor: Sensor; altitude: number }) =>
   o.sensor === "scanner" ? swathAngle(o.altitude) : reachAngle(o.altitude);
 const sensorNote = (sensor: Sensor) => (sensor === "camera" ? "" : `, ${sensor}`);
 const SCAN_COLOR = "#59e0c2";
-const DOWNLINK_TIME = 120; // seconds of contact to send one image down
 const LAUNCH_LON = -52.8; // satellites enter orbit over the equator at this longitude
 
 /** Angular radius of the area that can see the satellite above the horizon. */
@@ -259,7 +270,11 @@ type Sat = Orbit & {
   fuel: number; // m/s of velocity change left in the tank
   shift: { until: number; backTo: number } | null; // drifting along the orbit until then
   lastDist: Map<Request, number>;
-  buffer: [number, number][]; // a scanner's scenes on board: [land point, time taken]
+  buffer: [number, number, number][]; // a scanner's scenes on board: [land point, time taken, gigabytes]
+  store: number; // gigabytes it can hold
+  radio: number; // gigabytes it sends down per minute of contact
+  skipped: number; // scenes and images it could not take because it was full
+  fullAt: number; // when it last had to skip something
   scanned: Map<number, number>; // when it last imaged each land point
   pass?: { scenes: number; pay: number; lon: number; lat: number }; // scenes sent down in the contact under way
   trail: number[][];
@@ -331,7 +346,19 @@ let placing = false;
 
 // The launch being planned.
 let planning = true;
-const plan: { altitude: number; inclination: number; sensor: Sensor } = { altitude: 550, inclination: 53, sensor: "camera" };
+const plan: { altitude: number; inclination: number; sensor: Sensor; store: number; radio: number } =
+  { altitude: 550, inclination: 53, sensor: "camera", store: 0, radio: 0 };
+/** What the planned satellite's storage and radio add to its launch cost. */
+const busCost = () => STORE_TIERS[plan.store].cost + RADIO_TIERS[plan.radio].cost;
+/** Gigabytes a satellite is holding. */
+const usedGb = (sat: Sat) =>
+  requests.filter((r) => r.sat === sat).length * IMAGE_GB + sat.buffer.reduce((sum, scene) => sum + scene[2], 0);
+/** Notes that a satellite had no room for something, and says so once per fill. */
+function skip(sat: Sat) {
+  sat.skipped++;
+  if (simTime - sat.fullAt > 3 * 3600) say(`${sat.name} is full and has stopped imaging until it reaches a station`, "loss");
+  sat.fullAt = simTime;
+}
 const planSets: Record<Sensor, { altitude: number; inclination: number }> = {
   camera: { altitude: 550, inclination: 53 },
   radar: { altitude: 550, inclination: 53 },
@@ -378,8 +405,8 @@ const DEMAND_MAX = 2;
 // waited on board.
 
 const PRODUCTS = [
-  { name: "Monitoring", need: 10, period: DAY, every: "daily", fee: 0.8 },
-  { name: "Mapping", need: 3, period: 7 * DAY, every: "weekly", fee: 1.3 },
+  { name: "Monitoring", need: 10, period: DAY, every: "daily", fee: 0.4 },
+  { name: "Mapping", need: 3, period: 7 * DAY, every: "weekly", fee: 2.6 },
 ]; // need in meters per pixel; fee in $k per point per period
 type LandPoint = { lon: number; lat: number; region: number; last: number[] }; // last scene, per product
 const POINTS: LandPoint[] = [];
@@ -569,7 +596,7 @@ function inContact(o: Orbit, ahead: number) {
 
 let planTweaks = 0; // slider and sensor changes since the last launch
 function launch() {
-  const cost = launchCost(plan.altitude, plan.inclination, plan.sensor);
+  const cost = launchCost(plan.altitude, plan.inclination, plan.sensor) + busCost();
   if (money < cost) return;
   money -= cost;
   capex += cost;
@@ -580,6 +607,10 @@ function launch() {
     launchedAt: simTime,
     cost,
     downlinkTimer: 0,
+    store: STORE_TIERS[plan.store].gb,
+    radio: RADIO_TIERS[plan.radio].rate,
+    skipped: 0,
+    fullAt: -Infinity,
     daily: new Map(),
     fuel: TANK,
     shift: null,
@@ -767,8 +798,13 @@ function tick(dt: number) {
       const d = angleBetween(lon, lat, r.lon, r.lat);
       const prev = sat.lastDist.get(r);
       sat.lastDist.set(r, d);
-      if (prev === undefined || prev > reach || d <= prev || stored.length >= STORAGE) continue;
+      if (prev === undefined || prev > reach || d <= prev) continue;
       if (r.wants !== sat.sensor || !canSee(sat, r.lon, r.lat, 0)) continue;
+      if (usedGb(sat) + IMAGE_GB > sat.store) {
+        // Counted once per pass, not once per step of it.
+        if (simTime - sat.fullAt > 900) skip(sat);
+        continue;
+      }
       r.sat = sat;
       r.capturedAt = simTime;
       r.sharp = sharpness(sat.altitude);
@@ -782,13 +818,20 @@ function tick(dt: number) {
     if (sat.sensor === "scanner") {
       const half = swathAngle(sat.altitude);
       const res = scanResolution(sat.altitude);
-      for (let k = 0; k < POINTS.length && sat.buffer.length < SCAN_STORAGE; k++) {
+      const gb = sceneGb(sat.altitude);
+      let room = sat.store - usedGb(sat);
+      for (let k = 0; k < POINTS.length; k++) {
         const q = POINTS[k];
         if (Math.abs(q.lat - lat) * DEG > half || res > PRODUCTS[0].need) continue;
         if (simTime - (sat.scanned.get(k) ?? -Infinity) < 3000) continue;
         if (angleBetween(lon, lat, q.lon, q.lat) > half || !daylit(q.lon, q.lat, 0)) continue;
         sat.scanned.set(k, simTime);
-        sat.buffer.push([k, simTime]);
+        if (gb > room) {
+          skip(sat);
+          continue;
+        }
+        room -= gb;
+        sat.buffer.push([k, simTime, gb]);
       }
     }
 
@@ -803,8 +846,8 @@ function tick(dt: number) {
       serving.user = sat;
       serving.busy += dt;
       sat.downlinkTimer += dt;
-      while (sat.buffer.length > 0 && sat.downlinkTimer >= SCAN_DOWNLINK) {
-        sat.downlinkTimer -= SCAN_DOWNLINK;
+      while (sat.buffer.length > 0 && sat.downlinkTimer >= (sat.buffer[0][2] * 60) / sat.radio) {
+        sat.downlinkTimer -= (sat.buffer[0][2] * 60) / sat.radio;
         const [k, t] = sat.buffer.shift()!;
         const q = POINTS[k];
         const res = scanResolution(sat.shift ? sat.shift.backTo : sat.altitude);
@@ -831,7 +874,7 @@ function tick(dt: number) {
         sat.pass.pay += pay;
         if (sat.buffer.length === 0) endPass(sat);
       }
-      if (stored.length > 0 && sat.downlinkTimer >= DOWNLINK_TIME) {
+      if (stored.length > 0 && sat.downlinkTimer >= (IMAGE_GB * 60) / sat.radio) {
         sat.downlinkTimer = 0;
         const r = stored.sort((a, b) => a.capturedAt - b.capturedAt)[0];
         const pay = valueNow(r);
@@ -881,7 +924,7 @@ function tick(dt: number) {
       stroke.sentTo = sat.buffer.length > 0 ? sat.buffer[0][1] : simTime;
       const res = scanResolution(sat.altitude);
       const lastAt = stroke.pts.length ? stroke.pts[stroke.pts.length - 1][2] : -Infinity;
-      if (simTime - lastAt >= 60 && res <= PRODUCTS[0].need && sat.buffer.length < SCAN_STORAGE && daylit(lon, lat, 0)) {
+      if (simTime - lastAt >= 60 && res <= PRODUCTS[0].need && usedGb(sat) + sceneGb(sat.altitude) <= sat.store && daylit(lon, lat, 0)) {
         stroke.pts.push([lon, lat, simTime, swathAngle(sat.altitude) / DEG, res <= PRODUCTS[1].need ? 1 : 0]);
       }
       while (stroke.pts.length && simTime - stroke.pts[0][2] > PRODUCTS[stroke.pts[0][4]].period) stroke.pts.shift();
@@ -1361,6 +1404,10 @@ function drawSat(sat: Sat) {
   ctx.fill();
   ctx.font = "11px system-ui, sans-serif";
   ctx.fillText(sat.name, x + 8, y - 6);
+  if (simTime - sat.fullAt < 600) {
+    ctx.fillStyle = "#ff7a6b";
+    ctx.fillText("full", x + 12 + ctx.measureText(sat.name).width, y - 6);
+  }
 }
 
 function draw() {
@@ -1669,6 +1716,22 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("#sensor butto
   };
 }
 
+// Storage and radio buttons, filled in from the tiers.
+for (const [part, tiers] of [["store", STORE_TIERS], ["radio", RADIO_TIERS]] as const) {
+  const row = $(`bus-${part}`);
+  tiers.forEach((tier, k) => {
+    const button = document.createElement("button");
+    button.dataset.part = part;
+    button.dataset.tier = String(k);
+    button.innerHTML = `${"gb" in tier ? `${tier.gb} GB` : `${tier.rate} GB/min`}<br><em>${tier.cost ? `+$${tier.cost}k` : "included"}</em>`;
+    button.onclick = () => {
+      plan[part] = k;
+      planTweaks++;
+    };
+    row.append(button);
+  });
+}
+
 function setPlanning(p: boolean) {
   planning = p;
   record(p ? "plan opened" : "plan closed");
@@ -1859,7 +1922,7 @@ function satTip(sat: Sat) {
     Earns ${dollars(earning(sat))} per day, costs ${dollars(SAT_UPKEEP)} per day to operate<br>
     ${sat.stats.images} ${sat.sensor === "scanner" ? "scenes" : "images"} delivered<br>
     ${formatDuration(lifeOf(sat.altitude) - age)} of life left<br>
-    ${sat.sensor === "scanner" ? `${sat.buffer.length} of ${SCAN_STORAGE} scenes` : `${requests.filter((r) => r.sat === sat).length} of ${STORAGE} images`} stored`;
+    ${Math.round(usedGb(sat))} of ${sat.store} GB on board, sends ${sat.radio} GB per minute`;
 }
 
 const pointer = { x: -1, y: -1 };
@@ -2019,11 +2082,15 @@ function updateText() {
             const scans = sat.sensor === "scanner";
             const stored = scans ? sat.buffer.length : requests.filter((r) => r.sat === sat).length;
             const net = earning(sat) - SAT_UPKEEP;
+            const used = usedGb(sat);
+            const full = simTime - sat.fullAt < 600 || used + (scans ? sceneGb(sat.altitude) : IMAGE_GB) > sat.store;
             const unit = scans ? "scenes" : "images";
             const facts: [string, string][] = [
               ["Crosses equator", describeCrossing(sat)],
               ["Life left", formatDuration(left)],
-              ["On board", `<i class="${scans && stored >= SCAN_STORAGE ? "low" : ""}">${stored} of ${scans ? SCAN_STORAGE : STORAGE} ${unit}${scans && stored >= SCAN_STORAGE ? ", full" : ""}</i>`],
+              ["On board", `<i class="${full ? "low" : ""}">${Math.round(used)} of ${sat.store} GB${full ? ", full" : ""}</i> (${stored} ${unit})`],
+              ["Radio", `${sat.radio} GB per minute of contact`],
+              ...((sat.skipped ? [["Skipped", `<i class="low">${sat.skipped} ${unit} for lack of room</i>`]] : []) as [string, string][]),
               ["Delivered", st.images === 0 ? "nothing yet" : `${st.images} ${unit}, ${dollars(st.earned)}`],
               ...((st.images === 0
                 ? []
@@ -2044,6 +2111,7 @@ function updateText() {
             return `${heading}<li data-i="${i}" class="${sat === selected ? "sel" : ""}">
               <span><b>${sat.name}</b><em>${km(sat.altitude)}, ${sat.inclination}°${lifeNote}</em><b class="${net >= 0 ? "" : "bad"}" ${tipAttr("Earnings per day over the last 10 days, less the cost of operating the satellite.")}>${signed(net)}/day</b></span>
               <div class="bar" ${tipAttr("Passes over your ground stations in the next 24 hours, on the same scale as the orbit planes above.")}>${segments(sat.bar.now, "")}${segments(sat.bar.added, "add")}</div>
+              <div class="bar store ${full ? "full" : ""}" ${tipAttr("Data on board, of what the satellite can hold. When it is full the satellite stops imaging until a ground station has taken some down.")}><i style="left:0;width:${Math.min(100, (used / sat.store) * 100)}%"></i></div>
               ${detail}
             </li>`;
           })
@@ -2095,6 +2163,7 @@ function updateText() {
         ...(sat.sensor === "scanner"
           ? [
               ["Resolution", `${scanResolution(home).toFixed(1)} m to ${scanResolution(change.altitude).toFixed(1)} m`],
+              ["Scene size", `${sceneGb(home).toFixed(1)} GB to ${sceneGb(change.altitude).toFixed(1)} GB`],
               ["Sells to", `${servedBy(home)} to ${servedBy(change.altitude)}`],
               ["Strip imaged", `${km(2 * swathAngle(home) * RE)} to ${km(2 * swathAngle(change.altitude) * RE)} wide`],
             ]
@@ -2132,7 +2201,7 @@ function updateText() {
   launchCancel.style.display = sats.length > 0 ? "" : "none";
   if (planning) {
     const { altitude: alt, inclination: inc } = plan;
-    const cost = launchCost(alt, inc, plan.sensor);
+    const cost = launchCost(alt, inc, plan.sensor) + busCost();
     const top = maxLatitude(alt, inc);
     const cities = CITIES.filter(([, lat]) => Math.abs(lat) <= top).length;
     const open = requests.filter((r) => !r.sat && r.wants === plan.sensor);
@@ -2144,6 +2213,10 @@ function updateText() {
     for (const button of document.querySelectorAll<HTMLButtonElement>("#sensor button")) {
       button.classList.toggle("active", button.dataset.sensor === plan.sensor);
     }
+    for (const button of document.querySelectorAll<HTMLButtonElement>("#bus button")) {
+      const tier = Number(button.dataset.tier);
+      button.classList.toggle("active", plan[button.dataset.part as "store" | "radio"] === tier);
+    }
     $("alt-value").textContent = km(alt);
     $("inc-value").textContent = `${inc}°`;
     const rows: [string, string][] = [
@@ -2154,7 +2227,7 @@ function updateText() {
             ["Sensor", "scanner, images all land under it in daylight for subscriptions"],
             ["Resolution", `${scanResolution(alt).toFixed(1)} m: ${PRODUCTS.filter((product) => scanResolution(alt) <= product.need).map((product) => `${product.name.toLowerCase()} (${product.need} m)`).join(" and ") || "too coarse for any subscription"}`],
             ["Strip imaged", `${km(2 * swathAngle(alt) * RE)} wide`],
-            ["Storage", `${SCAN_STORAGE} scenes, sent down at ${60 / SCAN_DOWNLINK} per minute of contact`],
+            ["Scene size", `${sceneGb(alt).toFixed(1)} GB: ${Math.floor(STORE_TIERS[plan.store].gb / sceneGb(alt))} fit on board, ${(RADIO_TIERS[plan.radio].rate / sceneGb(alt)).toFixed(1)} sent per minute of contact`],
           ]
         : [
             ["Sensor", plan.sensor === "radar" ? "radar, takes radar requests day and night" : "camera, takes camera requests in daylight"],
@@ -2164,6 +2237,7 @@ function updateText() {
       ["Latitudes reached", `up to ${Math.round(top)}°, ${cities} of ${CITIES.length} cities`],
       ["Current requests", `${reached} of ${open.length} reached in time`],
       ["Station contact", `${passSummary(planPasses)} per day`],
+      ...((plan.sensor === "scanner" ? [] : [["Image size", `${IMAGE_GB} GB: ${Math.floor(STORE_TIERS[plan.store].gb / IMAGE_GB)} fit on board, ${formatDuration((IMAGE_GB * 60) / RADIO_TIERS[plan.radio].rate)} of contact each`]]) as [string, string][]),
       ["Running cost", `${dollars(SAT_UPKEEP)} per day`],
       ["Propellant", `${TANK} m/s, for later changes of altitude or position`],
       ["Orbit period", formatDuration(periodOf(alt))],
@@ -2286,7 +2360,7 @@ function drawChart() {
   const withOffer = placing
     ? projection(stationPrice(), STATION_UPKEEP)
     : planning
-      ? projection(launchCost(plan.altitude, plan.inclination, plan.sensor), SAT_UPKEEP)
+      ? projection(launchCost(plan.altitude, plan.inclination, plan.sensor) + busCost(), SAT_UPKEEP)
       : null;
 
   const values = [...past, ...future, ...(withOffer ?? [])].map((p) => p[1]);
@@ -2680,8 +2754,8 @@ function saveGame() {
     regions: REGIONS,
     retired: retired.map(({ sensor, name, altitude, inclination, lived, cost, stats }) => ({ sensor, name, altitude, inclination, lived, cost, stats })),
     requests: requests.map((r) => ({ ...r, sat: r.sat ? sats.indexOf(r.sat) : -1 })),
-    sats: sats.map(({ sensor, altitude, inclination, u, node, name, launchedAt, cost, downlinkTimer, daily, fuel, shift, stats, buffer }) => ({
-      sensor, altitude, inclination, u, node, name, launchedAt, cost, downlinkTimer, daily: [...daily], fuel, shift, stats, buffer,
+    sats: sats.map(({ sensor, altitude, inclination, u, node, name, launchedAt, cost, downlinkTimer, daily, fuel, shift, stats, buffer, store, radio, skipped }) => ({
+      sensor, altitude, inclination, u, node, name, launchedAt, cost, downlinkTimer, daily: [...daily], fuel, shift, stats, buffer, store, radio, skipped,
     })),
     stations: stations.map((st) => ({ ...st, user: st.user ? sats.indexOf(st.user) : -1 })),
     selected: selected ? sats.indexOf(selected) : -1,
@@ -2726,7 +2800,12 @@ function loadGame() {
     const sat: Sat = {
       ...x,
       daily: new Map(x.daily),
-      buffer: x.buffer ?? [],
+      // Saves from before data was measured: the smallest storage and radio, 1 GB scenes.
+      buffer: (x.buffer ?? []).map(([k, t, gb]: number[]) => [k, t, gb ?? 1]),
+      store: x.store ?? STORE_TIERS[0].gb,
+      radio: x.radio ?? RADIO_TIERS[0].rate,
+      skipped: x.skipped ?? 0,
+      fullAt: -Infinity,
       scanned: new Map(),
       lastDist: new Map(),
       trail: [],

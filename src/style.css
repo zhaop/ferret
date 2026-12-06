@@ -967,3 +967,45 @@ h2 em {
 #fleet-list table.facts i.low {
   color: #ff7a6b;
 }
+
+/* ---------- Storage and radio choice in the planner; storage bar on each satellite ---------- */
+
+#bus {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 5px 8px;
+  align-items: center;
+  margin: 8px 0;
+  font-size: 12px;
+  color: #c9a0ff;
+}
+
+#bus div {
+  display: flex;
+  gap: 4px;
+}
+
+#bus button {
+  flex: 1;
+  padding: 2px 0;
+  font-size: 11px;
+  line-height: 1.25;
+}
+
+#bus button em {
+  font-style: normal;
+  opacity: 0.65;
+}
+
+#fleet-list .bar.store {
+  height: 3px;
+  margin: 0 0 2px;
+}
+
+#fleet-list .bar.store i {
+  background: #6fb6ff;
+}
+
+#fleet-list .bar.store.full i {
+  background: #ff7a6b;
+}

@@ -67,6 +67,12 @@
             <span>Inclination <b id="inc-value"></b></span>
             <input id="inc" type="range" min="0" max="180" step="1" />
           </label>
+          <div id="bus">
+            <span data-tip="How much data the satellite can hold between ground stations. When it is full it stops imaging.">Storage</span>
+            <div id="bus-store"></div>
+            <span data-tip="How fast the satellite sends data down while a ground station is serving it.">Radio</span>
+            <div id="bus-radio"></div>
+          </div>
           <table id="plan-info"></table>
           <button id="launch-go" class="wide"></button>
           <button id="launch-cancel" class="wide">Cancel</button>
@@ -173,12 +179,19 @@
           daylight, in a strip one and a half times as wide as its altitude, at a resolution of
           1 m per 100 km of altitude: high scanners cover a lot coarsely, and only scanners at
           300 km or lower are sharp enough for mapping. A scene pays each product in full if
-          that product's last scene of the square is a whole period old. A scanner holds 40
-          scenes and sends three per minute to a ground station; when it is full it stops
-          imaging. A scanner paints the land it images: blue while
+          that product's last scene of the square is a whole period old. Data limits how much of this a
+          scanner can do: see Data below. A scanner paints the land it images: blue while
           the scenes are still on board, then the color of the subscription once delivered,
           fading as the scene ages. The switch at the bottom of the map chooses which
           subscription to show: monitoring (a day) or mapping (a week, sharp scenes only).
+        </p>
+        <p>
+          <b>Data.</b> Everything a satellite images takes room on board until a ground station
+          has taken it down. A tasked image is 10 GB. A scanner scene is 1 GB at 10 m and four
+          times as much each time the sharpness doubles: 11 GB at 3 m. A satellite's storage
+          and radio are chosen at launch and cost extra. When a satellite is full it stops
+          imaging: its card shows a red bar, the map says "full", and what it had to skip is
+          counted on its card.
         </p>
         <p>
           <b>Orbit planes.</b> The diagram above the satellite list shows each satellite by its inclination and by how
