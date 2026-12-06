@@ -349,3 +349,22 @@ The reboost story was "one sample out of a distribution", so the lead reacted to
 - Wants to see what a new satellite did to the company's numbers: 10-day sparklines on the top
   bar figures, and regions colored by how well they are doing.
 - The game starting with the launch site in deep night forces a warp before the first launch.
+
+### Build `88e2c76`: orbit changes and station capacity
+
+Played for more than 2 hours, to day 66: 20 satellites, 7 stations, almost $33M, about
+$1.07M per day.
+
+- "I really get into this mode where I try to optimize for everything": a train of
+  sun-synchronous cameras, one per hour of local time from 7 am to 5 pm, then playing with the
+  local times. Not sure it was still maximizing profit; the aim had become minimizing wait and
+  downlink times, on the assumption that demand would follow.
+- Demand reached its 2.0x cap in every region around day 35, so "my game is done then (or has
+  been for a while now)". Telemetry agrees: income stayed near $1.3M to $1.5M per day from day
+  31 (13 satellites) to day 65 (20 satellites), while the average wait fell from 8 to 5 hours.
+- Almost every station is "idle, busy 1% of the time, kept other satellites waiting 0 min per
+  day". The capacity limit never bites.
+- "I feel a pang of sadness every time I have to abandon a game to talk to you", since a new
+  build meant starting over. (The game is now kept across reloads.)
+- The 10-day sparklines are not helpful: too sensitive to the shot noise of random demand,
+  "they go up and down and I don't know why".
