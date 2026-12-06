@@ -43,8 +43,9 @@ The game is TypeScript built with [Vite](https://vite.dev); there is no UI frame
 development container is described in [docker/README.md](docker/README.md).
 
 - `npm install` installs dependencies (once, and after `package.json` changes).
-- `npm run dev` starts the dev server with hot reload on `127.0.0.1:8080`, or the next free
-  port up to 8089. Port 8080 appears on the lead's Mac as http://127.0.0.1:23350, 8081 as
+- `npm run dev` starts the dev server on `127.0.0.1:8080`, or the next free port up to 8089.
+  Hot reload is off, so the lead's game is not interrupted while agents edit; the lead
+  refreshes the page to get a new build. Port 8080 appears on the lead's Mac as http://127.0.0.1:23350, 8081 as
   23351, and so on. Tell the lead which URL to open. Agents run it in the detached tmux
   session `ferret-dev` (`tmux new-session -d -s ferret-dev -c /workspace/repo 'npm run dev'`)
   so it outlives the agent's session; reuse that session if it is already running.
