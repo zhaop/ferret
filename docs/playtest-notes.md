@@ -274,3 +274,25 @@ The reboost story was "one sample out of a distribution", so the lead reacted to
   solved all at once: coverage to tune, kinds of images, running costs for satellites, capacity
   limits on stations and relays, deorbiting early, and a small propellant budget to shift a
   satellite along its orbit.
+
+### Build `8b15600`: daylight (from a side chat, 2026-12-06)
+
+- With daylight, "there is no right answer besides sun synchronous orbit at max lifetime
+  altitude". And: "there's always half the world I can never image at any given time. That
+  kinda sucks." Daylight adds a constraint with nothing the player can build to answer it.
+- Takeaway: bring satellite design, and eventually launchers, in "through the back door" of the
+  imaging game. Each real constraint introduces one design choice as its answer. The chain that
+  came up: daylight, then radar that works at night, then power (radar is hungry, a dawn-dusk
+  orbit is always in sunlight), then panels and batteries, mass and launch cost. Likewise
+  station capacity leads to downlink speed and storage, and long lifetimes to propellant.
+  "So it turns out this is all one game. (I hope?)"
+- Worry: choices collapsing to one right answer. A right answer per satellite is fine; the
+  question "what do I build next" must stay open.
+- Worry, the stronger one: coupled systems becoming overload. Wanted guards: show each
+  satellite's bottleneck, one headline number with detail on hover, design a class once and
+  launch copies, always a workable standard design, one dial per subsystem added one at a time.
+- Long-term map, not this prototype's scope: requests ask for things and the player builds
+  systems to fulfil them. Images of Earth, then cargo to a station, images of the Moon,
+  transporting people. Imaging or comms stay the revenue base, and earlier layers must stay in
+  use. For this repo: "the imaging business / imaging requests + another rung of requests will
+  suffice."
