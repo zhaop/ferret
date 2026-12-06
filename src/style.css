@@ -828,3 +828,40 @@ h2 em {
 #fleet-list li button + button {
   margin-left: 4px;
 }
+
+/* ---------- Orbit change panel: tabs, propellant bar, kept in view ---------- */
+
+#maneuver {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  background: #080b12;
+  box-shadow: 0 -8px 12px #080b12;
+}
+
+#maneuver-tabs {
+  display: flex;
+  gap: 4px;
+}
+
+#maneuver-tabs button {
+  flex: 1;
+}
+
+.bar.fuel {
+  flex: none;
+  height: 5px;
+  margin: 4px 0 6px;
+}
+
+.bar.fuel i {
+  background: #8fa3bd;
+}
+
+.bar.fuel i.use {
+  background: #c9a0ff;
+}
+
+.bar.fuel i.over {
+  background: #ff7a6b;
+}

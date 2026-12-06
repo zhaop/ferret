@@ -26,21 +26,30 @@
         <ul id="fleet-list"></ul>
         <div id="maneuver">
           <b id="maneuver-title"></b>
-          <label>
-            <span>New altitude <b id="new-alt-value"></b></span>
-            <input id="new-alt" type="range" min="0" max="1000" step="1" />
-          </label>
-          <table id="alt-info"></table>
-          <button id="alt-go" class="wide"></button>
-          <label>
-            <span>Shift along the orbit <b id="shift-deg-value"></b></span>
-            <input id="shift-deg" type="range" min="-180" max="180" step="5" value="0" />
-          </label>
-          <label>
-            <span>Take <b id="shift-days-value"></b></span>
-            <input id="shift-days" type="range" min="1" max="15" step="1" value="3" />
-          </label>
-          <button id="shift-go" class="wide"></button>
+          <div id="maneuver-fuel"></div>
+          <div id="maneuver-tabs">
+            <button data-mode="altitude">Altitude</button>
+            <button data-mode="shift">Shift along the orbit</button>
+          </div>
+          <div id="tab-altitude">
+            <label>
+              <span>New altitude <b id="new-alt-value"></b></span>
+              <input id="new-alt" type="range" min="0" max="1000" step="1" />
+            </label>
+            <table id="alt-info"></table>
+            <button id="alt-go" class="wide"></button>
+          </div>
+          <div id="tab-shift">
+            <label>
+              <span>Shift <b id="shift-deg-value"></b></span>
+              <input id="shift-deg" type="range" min="-180" max="180" step="5" value="0" />
+            </label>
+            <label>
+              <span>Take <b id="shift-days-value"></b></span>
+              <input id="shift-days" type="range" min="1" max="15" step="1" value="3" />
+            </label>
+            <button id="shift-go" class="wide"></button>
+          </div>
           <button id="maneuver-close" class="wide">Close</button>
         </div>
         <button id="plan-launch" class="wide">Plan a launch</button>

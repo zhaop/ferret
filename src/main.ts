@@ -755,13 +755,41 @@ function retire(sat: Sat) {
 
 /** The satellite whose orbit is being changed, and the change being considered. */
 let maneuvering: Sat | null = null;
-const change = { altitude: 550, degrees: 0, days: 3 };
+const change: { mode: "altitude" | "shift"; altitude: number; degrees: number; days: number } =
+  { mode: "altitude", altitude: 550, degrees: 0, days: 3 };
+
+/** Propellant the change being considered would use, in m/s. */
+function pendingCost(sat: Sat) {
+  if (sat !== maneuvering || sat.shift) return 0;
+  if (change.mode === "altitude") return transferCost(sat.altitude, change.altitude);
+  return change.degrees === 0 ? 0 : shiftPlan(sat.altitude, change.degrees, change.days).cost;
+}
+
+/** A satellite's tank as a thin bar: what is left, and what a change being considered would use. */
+function fuelBar(sat: Sat) {
+  const use = pendingCost(sat);
+  const kept = Math.max(0, sat.fuel - use) / TANK;
+  const used = Math.min(use, sat.fuel) / TANK;
+  const tip = `${Math.round(sat.fuel)} of ${TANK} m/s of propellant left` + (use > 0 ? `; this change uses ${Math.round(use)}` : "");
+  return `<div class="bar fuel" ${tipAttr(tip)}><i style="left:0;width:${kept * 100}%"></i><i class="${use > sat.fuel ? "over" : "use"}" style="left:${kept * 100}%;width:${used * 100}%"></i></div>`;
+}
+
+function setChangeMode(mode: "altitude" | "shift") {
+  change.mode = mode;
+  // Only one change is considered at a time.
+  change.degrees = 0;
+  $<HTMLInputElement>("shift-deg").value = "0";
+  if (maneuvering) {
+    change.altitude = Math.round(maneuvering.altitude / 10) * 10;
+    $<HTMLInputElement>("new-alt").value = String(altToSlider(maneuvering.altitude));
+  }
+}
 
 function changeAltitude() {
   const sat = maneuvering;
   if (!sat || sat.shift) return;
   const cost = transferCost(sat.altitude, change.altitude);
-  if (cost > sat.fuel || change.altitude === sat.altitude) return;
+  if (cost > sat.fuel || cost < 0.5) return;
   record("altitude change", { name: sat.name, from: sat.altitude, to: change.altitude, cost: Math.round(cost) });
   say(`${sat.name} moved from ${km(sat.altitude)} to ${km(change.altitude)}`);
   sat.fuel -= cost;
@@ -1084,7 +1112,9 @@ function refreshForecasts(now: number) {
 function windowsWhere(o: Orbit, test: (lon: number, lat: number) => boolean) {
   const windows: [number, number][] = [];
   let start: number | null = null;
-  for (let t = 0; t <= DAY; t += 60) {
+  // Sampled on whole minutes of game time: a pass shorter than a minute is then either always
+  // found or never, instead of blinking as the samples slide over it.
+  for (let t = (60 - (simTime % 60)) % 60; t <= DAY; t += 60) {
     const ok = test(...groundPoint(o, t));
     if (ok && start === null) start = t;
     if (!ok && start !== null) {
@@ -1363,17 +1393,41 @@ function draw() {
 
   if (planning) drawPlan();
   for (const sat of sats) drawSat(sat);
-  if (maneuvering && !maneuvering.shift && change.degrees !== 0) {
-    // Where the shift being considered would put the satellite, relative to where it is now.
-    const [gx, gy] = px(...groundPoint({ ...maneuvering, u: maneuvering.u + change.degrees * DEG }, 0));
-    ctx.strokeStyle = PLAN_COLOR;
-    ctx.fillStyle = PLAN_COLOR;
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(gx, gy, 5, 0, 2 * Math.PI);
-    ctx.stroke();
-    ctx.font = "11px system-ui, sans-serif";
-    ctx.fillText("after the shift", gx + 9, gy + 4);
+  {
+    const marker = (o: Orbit) => {
+      const [gx, gy] = px(...groundPoint(o, 0));
+      ctx.strokeStyle = PLAN_COLOR;
+      ctx.fillStyle = PLAN_COLOR;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(gx, gy, 5, 0, 2 * Math.PI);
+      ctx.stroke();
+      ctx.font = "11px system-ui, sans-serif";
+      ctx.fillText("after the shift", gx + 9, gy + 4);
+    };
+    const m = maneuvering;
+    if (m && !m.shift && change.mode === "shift" && change.degrees !== 0) {
+      // Where the shift being considered would put the satellite, relative to where it is now.
+      marker({ ...m, u: m.u + change.degrees * DEG });
+    }
+    if (m && !m.shift && change.mode === "altitude" && transferCost(m.altitude, change.altitude) >= 0.5) {
+      // The ground track and camera reach at the altitude being considered.
+      const o = { ...m, altitude: change.altitude };
+      const period = periodOf(o.altitude);
+      ctx.strokeStyle = PLAN_COLOR;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([6, 5]);
+      strokeLine(track(o, 0, 3 * period, period / 240));
+      ctx.setLineDash([]);
+      ctx.lineWidth = 1;
+      strokeLine(circle(...groundPoint(o, 0), reachAngle(o.altitude)));
+    }
+    if (selected?.shift) {
+      // Where a satellite that is shifting will end up: it closes on this mark until it returns.
+      const sh = selected.shift;
+      const togo = (meanMotion(selected.altitude) - meanMotion(sh.backTo)) * (sh.until - simTime);
+      marker({ ...selected, altitude: sh.backTo, u: selected.u + togo });
+    }
   }
 
   ctx.textAlign = "center";
@@ -1546,6 +1600,17 @@ function updateSpeedButtons() {
 
 // ---------- Controls ----------
 
+// Writing the same text to an element again would drop the player's text selection.
+{
+  const text = Object.getOwnPropertyDescriptor(Node.prototype, "textContent")!;
+  Object.defineProperty(Node.prototype, "textContent", {
+    ...text,
+    set(this: Node, value: string) {
+      if (text.get!.call(this) !== value) text.set!.call(this, value);
+    },
+  });
+}
+
 const $ = <T extends HTMLElement>(id: string) => document.querySelector<T>(`#${id}`)!;
 const altInput = $<HTMLInputElement>("alt");
 const incInput = $<HTMLInputElement>("inc");
@@ -1617,6 +1682,9 @@ $<HTMLInputElement>("new-alt").oninput = (e) => {
 };
 $<HTMLInputElement>("shift-deg").oninput = (e) => (change.degrees = Number((e.target as HTMLInputElement).value));
 $<HTMLInputElement>("shift-days").oninput = (e) => (change.days = Number((e.target as HTMLInputElement).value));
+for (const button of document.querySelectorAll<HTMLButtonElement>("#maneuver-tabs button")) {
+  button.onclick = () => setChangeMode(button.dataset.mode as "altitude" | "shift");
+}
 $("alt-go").onclick = changeAltitude;
 $("shift-go").onclick = startShift;
 $("maneuver-close").onclick = () => (maneuvering = null);
@@ -1630,10 +1698,7 @@ fleetList.addEventListener("pointerdown", (e) => {
   const act = (e.target as HTMLElement).closest<HTMLElement>("[data-act]")?.dataset.act;
   if (act === "maneuver") {
     maneuvering = maneuvering === sat ? null : sat;
-    change.altitude = sat.altitude;
-    change.degrees = 0;
-    $<HTMLInputElement>("new-alt").value = String(altToSlider(sat.altitude));
-    $<HTMLInputElement>("shift-deg").value = "0";
+    setChangeMode(change.mode);
     return;
   }
   if (act === "deorbit") {
@@ -1704,6 +1769,8 @@ window.addEventListener("keydown", (e) => {
   if (n >= 1 && n <= SPEEDS.length) setSpeed(SPEEDS[n - 1]);
   if (e.key === "Escape") {
     if (placing) setPlacing(false);
+    else if (planning && sats.length > 0) setPlanning(false);
+    else if (maneuvering) maneuvering = null;
     else selected = null;
   }
 });
@@ -1994,6 +2061,7 @@ function updateText() {
                   `<span><em>Cost ${dollars(sat.cost)}</em><em>${st.earned >= sat.cost ? "paid back" : `${dollars(sat.cost - st.earned)} to pay back`}</em></span>
                   <span><em>Earns ${dollars(earning(sat))}/day, costs ${dollars(SAT_UPKEEP)}/day to operate</em></span>
                   <span><em>${sat.shift ? `Shifting along its orbit, ${formatDuration(sat.shift.until - simTime)} to go` : "Propellant"}</em><em>${Math.round(sat.fuel)} of ${TANK} m/s left</em></span>
+                  ${fuelBar(sat)}
                   <button data-act="maneuver" ${tipAttr("Change this satellite's altitude, or shift it along its orbit. Both use propellant. The orbit's plane cannot be changed.")}>Change orbit</button>
                   <button data-act="deorbit" ${tipAttr("Bring the satellite down now. It stops earning and stops costing money to operate.")}>${deorbiting === sat ? "Press again to deorbit" : "Deorbit"}</button>`;
             return `${heading}<li data-i="${i}" class="${sat === selected ? "sel" : ""}">
@@ -2031,8 +2099,15 @@ function updateText() {
     const home = sat.shift ? sat.shift.backTo : sat.altitude;
     const busy = sat.shift !== null;
     const altCost = transferCost(sat.altitude, change.altitude);
+    const same = altCost < 0.5;
     const shift = shiftPlan(sat.altitude, change.degrees, change.days);
-    $("maneuver-title").textContent = `${sat.name}: ${Math.round(sat.fuel)} m/s of propellant left`;
+    $("maneuver-title").textContent = `${sat.name}: ${Math.round(sat.fuel)} of ${TANK} m/s of propellant left`;
+    setHTML($("maneuver-fuel"), fuelBar(sat));
+    for (const button of document.querySelectorAll<HTMLButtonElement>("#maneuver-tabs button")) {
+      button.classList.toggle("active", button.dataset.mode === change.mode);
+    }
+    $("tab-altitude").style.display = change.mode === "altitude" ? "" : "none";
+    $("tab-shift").style.display = change.mode === "shift" ? "" : "none";
     $("new-alt-value").textContent = km(change.altitude);
     $("shift-deg-value").textContent =
       change.degrees === 0 ? "none" : `${Math.abs(change.degrees)}° ${change.degrees > 0 ? "ahead" : "back"}`;
@@ -2048,10 +2123,10 @@ function updateText() {
         .join(""),
     );
     const altGo = $<HTMLButtonElement>("alt-go");
-    altGo.disabled = busy || change.altitude === sat.altitude || altCost > sat.fuel;
+    altGo.disabled = busy || same || altCost > sat.fuel;
     altGo.textContent = busy
       ? "Busy shifting along its orbit"
-      : change.altitude === sat.altitude
+      : same
         ? "Move the slider to choose an altitude"
         : `Change altitude (${Math.round(altCost)} m/s${altCost > sat.fuel ? ", not enough" : ""})`;
     const shiftGo = $<HTMLButtonElement>("shift-go");
@@ -2111,8 +2186,9 @@ function updateText() {
   const next = passes.find(([start]) => start > 0);
   const contactEl = $("contact");
   contactEl.className = now ? "on" : "";
+  contactEl.style.display = selected ? "" : "none";
   contactEl.textContent = !selected
-    ? "Select a satellite to see its passes"
+    ? ""
     : now
       ? `${selected.name} in contact, ${formatDuration(passes[0][1])} left`
       : next
