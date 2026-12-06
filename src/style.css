@@ -883,3 +883,14 @@ h2 em {
 #topbar > strong {
   display: none;
 }
+
+/* On a narrow window the figures are cut short, never the buttons. */
+#stats {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+#topbar > :not(#stats) {
+  flex-shrink: 0;
+}
