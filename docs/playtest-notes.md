@@ -186,3 +186,16 @@ Pace and controls:
   Satellites became hard to reach in the sidebar, and contracts ran off the right of the screen.
   "There's a little too much text all over the place to the point where I don't see the things I
   care about at once anymore." New contracts should be on the left where they can be seen.
+
+## Build 385a8f3 (regional markets, tooltips, cost preview)
+
+- Growing demand "is really a game changer". The regions themselves do not add much beyond
+  flavor yet.
+- Only cities as targets is getting boring. Wants demand for things other than a fixed list of
+  cities.
+- Constellation management is tedious: a lot of precise warping to find the right moment to
+  launch. Wants a diagram of the fleet, something built on the ascending node.
+- The number being min-maxed is profit over time: image income less running costs, without
+  one-off construction, and with launches either left out or spread over the satellite's life.
+  Also wants per-request timings (wait for an image, time on board), maybe by region.
+- It is hard to see when a new ground station complements existing passes.

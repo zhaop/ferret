@@ -178,6 +178,13 @@ let contractNet = 0; // contract payments less penalties so far
 const history = [{ t: 0, money, capex, contractNet }];
 let lastSample = 0;
 
+// The books, one entry per day, in thousands of dollars. `wear` spreads each launch's cost
+// over the satellite's lifetime, so profit can be compared between days with and without launches.
+type Books = { income: number; penalties: number; upkeep: number; wear: number; launches: number; stations: number };
+const ledger: Books[] = [];
+const books = () =>
+  (ledger[Math.floor(simTime / DAY)] ??= { income: 0, penalties: 0, upkeep: 0, wear: 0, launches: 0, stations: 0 });
+
 type Retired = { name: string; altitude: number; inclination: number; lived: number; cost: number; stats: Stats };
 const retired: Retired[] = [];
 
@@ -203,6 +210,10 @@ type Region = {
   demand: number;
   delivered: number;
   missed: number;
+  wait: number; // seconds from request to image, summed over deliveries
+  board: number; // seconds from image to delivery, summed
+  earned: number;
+  list: number;
   trend: number; // +1 or -1 for the latest change
   trendAt: number;
 };
@@ -217,7 +228,7 @@ const REGIONS: Region[] = (
     ["Southeast Asia", 112, 5],
     ["Oceania", 134, -25],
   ] as [string, number, number][]
-).map(([name, lon, lat]) => ({ name, lon, lat, demand: 1, delivered: 0, missed: 0, trend: 0, trendAt: 0 }));
+).map(([name, lon, lat]) => ({ name, lon, lat, demand: 1, delivered: 0, missed: 0, wait: 0, board: 0, earned: 0, list: 0, trend: 0, trendAt: 0 }));
 const DEMAND_MIN = 0.3;
 const DEMAND_MAX = 5;
 const totalDemand = () => REGIONS.reduce((sum, r) => sum + r.demand, 0);
@@ -482,6 +493,7 @@ function launch() {
   if (money < cost) return;
   money -= cost;
   capex += cost;
+  books().launches += cost;
   const sat: Sat = {
     ...planOrbit(),
     name: `Sat ${++satCount}`,
@@ -512,6 +524,8 @@ function tick(dt: number) {
   earthAngle += EARTH_RATE * dt;
   simTime += dt;
   money -= (stations.length * STATION_UPKEEP * dt) / DAY;
+  books().upkeep += (stations.length * STATION_UPKEEP * dt) / DAY;
+  for (const sat of sats) books().wear += (sat.cost * dt) / lifeOf(sat.altitude);
   if (simTime - lastSample >= DAY / 4) {
     history.push({ t: simTime, money, capex, contractNet });
     lastSample = simTime;
@@ -570,7 +584,13 @@ function tick(dt: number) {
         st.sharp += r.sharp;
         st.angle += r.angle;
         st.fresh += freshness(r);
-        REGIONS[r.region].delivered++;
+        books().income += pay;
+        const region = REGIONS[r.region];
+        region.delivered++;
+        region.wait += r.capturedAt - r.issuedAt;
+        region.board += simTime - r.capturedAt;
+        region.earned += pay;
+        region.list += r.payout;
         grow(r.region, 0.06 * freshness(r));
         say(`${sat.name} delivered ${r.name}, +${dollars(pay)}`, "gain");
         const to = stations.find(
@@ -600,6 +620,7 @@ function tick(dt: number) {
         r.contract.missed++;
         grow(r.region, -0.1);
         money -= r.contract.penalty;
+        books().penalties += r.contract.penalty;
         contractNet -= r.contract.penalty;
         say(`Missed ${r.name} for ${r.contract.customer}, -${dollars(r.contract.penalty)}`, "loss");
         flash(r.lon, r.lat, `-${dollars(r.contract.penalty)}`, "#ff7a6b");
@@ -1192,6 +1213,7 @@ canvas.addEventListener("click", (e) => {
   if (!placing || Math.abs(lon) > 180 || Math.abs(lat) > 90) return;
   money -= stationPrice();
   capex += stationPrice();
+  books().stations += stationPrice();
   stations.push({ lon, lat });
   say("Built a ground station");
   flash(lon, lat, "Station built", CONTACT_COLOR);
@@ -1724,6 +1746,70 @@ function drawChart() {
         : `${r >= 0 ? "+" : "-"}${dollars(Math.abs(r))} per day before contracts`;
 }
 
+// ---------- Company figures ----------
+
+const RECENT_DAYS = 10;
+const signed = (k: number) =>
+  Math.abs(k) < 0.5 ? "$0k" : `${k >= 0 ? "+" : "-"}${dollars(Math.abs(k))}`;
+
+/** Sums of the books over the last ten days (as a rate per day) and over the whole game. */
+function figures() {
+  const today = Math.floor(simTime / DAY);
+  const first = Math.max(0, today - RECENT_DAYS + 1);
+  const span = Math.max(simTime - first * DAY, 3600) / DAY;
+  const zero = (): Books => ({ income: 0, penalties: 0, upkeep: 0, wear: 0, launches: 0, stations: 0 });
+  const recent = zero();
+  const all = zero();
+  ledger.forEach((day, d) => {
+    for (const key of Object.keys(day) as (keyof Books)[]) {
+      all[key] += day[key];
+      if (d >= first) recent[key] += day[key] / span;
+    }
+  });
+  return { recent, all };
+}
+const operating = (b: Books) => b.income - b.penalties - b.upkeep;
+const profit = (b: Books) => operating(b) - b.wear;
+
+function updateCompany() {
+  const { recent, all } = figures();
+  const p = profit(recent);
+  setHTML($("profit"), `Profit <b class="${p >= 0 ? "good" : "bad"}">${signed(p)}/day</b>`);
+  if (!$("company").classList.contains("on")) return;
+
+  const row = (label: string, pick: (b: Books) => number, cls = "") =>
+    `<tr class="${cls}"><td>${label}</td><td>${signed(pick(recent))}</td><td>${signed(pick(all))}</td></tr>`;
+  setHTML(
+    $("company-money"),
+    `<tr><td></td><td>Last ${RECENT_DAYS} days, per day</td><td>Whole game</td></tr>` +
+      row("Image income", (b) => b.income) +
+      row("Contract penalties", (b) => -b.penalties) +
+      row("Running the ground stations", (b) => -b.upkeep) +
+      row("Operating profit", operating, "sum") +
+      row("Satellite wear", (b) => -b.wear) +
+      row("Profit", profit, "sum") +
+      row("Spent on launches", (b) => -b.launches, "aside") +
+      row("Spent on building stations", (b) => -b.stations, "aside"),
+  );
+
+  const line = (name: string, demand: string, r: { delivered: number; missed: number; wait: number; board: number; earned: number; list: number }) =>
+    `<tr><td>${name}</td><td>${demand}</td><td>${r.delivered}</td><td>${r.missed}</td>
+      <td>${r.delivered ? formatDuration(r.wait / r.delivered) : ""}</td>
+      <td>${r.delivered ? formatDuration(r.board / r.delivered) : ""}</td>
+      <td>${r.list ? percent(r.earned / r.list) : ""}</td></tr>`;
+  const sum = { delivered: 0, missed: 0, wait: 0, board: 0, earned: 0, list: 0 };
+  for (const r of REGIONS) for (const k of Object.keys(sum) as (keyof typeof sum)[]) sum[k] += r[k];
+  setHTML(
+    $("company-regions"),
+    `<tr><td>Region</td><td>Demand</td><td>Delivered</td><td>Missed</td><td>Request to image</td><td>Image to delivery</td><td>Paid, of price</td></tr>` +
+      REGIONS.map((r) => line(r.name, `x${r.demand.toFixed(1)}`, r)).join("") +
+      line("All regions", "", sum).replace("<tr>", `<tr class="sum">`),
+  );
+}
+
+$("company-button").onclick = $("profit").onclick = () => $("company").classList.add("on");
+$("company").onclick = () => $("company").classList.remove("on");
+
 // ---------- Orbit planes diagram ----------
 // Each satellite is a dot: across, how long until the launch site passes under its orbit's
 // plane (a launch at that moment joins the plane); up, its inclination.
@@ -1850,6 +1936,7 @@ function frame(now: number) {
     drawChart();
     drawPlanes();
     updateText();
+    updateCompany();
     lastText = now;
   }
   updateTip();

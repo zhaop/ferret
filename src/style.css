@@ -450,11 +450,11 @@ li em {
 
 /* ---------- Declutter pass ---------- */
 
-#help-button {
+#company-button {
   margin-left: 8px;
 }
 
-#help {
+.overlay {
   position: fixed;
   inset: 0;
   display: none;
@@ -463,11 +463,11 @@ li em {
   z-index: 2;
 }
 
-#help.on {
+.overlay.on {
   display: grid;
 }
 
-#help > div {
+.overlay > div {
   max-width: 640px;
   max-height: 90vh;
   overflow-y: auto;
@@ -632,4 +632,51 @@ h2 em {
 
 #planes-box {
   flex: 0 0 250px;
+}
+
+/* ---------- Company figures ---------- */
+
+#profit {
+  cursor: pointer;
+  color: #8a99ad;
+  font-variant-numeric: tabular-nums;
+}
+
+#profit .good {
+  color: #5fe08a;
+}
+
+#profit .bad {
+  color: #ff7a6b;
+}
+
+#company table {
+  width: 100%;
+  margin: 10px 0 4px;
+  border-collapse: collapse;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+#company .grid td {
+  padding: 4px 6px;
+}
+
+#company tr:first-child td {
+  color: #8a99ad;
+  font-size: 11px;
+}
+
+#company tr.sum td {
+  color: #fff;
+  font-weight: 600;
+  border-top-color: #3a4a63;
+}
+
+#company tr.aside td {
+  color: #8a99ad;
+}
+
+#company > div {
+  max-width: 720px;
 }

@@ -12,7 +12,12 @@
       <strong>Ferret</strong>
       <span id="clock"></span>
       <b id="money"></b>
+      <span
+        id="profit"
+        data-tip="Image income, less contract penalties, station running costs and satellite wear, per day over the last 10 days. Click for the company's figures."
+      ></span>
       <span id="speeds"></span>
+      <button id="company-button">Company</button>
       <button id="help-button">How it works</button>
     </div>
 
@@ -80,7 +85,25 @@
       </div>
     </div>
 
-    <div id="help">
+    <div id="company" class="overlay">
+      <div>
+        <h1>Company</h1>
+        <table id="company-money" class="grid"></table>
+        <p class="hint">
+          Satellite wear spreads the cost of each launch over the satellite's lifetime, so a
+          day with a launch can be compared with a day without one. Building a station is not
+          counted in profit: stations do not wear out.
+        </p>
+        <table id="company-regions" class="grid"></table>
+        <p class="hint">
+          Request to image is how long a request waits for a satellite to fly over. Image to
+          delivery is how long the image waits on board for a ground station.
+        </p>
+        <button>Close</button>
+      </div>
+    </div>
+
+    <div id="help" class="overlay">
       <div>
         <h1>How it works</h1>
         <p>
