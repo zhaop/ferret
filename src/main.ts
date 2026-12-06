@@ -1168,21 +1168,21 @@ const GHOST_COLOR = "#ff6ad5";
 const TRACK_COLOR = "rgba(255, 200, 90, 0.8)";
 
 // ---------- Paint: land the scanners have imaged ----------
-// Drawn into two layers the size of a quarter-degree world map and laid over the map: mapping
-// underneath (fades over a week), monitoring and scenes still on board on top.
+// Drawn into one layer the size of a half-degree world map and laid over the map. Colors are
+// flat: yellow where a scene still counts for mapping, teal over it where one still counts for
+// monitoring, blue over that for scenes still on board. Paint disappears when its time is up.
 
-const PAINT_W = 1440;
-const PAINT_H = 720;
+const PAINT_W = 720;
+const PAINT_H = 360;
 const PAINT_BOARD = "111, 182, 255";
 const PAINT_DAILY = "89, 224, 194";
 const PAINT_WEEKLY = "255, 200, 90";
-const paintLayers = [0, 1].map(() => {
-  const canvas = document.createElement("canvas");
-  canvas.width = PAINT_W;
-  canvas.height = PAINT_H;
-  return { canvas, g: canvas.getContext("2d")! };
-});
+const paintCanvas = document.createElement("canvas");
+paintCanvas.width = PAINT_W;
+paintCanvas.height = PAINT_H;
+const paintG = paintCanvas.getContext("2d")!;
 let lastPaint = -Infinity;
+let paintedAt = -Infinity; // game time the layer was last drawn for
 
 /** Land between the latitudes the subscriptions cover, as a stencil for the paint. */
 const landMask = (() => {
@@ -1209,55 +1209,39 @@ const landMask = (() => {
 })();
 
 function renderPaint() {
-  // Strips are grouped by age and width, so that each group is one stroke.
-  type Group = { age: number; width: number; color: string; path: Path2D };
-  const groups: Map<string, Group>[] = [new Map(), new Map()];
-  const add = (layer: number, key: string, age: number, width: number, color: string, a: number[], b: number[]) => {
-    let group = groups[layer].get(key);
-    if (!group) groups[layer].set(key, (group = { age, width, color, path: new Path2D() }));
-    group.path.moveTo(((a[0] + 180) / 360) * PAINT_W, ((90 - a[1]) / 180) * PAINT_H);
-    group.path.lineTo(((b[0] + 180) / 360) * PAINT_W, ((90 - b[1]) / 180) * PAINT_H);
+  // One path per color and strip width.
+  const paths = new Map<string, { order: number; width: number; color: string; path: Path2D }>();
+  const add = (order: number, color: string, width: number, a: number[], b: number[]) => {
+    const key = `${order} ${width}`;
+    let entry = paths.get(key);
+    if (!entry) paths.set(key, (entry = { order, width, color, path: new Path2D() }));
+    entry.path.moveTo(((a[0] + 180) / 360) * PAINT_W, ((90 - a[1]) / 180) * PAINT_H);
+    entry.path.lineTo(((b[0] + 180) / 360) * PAINT_W, ((90 - b[1]) / 180) * PAINT_H);
   };
-  const shade = (color: string, fresh: number) => `rgba(${color}, ${0.3 + 0.7 * fresh})`;
   for (const stroke of paint.values()) {
     for (let k = 1; k < stroke.pts.length; k++) {
       const a = stroke.pts[k - 1];
       const b = stroke.pts[k];
       if (b[2] - a[2] > 200 || Math.abs(b[0] - a[0]) > 180) continue;
-      const width = Math.round(2 * b[3] * (PAINT_H / 180));
+      const width = Math.max(1, Math.round(2 * b[3] * (PAINT_H / 180)));
       const age = simTime - b[2];
-      if (b[2] >= stroke.sentTo) {
-        add(1, `board ${width}`, -1, width, shade(PAINT_BOARD, 1), a, b);
-        continue;
-      }
-      if (age < DAY) {
-        const step = Math.floor((age / DAY) * 6);
-        add(1, `${step} ${width}`, step, width, shade(PAINT_DAILY, 1 - step / 6), a, b);
-      }
-      if (b[4] && age < 7 * DAY) {
-        const step = Math.floor(age / DAY);
-        add(0, `${step} ${width}`, step, width, shade(PAINT_WEEKLY, 1 - step / 7), a, b);
-      }
+      if (b[2] >= stroke.sentTo) add(2, PAINT_BOARD, width, a, b);
+      else if (age < PRODUCTS[0].period) add(1, PAINT_DAILY, width, a, b);
+      else if (b[4] && age < PRODUCTS[1].period) add(0, PAINT_WEEKLY, width, a, b);
     }
   }
-  paintLayers.forEach(({ g }, layer) => {
-    g.globalCompositeOperation = "source-over";
-    g.clearRect(0, 0, PAINT_W, PAINT_H);
-    g.lineCap = "round";
-    g.lineJoin = "round";
-    // Oldest first: a newer strip replaces what is under it instead of adding to it.
-    for (const group of [...groups[layer].values()].sort((x, y) => y.age - x.age)) {
-      g.lineWidth = group.width;
-      g.globalCompositeOperation = "destination-out";
-      g.strokeStyle = "#000";
-      g.stroke(group.path);
-      g.globalCompositeOperation = "source-over";
-      g.strokeStyle = group.color;
-      g.stroke(group.path);
-    }
-    g.globalCompositeOperation = "destination-in";
-    g.drawImage(landMask, 0, 0);
-  });
+  const g = paintG;
+  g.globalCompositeOperation = "source-over";
+  g.clearRect(0, 0, PAINT_W, PAINT_H);
+  g.lineCap = "round";
+  g.lineJoin = "round";
+  for (const entry of [...paths.values()].sort((x, y) => x.order - y.order)) {
+    g.lineWidth = entry.width;
+    g.strokeStyle = `rgb(${entry.color})`;
+    g.stroke(entry.path);
+  }
+  g.globalCompositeOperation = "destination-in";
+  g.drawImage(landMask, 0, 0);
 }
 
 function drawPlan() {
@@ -1403,16 +1387,18 @@ function draw() {
 
   // Land that scanners have imaged.
   if (paint.size > 0) {
-    if (performance.now() - lastPaint > 250) {
+    // Redrawn at most twice a second, and only when game time has moved on.
+    if (performance.now() - lastPaint > 500 && simTime !== paintedAt) {
       renderPaint();
       lastPaint = performance.now();
+      paintedAt = simTime;
     }
-    ctx.globalAlpha = 0.5;
-    for (const layer of paintLayers) ctx.drawImage(layer.canvas, view.x, view.y, view.w, view.h);
+    ctx.globalAlpha = 0.45;
+    ctx.drawImage(paintCanvas, view.x, view.y, view.w, view.h);
     ctx.globalAlpha = 1;
     ctx.font = "11px system-ui, sans-serif";
     let lx = view.x + 10;
-    for (const [color, label] of [[PAINT_BOARD, "imaged, still on board"], [PAINT_DAILY, "delivered, fresh for monitoring (fades over a day)"], [PAINT_WEEKLY, "fresh for mapping (fades over a week)"]]) {
+    for (const [color, label] of [[PAINT_BOARD, "imaged, still on board"], [PAINT_DAILY, "delivered: counts for monitoring for a day"], [PAINT_WEEKLY, "then for mapping until a week old, if sharp enough"]]) {
       ctx.fillStyle = `rgb(${color})`;
       ctx.fillRect(lx, view.y + view.h - 17, 10, 10);
       ctx.fillStyle = "#8a99ad";
@@ -2500,7 +2486,7 @@ function updateCompany() {
             `<tr class="sum"><td>All regions</td><td>${percent(coverage(null, k))}</td><td>${dollars(subscriptionWorth(null, k))}/d</td></tr></table>
             ${product.name} subscribers want all of a region's land imaged ${product.every} at ${product.need} m or better, by scanner satellites.
             A scene pays in full if this product's last scene of the place is ${product.period === DAY ? "a day" : "a week"} old or more, less if newer, and less the longer it waited on board.
-            On the map, land with a fresh scene for it is painted ${k === 0 ? "teal, fading over a day" : "yellow, fading over a week"}.`,
+            On the map, ${k === 0 ? "land imaged in the last day is teal" : "land imaged sharply enough in the last week is yellow, or teal while the scene is under a day old"}.`,
         ),
       ).join(""),
   );
