@@ -220,3 +220,7 @@ Pace and controls:
   "I do miss doing some good satellite design in a context where that really does matter."
 - Compares the process to simulated annealing: the temperature has come down a lot and the
   game is in a good spot. Wondering whether to raise it again.
+- Follow-up: "imaging -> profit" as the main goal feels too thin. The fantasy is running a
+  vertically integrated space company, not "just" an Earth imaging company. Going deep on
+  imaging alone is not everything the lead wants to explore. Aware this pulls toward
+  overscoping, and wants to test for it without blowing up scope.
