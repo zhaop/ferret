@@ -132,12 +132,14 @@ type Request = {
   sharp: number;
   angle: number;
   contract: Contract | null;
+  region: number;
 };
 
 /** A customer's offer: a series of images of one city, one per interval, with a penalty per miss. */
 type Contract = {
   customer: string;
   city: string;
+  region: number;
   lon: number;
   lat: number;
   images: number;
@@ -187,23 +189,71 @@ let planning = true;
 const plan = { altitude: 550, inclination: 53 };
 const planOrbit = (): Orbit => ({ ...plan, u: 0, node: LAUNCH_LON * DEG + earthAngle });
 
-// [name, latitude, longitude]
-const CITIES: [string, number, number][] = [
-  ["Lagos", 6.5, 3.4], ["Nairobi", -1.3, 36.8], ["Cairo", 30.0, 31.2], ["Cape Town", -33.9, 18.4],
-  ["Kinshasa", -4.3, 15.3], ["Addis Ababa", 9.0, 38.7], ["Dakar", 14.7, -17.5],
-  ["Casablanca", 33.6, -7.6], ["Mumbai", 19.1, 72.9], ["Delhi", 28.6, 77.2], ["Dhaka", 23.8, 90.4],
-  ["Karachi", 24.9, 67.0], ["Bangkok", 13.8, 100.5], ["Jakarta", -6.2, 106.8],
-  ["Manila", 14.6, 121.0], ["Singapore", 1.35, 103.8], ["Tokyo", 35.7, 139.7],
-  ["Seoul", 37.6, 127.0], ["Shanghai", 31.2, 121.5], ["Chengdu", 30.7, 104.1],
-  ["Tehran", 35.7, 51.4], ["Riyadh", 24.7, 46.7], ["Istanbul", 41.0, 29.0],
-  ["Sydney", -33.9, 151.2], ["Perth", -31.95, 115.9], ["Auckland", -36.85, 174.8],
-  ["Sao Paulo", -23.55, -46.6], ["Buenos Aires", -34.6, -58.4], ["Lima", -12.05, -77.0],
-  ["Bogota", 4.7, -74.1], ["Santiago", -33.45, -70.7], ["Manaus", -3.1, -60.0],
-  ["Mexico City", 19.4, -99.1], ["Los Angeles", 34.05, -118.25], ["Houston", 29.8, -95.4],
-  ["New York", 40.7, -74.0], ["Chicago", 41.9, -87.6], ["Denver", 39.7, -105.0],
-  ["Vancouver", 49.3, -123.1], ["Honolulu", 21.3, -157.9], ["Anchorage", 61.2, -149.9],
-  ["London", 51.5, -0.1], ["Paris", 48.85, 2.35], ["Rome", 41.9, 12.5], ["Berlin", 52.5, 13.4],
-  ["Stockholm", 59.3, 18.1], ["Moscow", 55.75, 37.6], ["Reykjavik", 64.1, -21.9],
+// Regional markets. Demand is a multiplier on how often a region asks for images: it grows
+// when its requests are delivered, faster for quick deliveries, and shrinks when they are missed.
+type Region = {
+  name: string;
+  lon: number; // where the label sits on the map
+  lat: number;
+  demand: number;
+  delivered: number;
+  missed: number;
+  trend: number; // +1 or -1 for the latest change
+  trendAt: number;
+};
+const REGIONS: Region[] = (
+  [
+    ["North America", -62, 33],
+    ["South America", -100, -25],
+    ["Europe", -28, 48],
+    ["Africa", -8, -14],
+    ["South and West Asia", 62, 6],
+    ["East Asia", 152, 27],
+    ["Southeast Asia", 86, -10],
+    ["Oceania", 163, -18],
+  ] as [string, number, number][]
+).map(([name, lon, lat]) => ({ name, lon, lat, demand: 1, delivered: 0, missed: 0, trend: 0, trendAt: 0 }));
+const DEMAND_MIN = 0.3;
+const DEMAND_MAX = 5;
+const totalDemand = () => REGIONS.reduce((sum, r) => sum + r.demand, 0);
+
+function grow(region: number, amount: number) {
+  const r = REGIONS[region];
+  r.demand = Math.min(DEMAND_MAX, Math.max(DEMAND_MIN, r.demand + amount));
+  r.trend = Math.sign(amount);
+  r.trendAt = simTime;
+}
+
+/** A region picked at random, in proportion to its demand. */
+function pickRegion() {
+  let x = Math.random() * totalDemand();
+  for (let i = 0; i < REGIONS.length; i++) {
+    x -= REGIONS[i].demand;
+    if (x <= 0) return i;
+  }
+  return REGIONS.length - 1;
+}
+
+// [name, latitude, longitude, region]
+const CITIES: [string, number, number, number][] = [
+  ["Mexico City", 19.4, -99.1, 0], ["Los Angeles", 34.05, -118.25, 0], ["Houston", 29.8, -95.4, 0],
+  ["New York", 40.7, -74.0, 0], ["Chicago", 41.9, -87.6, 0], ["Denver", 39.7, -105.0, 0],
+  ["Vancouver", 49.3, -123.1, 0], ["Honolulu", 21.3, -157.9, 0], ["Anchorage", 61.2, -149.9, 0],
+  ["Sao Paulo", -23.55, -46.6, 1], ["Buenos Aires", -34.6, -58.4, 1], ["Lima", -12.05, -77.0, 1],
+  ["Bogota", 4.7, -74.1, 1], ["Santiago", -33.45, -70.7, 1], ["Manaus", -3.1, -60.0, 1],
+  ["London", 51.5, -0.1, 2], ["Paris", 48.85, 2.35, 2], ["Rome", 41.9, 12.5, 2],
+  ["Berlin", 52.5, 13.4, 2], ["Stockholm", 59.3, 18.1, 2], ["Moscow", 55.75, 37.6, 2],
+  ["Reykjavik", 64.1, -21.9, 2], ["Istanbul", 41.0, 29.0, 2],
+  ["Lagos", 6.5, 3.4, 3], ["Nairobi", -1.3, 36.8, 3], ["Cairo", 30.0, 31.2, 3],
+  ["Cape Town", -33.9, 18.4, 3], ["Kinshasa", -4.3, 15.3, 3], ["Addis Ababa", 9.0, 38.7, 3],
+  ["Dakar", 14.7, -17.5, 3], ["Casablanca", 33.6, -7.6, 3],
+  ["Mumbai", 19.1, 72.9, 4], ["Delhi", 28.6, 77.2, 4], ["Dhaka", 23.8, 90.4, 4],
+  ["Karachi", 24.9, 67.0, 4], ["Tehran", 35.7, 51.4, 4], ["Riyadh", 24.7, 46.7, 4],
+  ["Tokyo", 35.7, 139.7, 5], ["Seoul", 37.6, 127.0, 5], ["Shanghai", 31.2, 121.5, 5],
+  ["Chengdu", 30.7, 104.1, 5],
+  ["Bangkok", 13.8, 100.5, 6], ["Jakarta", -6.2, 106.8, 6], ["Manila", 14.6, 121.0, 6],
+  ["Singapore", 1.35, 103.8, 6],
+  ["Sydney", -33.9, 151.2, 7], ["Perth", -31.95, 115.9, 7], ["Auckland", -36.85, 174.8, 7],
 ];
 
 const MAX_REQUESTS = 3; // one-off requests open at a time
@@ -217,25 +267,28 @@ const CUSTOMERS = [
   "Orchard Mutual", "Bluewater Logistics", "Sable Mining", "Civic Atlas", "Greenline Rail",
 ];
 const contracts: Contract[] = [];
-const MAX_OFFERS = 3;
+const MAX_OFFERS = 4;
 const OFFER_EVERY = 1.5 * DAY;
 const OFFER_OPEN = 2 * DAY;
 const SAFETY = 3 * 3600; // forecasts want the image taken this long before it is due
 let nextOffer = 0.2 * DAY;
 
-/** A city with no open request or contract. */
-function freeCity() {
+/** A city in the region with no open request or contract, if there is one. */
+function freeCity(region: number): [string, number, number, number] | undefined {
   const used = new Set([...requests.map((r) => r.name), ...contracts.map((c) => c.city)]);
-  const free = CITIES.filter(([name]) => !used.has(name));
+  const free = CITIES.filter((c) => c[3] === region && !used.has(c[0]));
   return free[Math.floor(Math.random() * free.length)];
 }
 
 function offerContract() {
-  const [city, lat, lon] = freeCity();
+  const found = freeCity(pickRegion());
+  if (!found) return;
+  const [city, lat, lon, region] = found;
   const price = 40 + 5 * Math.floor(Math.random() * 9);
   contracts.push({
     customer: CUSTOMERS[Math.floor(Math.random() * CUSTOMERS.length)],
     city,
+    region,
     lon,
     lat,
     images: 3 + Math.floor(Math.random() * 3),
@@ -258,7 +311,7 @@ function offerContract() {
 function updateContracts() {
   if (simTime >= nextOffer) {
     if (contracts.filter((c) => c.acceptedAt === null).length < MAX_OFFERS) offerContract();
-    nextOffer = simTime + OFFER_EVERY;
+    nextOffer = simTime + OFFER_EVERY / (totalDemand() / REGIONS.length);
   }
   for (const c of [...contracts]) {
     if (c.acceptedAt === null) {
@@ -279,6 +332,7 @@ function updateContracts() {
         sharp: 1,
         angle: 1,
         contract: c,
+        region: c.region,
       });
     }
     if (c.delivered + c.missed >= c.images) {
@@ -288,8 +342,9 @@ function updateContracts() {
   }
 }
 
-/** What an offer nets at list price, given how many images the fleet is forecast to take. */
-const outcomeOf = (c: Contract) => c.fleetCan * c.price - (c.images - c.fleetCan) * c.penalty;
+/** What an offer is expected to net: forecast images at what the fleet's images sell for, less penalties. */
+const outcomeOf = (c: Contract) =>
+  c.fleetCan * c.price * paidShare() - (c.images - c.fleetCan) * c.penalty;
 
 function accept(c: Contract) {
   c.acceptedAt = simTime;
@@ -318,7 +373,7 @@ function refreshContractForecasts() {
   const planHits = windows.map((ws) => ws.map(() => false));
   const scan = (o: Orbit, life: number, hits: boolean[][]) => {
     const reach = reachAngle(o.altitude);
-    for (let t = 0; t <= Math.min(horizon, life); t += FORECAST_STEP) {
+    for (let t = gridStart(); t <= Math.min(horizon, life); t += FORECAST_STEP) {
       const [lon, lat] = groundPoint(o, t);
       contracts.forEach((c, i) => {
         if (Math.abs(lat - c.lat) * DEG > reach) return;
@@ -347,9 +402,12 @@ function say(text: string) {
 }
 
 function spawnRequest() {
-  const [name, lat, lon] = freeCity();
+  const city = freeCity(pickRegion());
+  if (!city) return;
+  const [name, lat, lon, region] = city;
   requests.push({
     contract: null,
+    region,
     name,
     lon,
     lat,
@@ -420,8 +478,9 @@ function tick(dt: number) {
   }
 
   if (simTime >= nextSpawn) {
-    if (requests.filter((r) => !r.contract).length < MAX_REQUESTS) spawnRequest();
-    nextSpawn = simTime + SPAWN_EVERY;
+    const scale = totalDemand() / REGIONS.length;
+    if (requests.filter((r) => !r.contract).length < Math.round(MAX_REQUESTS * scale)) spawnRequest();
+    nextSpawn = simTime + SPAWN_EVERY / scale;
   }
 
   for (const sat of [...sats]) {
@@ -472,6 +531,8 @@ function tick(dt: number) {
         st.sharp += r.sharp;
         st.angle += r.angle;
         st.fresh += freshness(r);
+        REGIONS[r.region].delivered++;
+        grow(r.region, 0.06 * freshness(r));
         say(`Delivered ${r.name}, +${dollars(pay)}`);
         const to = stations.find(
           (s) => angleBetween(lon, lat, s.lon, s.lat) <= viewAngle(sat.altitude),
@@ -498,13 +559,16 @@ function tick(dt: number) {
     if (simTime > r.deadline) {
       if (r.contract) {
         r.contract.missed++;
+        grow(r.region, -0.1);
         money -= r.contract.penalty;
         contractNet -= r.contract.penalty;
         say(`Missed ${r.name} for ${r.contract.customer}, -${dollars(r.contract.penalty)}`);
         flash(r.lon, r.lat, `-${dollars(r.contract.penalty)}`, "#ff7a6b");
       } else {
         say(`Request for ${r.name} expired`);
+        grow(r.region, -0.04);
       }
+      REGIONS[r.region].missed++;
       removeRequest(r);
     }
   }
@@ -552,6 +616,8 @@ function upcomingPasses(o: Orbit): [number, number][] {
 }
 
 const FORECAST_STEP = 30;
+/** Seconds to the next fixed sample time, so forecasts do not change as the clock moves. */
+const gridStart = () => (FORECAST_STEP - (simTime % FORECAST_STEP)) % FORECAST_STEP;
 const FORECAST_SPAN = 2 * DAY;
 
 /** Seconds until this orbit's camera can next reach each open request, within two days. */
@@ -559,7 +625,7 @@ function flyovers(o: Orbit): Map<Request, number> {
   const result = new Map<Request, number>();
   const open = requests.filter((r) => !r.sat);
   const reach = reachAngle(o.altitude);
-  for (let t = 0; t <= FORECAST_SPAN && result.size < open.length; t += FORECAST_STEP) {
+  for (let t = gridStart(); t <= FORECAST_SPAN && result.size < open.length; t += FORECAST_STEP) {
     const [lon, lat] = groundPoint(o, t);
     for (const r of open) {
       if (!result.has(r) && angleBetween(lon, lat, r.lon, r.lat) <= reach) result.set(r, t);
@@ -854,6 +920,23 @@ function draw() {
 
   if (planning) drawPlan();
   for (const sat of sats) drawSat(sat);
+
+  ctx.textAlign = "center";
+  for (const region of REGIONS) {
+    const [gx, gy] = px(region.lon, region.lat);
+    const recent = simTime - region.trendAt < 2 * DAY ? region.trend : 0;
+    ctx.font = "11px system-ui, sans-serif";
+    ctx.fillStyle = "rgba(159, 176, 200, 0.75)";
+    ctx.fillText(region.name, gx, gy);
+    ctx.font = "bold 13px system-ui, sans-serif";
+    ctx.fillStyle = recent > 0 ? "#5fe08a" : recent < 0 ? "#ff7a6b" : "#c9d3e2";
+    ctx.fillText(
+      `demand x${region.demand.toFixed(1)}${recent > 0 ? " ▲" : recent < 0 ? " ▼" : ""}`,
+      gx,
+      gy + 15,
+    );
+  }
+  ctx.textAlign = "start";
 
   ctx.font = "11px system-ui, sans-serif";
   for (const r of requests) {
@@ -1166,6 +1249,18 @@ function updateText() {
   );
   setHTML($("messages"), messages.map((m) => `<li>${m}</li>`).join(""));
 
+  // Markets
+  setHTML(
+    $("markets"),
+    `<tr><td>Region</td><td>Demand</td><td>Delivered</td><td>Missed</td></tr>` +
+      REGIONS.map((r) => {
+        const recent = simTime - r.trendAt < 2 * DAY ? r.trend : 0;
+        return `<tr><td>${r.name}</td>
+          <td class="${recent > 0 ? "good" : recent < 0 ? "bad" : ""}">x${r.demand.toFixed(1)}${recent > 0 ? " ▲" : recent < 0 ? " ▼" : ""}</td>
+          <td>${r.delivered}</td><td>${r.missed}</td></tr>`;
+      }).join(""),
+  );
+
   // Contracts
   const grade = (can: number, of: number) => (can >= of ? "good" : can === 0 ? "bad" : "mid");
   setHTML(
@@ -1183,7 +1278,8 @@ function updateText() {
                 <span>${c.city}: ${c.images} images, ${every}</span>
                 <span>${dollars(c.price)} each, ${dollars(c.penalty)} penalty per miss</span>
                 <span class="${grade(c.fleetCan, left)}">Your fleet can take ${c.fleetCan} of ${left}</span>
-                <span><em>As things stand: ${outcome >= 0 ? "+" : "-"}${dollars(Math.abs(outcome))} at list price</em></span>
+                <span class="${outcome >= 0 ? "good" : "bad"}">Expected: ${outcome >= 0 ? "+" : "-"}${dollars(Math.abs(outcome))}</span>
+                <span><em>Your images sell for about ${percent(paidShare())} of the price</em></span>
                 <span><em>Offer ends in ${formatDuration(c.offeredUntil - simTime)}</em></span>
                 <div><button data-act="accept" data-i="${i}">Accept</button><button data-act="decline" data-i="${i}">Decline</button></div>
               </div>`;
@@ -1194,7 +1290,7 @@ function updateText() {
               <b>${c.customer}</b>
               <span>${c.city}: ${c.delivered} delivered, ${c.missed} missed, ${c.images - c.delivered - c.missed} to go</span>
               <span>${net >= 0 ? "+" : "-"}${dollars(Math.abs(net))} so far</span>
-              ${left > 0 ? `<span class="${grade(c.fleetCan, left)}">Your fleet can take ${c.fleetCan} of the ${left} still to come</span>` : ""}
+              ${left > 0 ? `<span class="${grade(c.fleetCan, left)}">Your fleet can take ${Math.min(c.fleetCan, left)} of the ${left} still to come</span>` : ""}
               <span><em>${open ? `Current image due in ${formatDuration(open.deadline - simTime)}` : "Waiting for the next image"}</em></span>
             </div>`;
           })

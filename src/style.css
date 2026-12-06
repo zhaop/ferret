@@ -389,25 +389,25 @@ li em {
   height: 168px;
 }
 
-#retired {
+.grid {
   font-size: 11px;
 }
 
-#retired td {
+.grid td {
   padding: 3px 2px;
   text-align: right;
   border-top: 1px solid #1c2433;
 }
 
-#retired td:first-child {
+.grid td:first-child {
   text-align: left;
 }
 
-#retired td.good {
+.grid td.good {
   color: #5fe08a;
 }
 
-#retired td.bad {
+.grid td.bad {
   color: #ff7a6b;
 }
 
