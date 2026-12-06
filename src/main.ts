@@ -1324,7 +1324,7 @@ function updateText() {
             ? `<em class="plan">plan ${planNext === undefined ? "none" : formatDuration(planNext)}</em>`
             : "";
         return `<li ${tipAttr(requestTip(r))} data-lon="${r.lon}" data-lat="${r.lat}" class="${r.sat ? "taken" : ok ? "" : "miss"}">
-          <span><b>${r.name}${r.contract ? " ★" : ""}</b><em>${status}</em>${planNote}<b>${dollars(valueNow(r))}</b></span></li>`;
+          <span><b>${r.name}${r.contract ? " □" : ""}</b><em>${status}</em>${planNote}<b>${dollars(valueNow(r))}</b></span></li>`;
       })
       .join(""),
   );
@@ -1355,7 +1355,7 @@ function updateText() {
           .map(({ c, i }) => {
             const outcome = outcomeOf(c);
             return `<div class="card offer" data-c="${i}" data-lon="${c.lon}" data-lat="${c.lat}">
-              <b>${c.customer}</b>
+              <b>□ ${c.customer}</b>
               <span>${c.city}, ${c.images} images, ${c.interval === DAY ? "daily" : "every 2 days"}</span>
               <span>${dollars(c.price)} each, ${dollars(c.penalty)} per miss</span>
               <span class="${grade(c.fleetCan, c.images)}">Can take ${c.fleetCan} of ${c.images}, expect ${outcome >= 0 ? "+" : "-"}${dollars(Math.abs(outcome))}</span>
@@ -1369,7 +1369,7 @@ function updateText() {
         .map(({ c }) => {
           const left = c.images - c.issued;
           return `<div class="row" ${tipAttr(contractTip(c))} data-lon="${c.lon}" data-lat="${c.lat}">
-            <span><b>${c.city}</b> <em>${c.customer}</em></span>
+            <span><b>□ ${c.city}</b> <em>${c.customer}</em></span>
             <span class="${c.missed ? "bad" : left > 0 ? grade(c.fleetCan, left) : "good"}">${c.delivered} of ${c.images} delivered${c.missed ? `, ${c.missed} missed` : ""}${left > 0 ? `, can take ${Math.min(c.fleetCan, left)} of ${left} left` : ""}</span>
           </div>`;
         })
