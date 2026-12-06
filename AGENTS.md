@@ -65,6 +65,15 @@ Chromium.
 - If Playwright reports a missing browser, run `npx playwright install chromium`. When updating
   the `playwright` package, update `PLAYWRIGHT_VERSION` in `Dockerfile` to match.
 
+## Telemetry
+
+While the lead plays on the dev server, the game records what they do and how it turns out:
+launches with their orbit, stations, contract decisions, speed changes, each delivered and
+missed request, and a snapshot every game day. The dev server appends it to
+`telemetry/<session start time>.jsonl`, one file per page load, not committed. Read the latest
+file alongside the lead's notes to check for surprises. Nothing is recorded in a built game or
+in a browser driven by Playwright.
+
 ## Releases
 
 Pushing a version tag, for example `git tag v0.1.0 && git push origin v0.1.0`, runs

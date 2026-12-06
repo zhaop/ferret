@@ -1,6 +1,26 @@
 import "./style.css";
 import land from "./data/land-110m.json";
 
+// ---------- Telemetry (development only) ----------
+// While the lead plays on the dev server, what they do and how it turns out is written to
+// telemetry/<session>.jsonl by the server (see vite.config.ts), for agents to read afterwards.
+// Nothing is recorded in a built game or in a browser driven by a script.
+
+const TRACKING = import.meta.env.DEV && !navigator.webdriver;
+const SESSION = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+const outbox: object[] = [];
+function record(type: string, data: object = {}) {
+  if (!TRACKING) return;
+  outbox.push({ type, real: Math.round(performance.now() / 1000), day: Number((simTime / DAY).toFixed(3)), ...data });
+}
+if (TRACKING) {
+  setInterval(() => {
+    if (outbox.length === 0) return;
+    const body = JSON.stringify({ session: SESSION, events: outbox.splice(0) });
+    fetch("/telemetry", { method: "POST", body, keepalive: true }).catch(() => {});
+  }, 5000);
+}
+
 // ---------- Physics: circular two-body orbits with J2 nodal precession ----------
 
 const MU = 398600.4418; // km^3/s^2
@@ -423,7 +443,10 @@ function updateContracts() {
   }
   for (const c of [...contracts]) {
     if (c.acceptedAt === null) {
-      if (simTime > c.offeredUntil) contracts.splice(contracts.indexOf(c), 1);
+      if (simTime > c.offeredUntil) {
+        record("offer lapsed", { city: c.city, wants: c.wants, images: c.images, fleetCan: c.fleetCan });
+        contracts.splice(contracts.indexOf(c), 1);
+      }
       continue;
     }
     if (c.issued < c.images && simTime >= c.acceptedAt + c.issued * c.interval) {
@@ -458,7 +481,9 @@ function updateContracts() {
 const outcomeOf = (c: Contract) =>
   c.fleetCan * c.price * paidShare() - (c.images - c.fleetCan) * c.penalty;
 
+let acceptingByHand = false;
 function accept(c: Contract) {
+  record("accept", { byHand: acceptingByHand, city: c.city, wants: c.wants, images: c.images, price: c.price, fleetCan: c.fleetCan });
   c.acceptedAt = simTime;
   say(`Accepted ${c.customer}: ${c.images} images of ${c.city}`);
   flash(c.lon, c.lat, c.customer, "#fff");
@@ -637,6 +662,7 @@ function inContact(o: Orbit, ahead: number) {
   return stations.some((s) => angleBetween(lon, lat, s.lon, s.lat) <= viewAngle(o.altitude));
 }
 
+let planTweaks = 0; // slider and sensor changes since the last launch
 function launch() {
   const cost = launchCost(plan.altitude, plan.inclination, plan.sensor);
   if (money < cost) return;
@@ -664,6 +690,12 @@ function launch() {
   selected = sat;
   planning = false;
   lastContractForecast = -Infinity;
+  record("launch", {
+    name: sat.name, altitude: sat.altitude, inclination: sat.inclination, sensor: sat.sensor, cost,
+    moneyAfter: Math.round(money), crossing: Number(crossingTime(sat).toFixed(2)), tweaks: planTweaks,
+    otherPlanes: sats.filter((x) => x !== sat).map((x) => Number((planeAhead(x) * 24).toFixed(2))),
+  });
+  planTweaks = 0;
   say(`Launched ${sat.name} to ${km(sat.altitude)}, ${sat.inclination}°${sat.sensor === "radar" ? ", radar" : ""}`);
   flash(LAUNCH_LON, 0, "Launch", PLAN_COLOR);
 }
@@ -679,6 +711,7 @@ function retire(sat: Sat) {
 let deorbiting: Sat | null = null;
 
 function deorbit(sat: Sat) {
+  record("deorbit", { name: sat.name, age: Math.round((simTime - sat.launchedAt) / DAY), earning: Math.round(earning(sat)) });
   // What is left of its launch cost is written off now.
   books().wear += sat.cost * Math.max(0, 1 - (simTime - sat.launchedAt) / lifeOf(sat.altitude));
   retire(sat);
@@ -696,6 +729,16 @@ function tick(dt: number) {
   for (const sat of sats) books().wear += (sat.cost * dt) / lifeOf(sat.altitude);
   money -= (sats.length * SAT_UPKEEP * dt) / DAY;
   books().operations += (sats.length * SAT_UPKEEP * dt) / DAY;
+  if (Math.floor(simTime / DAY) > Math.floor((simTime - dt) / DAY)) {
+    record("day", {
+      money: Math.round(money), speed, paused, planning, stations: stations.length,
+      books: Object.fromEntries(Object.entries(ledger[Math.floor(simTime / DAY) - 1] ?? {}).map(([k, v]) => [k, Math.round(v)])),
+      sats: sats.map((x) => ({ name: x.name, altitude: x.altitude, inclination: x.inclination, sensor: x.sensor, earning: Math.round(earning(x)) })),
+      demand: REGIONS.map((r) => Number(r.demand.toFixed(2))),
+      open: requests.length, offers: contracts.filter((c) => c.acceptedAt === null).length,
+      contracts: contracts.filter((c) => c.acceptedAt !== null).length,
+    });
+  }
   if (simTime - lastSample >= DAY / 4) {
     history.push({ t: simTime, money, capex, contractNet });
     lastSample = simTime;
@@ -769,6 +812,11 @@ function tick(dt: number) {
         region.earned += pay;
         region.list += r.payout;
         grow(r.region, 0.06 * freshness(r));
+        record("delivered", {
+          name: r.name, wants: r.wants, event: r.event, contract: !!r.contract, sat: sat.name, pay, price: r.payout,
+          waitHours: Number(((r.capturedAt - r.issuedAt) / 3600).toFixed(1)),
+          boardHours: Number(((simTime - r.capturedAt) / 3600).toFixed(1)),
+        });
         say(`${sat.name} delivered ${r.name}, +${dollars(pay)}`, "gain");
         const to = stations.find(
           (s) => angleBetween(lon, lat, s.lon, s.lat) <= viewAngle(sat.altitude),
@@ -783,6 +831,7 @@ function tick(dt: number) {
 
     if (simTime - sat.launchedAt >= lifeOf(sat.altitude)) {
       retire(sat);
+      record("worn out", { name: sat.name });
       say(`${sat.name} wore out after ${Math.round((simTime - sat.launchedAt) / DAY)} days`, "loss");
       flash(lon, lat, `${sat.name} lost`, "#ff7a6b");
     }
@@ -790,6 +839,10 @@ function tick(dt: number) {
 
   for (const r of [...requests]) {
     if (simTime > r.deadline) {
+      record("missed", {
+        name: r.name, wants: r.wants, event: r.event, contract: !!r.contract, price: r.payout, lat: Math.round(r.lat),
+        onBoard: !!r.sat, haveSensor: sats.some((x) => x.sensor === r.wants),
+      });
       if (r.contract) {
         r.contract.missed++;
         grow(r.region, -0.1);
@@ -1362,12 +1415,14 @@ const speedButtons = SPEEDS.map((s) => {
 });
 
 function setSpeed(s: number) {
+  record("speed", { speed: s });
   speed = s;
   paused = false;
   updateSpeedButtons();
 }
 
 function setPaused(p: boolean) {
+  record("pause", { paused: p });
   paused = p;
   updateSpeedButtons();
 }
@@ -1397,22 +1452,26 @@ incInput.value = String(plan.inclination);
 altInput.oninput = () => {
   const alt = sliderToAlt(Number(altInput.value));
   plan.altitude = alt < 2000 ? Math.round(alt / 10) * 10 : Math.round(alt / 100) * 100;
+  planTweaks++;
   lastForecast = lastContractForecast = -Infinity;
 };
 incInput.oninput = () => {
   plan.inclination = Number(incInput.value);
+  planTweaks++;
   lastForecast = lastContractForecast = -Infinity;
 };
 
 for (const button of document.querySelectorAll<HTMLButtonElement>("#sensor button")) {
   button.onclick = () => {
     plan.sensor = button.dataset.sensor as Sensor;
+    planTweaks++;
     lastForecast = lastContractForecast = -Infinity;
   };
 }
 
 function setPlanning(p: boolean) {
   planning = p;
+  record(p ? "plan opened" : "plan closed");
   lastForecast = lastContractForecast = -Infinity;
 }
 
@@ -1423,8 +1482,11 @@ $("contract-cards").addEventListener("pointerdown", (e) => {
   const c = contracts[Number(button.dataset.i)];
   if (!c) return;
   if (button.dataset.act === "accept") {
+    acceptingByHand = true;
     accept(c);
+    acceptingByHand = false;
   } else {
+    record("decline", { city: c.city, wants: c.wants, images: c.images, price: c.price, fleetCan: c.fleetCan });
     contracts.splice(contracts.indexOf(c), 1);
   }
   lastContractForecast = -Infinity;
@@ -1461,6 +1523,7 @@ canvas.addEventListener("click", (e) => {
   capex += stationPrice();
   books().stations += stationPrice();
   stations.push({ lon, lat });
+  record("station", { lon: Math.round(lon), lat: Math.round(lat), stations: stations.length, moneyAfter: Math.round(money) });
   say("Built a ground station");
   flash(lon, lat, "Station built", CONTACT_COLOR);
   setPlacing(false);
@@ -1469,6 +1532,7 @@ canvas.addEventListener("click", (e) => {
 
 $<HTMLInputElement>("auto-accept").onchange = (e) => {
   autoAccept = (e.target as HTMLInputElement).checked;
+  record("auto-accept", { on: autoAccept });
   lastContractForecast = -Infinity;
 };
 
@@ -1866,6 +1930,7 @@ function updateText() {
   buyButton.classList.toggle("active", placing);
 
   const broke = sats.length === 0 && money < launchCost(ALT_MIN, 0);
+  if (broke && !$("gameover").classList.contains("on")) record("game over");
   $("gameover").classList.toggle("on", broke);
 }
 
@@ -2284,3 +2349,5 @@ window.addEventListener("resize", resize);
 resize();
 updateSpeedButtons();
 requestAnimationFrame(frame);
+
+record("start", { money, url: location.search });
