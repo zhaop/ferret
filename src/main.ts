@@ -372,9 +372,11 @@ const SAFETY = 3 * 3600; // forecasts want the image taken this long before it i
 let nextOffer = 0.2 * DAY;
 
 /** A city in the region with no open request or contract, if there is one. */
-function freeCity(region: number): [string, number, number, number] | undefined {
+function freeCity(region: number, inDaylight = false): [string, number, number, number] | undefined {
   const used = new Set([...requests.map((r) => r.name), ...contracts.map((c) => c.city)]);
-  const free = CITIES.filter((c) => c[3] === region && !used.has(c[0]));
+  const free = CITIES.filter(
+    (c) => c[3] === region && !used.has(c[0]) && (!inDaylight || daylit(c[2], c[1], 0)),
+  );
   return free[Math.floor(Math.random() * free.length)];
 }
 
@@ -547,19 +549,19 @@ let nextEvent = 0.6 * DAY;
 
 /** An urgent request at a random place on land, as far north or south as people live. */
 function spawnEvent() {
+  const [name, wants] = EVENTS[Math.floor(Math.random() * EVENTS.length)];
   let lon = 0;
   let lat = 0;
   for (let tries = 0; tries < 200; tries++) {
     lon = -180 + 360 * Math.random();
     lat = Math.asin(-0.82 + 1.78 * Math.random()) / DEG; // 55 S to 74 N, even by area
-    if (isLand(lon, lat)) break;
+    if (isLand(lon, lat) && (wants === "radar" || daylit(lon, lat, 0))) break;
   }
-  if (!isLand(lon, lat)) return;
+  if (!isLand(lon, lat) || (wants === "camera" && !daylit(lon, lat, 0))) return;
   let region = 0;
   REGIONS.forEach((r, i) => {
     if (angleBetween(lon, lat, r.lon, r.lat) < angleBetween(lon, lat, REGIONS[region].lon, REGIONS[region].lat)) region = i;
   });
-  const [name, wants] = EVENTS[Math.floor(Math.random() * EVENTS.length)];
   requests.push({
     contract: null,
     region,
@@ -582,10 +584,13 @@ function spawnEvent() {
 }
 
 function spawnRequest() {
-  const city = freeCity(pickRegion());
+  // A camera request is only made where it is day, so it never loses value to a night
+  // nothing could have been done about.
+  const wants: Sensor = Math.random() < RADAR_SHARE ? "radar" : "camera";
+  let city: [string, number, number, number] | undefined;
+  for (let tries = 0; tries < 8 && !city; tries++) city = freeCity(pickRegion(), wants === "camera");
   if (!city) return;
   const [name, lat, lon, region] = city;
-  const wants: Sensor = Math.random() < RADAR_SHARE ? "radar" : "camera";
   requests.push({
     wants,
     contract: null,

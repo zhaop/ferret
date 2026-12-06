@@ -299,3 +299,8 @@ The reboost story was "one sample out of a distribution", so the lead reacted to
 - On a first radar that could take any request at lower sharpness: radar should be connected
   to requests. "A visible image or a radar image are not the same thing. A request usually
   knows what kind it wants."
+- Requests losing value through a night in which no camera could take them felt wrong: part of
+  the "speed" factor was outside the player's control. Decision: camera requests and camera
+  events only appear where it is day. Rejected: creating them at local sunrise, because every
+  request would then be freshest just after sunrise and an early-morning sun-synchronous orbit
+  would be the single best slot, a recipe made by the rule and not by physics.
