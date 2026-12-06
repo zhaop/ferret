@@ -1184,7 +1184,7 @@ paintCanvas.height = PAINT_H;
 const paintG = paintCanvas.getContext("2d")!;
 let lastPaint = -Infinity;
 let paintedAt = -Infinity; // game time the layer was last drawn for
-let paintProduct = 0; // which subscription the paint shows: an index into PRODUCTS
+let paintProduct = 0; // which subscription the paint shows: an index into PRODUCTS, or -1 for none
 const PAINT_COLORS = [PAINT_DAILY, PAINT_WEEKLY];
 const PAINT_STALE = [38, 62, 58];
 const PAINT_STEPS = 7;
@@ -1195,7 +1195,8 @@ const paintShade = (product: number, fresh: number) => {
 };
 
 function showPaint(product: number) {
-  paintProduct = product;
+  // Choosing the layer that is showing turns the paint off.
+  paintProduct = product === paintProduct ? -1 : product;
   lastPaint = paintedAt = -Infinity;
 }
 
@@ -1408,7 +1409,7 @@ function draw() {
   }
 
   // Land that scanners have imaged.
-  if (paint.size > 0) {
+  if (paint.size > 0 && paintProduct >= 0) {
     // Redrawn at most twice a second, and only when game time has moved on.
     if (performance.now() - lastPaint > 500 && simTime !== paintedAt) {
       renderPaint();
@@ -1854,8 +1855,9 @@ function segments(list: [number, number][], cls: string) {
 function satTip(sat: Sat) {
   const age = simTime - sat.launchedAt;
   return `<b>${sat.name}</b> ${km(sat.altitude)}, ${sat.inclination}°${sensorNote(sat.sensor)}<br>
+    Crosses the equator at ${describeCrossing(sat)}<br>
     Earns ${dollars(earning(sat))} per day, costs ${dollars(SAT_UPKEEP)} per day to operate<br>
-    ${sat.stats.images} images delivered<br>
+    ${sat.stats.images} ${sat.sensor === "scanner" ? "scenes" : "images"} delivered<br>
     ${formatDuration(lifeOf(sat.altitude) - age)} of life left<br>
     ${sat.sensor === "scanner" ? `${sat.buffer.length} of ${SCAN_STORAGE} scenes` : `${requests.filter((r) => r.sat === sat).length} of ${STORAGE} images`} stored`;
 }
@@ -1941,7 +1943,9 @@ function updateText() {
   }
   setHTML(
     $("layers-legend"),
-    `<i style="background:rgb(${PAINT_BOARD})"></i>on board
+    paintProduct < 0
+      ? ""
+      : `<i style="background:rgb(${PAINT_BOARD})"></i>on board
      <i style="background:linear-gradient(90deg, rgb(${PAINT_COLORS[paintProduct]}), rgb(${paintShade(paintProduct, 0.15)}))"></i>delivered, fading over a ${paintProduct === 0 ? "day" : "week"}
      ${paintProduct === 1 ? "(scanners at 300 km or lower only)" : ""}`,
   );
@@ -2015,19 +2019,25 @@ function updateText() {
             const scans = sat.sensor === "scanner";
             const stored = scans ? sat.buffer.length : requests.filter((r) => r.sat === sat).length;
             const net = earning(sat) - SAT_UPKEEP;
+            const unit = scans ? "scenes" : "images";
+            const facts: [string, string][] = [
+              ["Crosses equator", describeCrossing(sat)],
+              ["Life left", formatDuration(left)],
+              ["On board", `<i class="${scans && stored >= SCAN_STORAGE ? "low" : ""}">${stored} of ${scans ? SCAN_STORAGE : STORAGE} ${unit}${scans && stored >= SCAN_STORAGE ? ", full" : ""}</i>`],
+              ["Delivered", st.images === 0 ? "nothing yet" : `${st.images} ${unit}, ${dollars(st.earned)}`],
+              ...((st.images === 0
+                ? []
+                : scans
+                  ? [["Paid", `${percent(st.earned / st.list)} of full value`]]
+                  : [["Paid", `${percent(st.earned / st.list)} of price<br>sharpness ${percent(st.sharp / st.images)} x angle ${percent(st.angle / st.images)} x speed ${percent(st.fresh / st.images)}`]]) as [string, string][]),
+              ["Earns", `${dollars(earning(sat))}/day, less ${dollars(SAT_UPKEEP)}/day to operate`],
+              ["Launch cost", `${dollars(sat.cost)}, ${st.earned >= sat.cost ? "paid back" : `${dollars(sat.cost - st.earned)} to pay back`}`],
+              ["Propellant", `${Math.round(sat.fuel)} of ${TANK} m/s${sat.shift ? `<br>shifting, ${formatDuration(sat.shift.until - simTime)} to go` : ""}`],
+            ];
             const detail =
               sat !== selected
                 ? ""
-                : `<span><em>${formatDuration(left)} of life left</em><em class="${scans && stored >= SCAN_STORAGE ? "low" : ""}">${stored} of ${scans ? SCAN_STORAGE : STORAGE} stored${scans && stored >= SCAN_STORAGE ? ", full" : ""}</em></span>` +
-                  (st.images === 0
-                    ? "<span><em>No images delivered yet</em></span>"
-                    : scans
-                      ? `<span><em>${st.images} scenes, ${dollars(st.earned)}</em><em>${percent(st.earned / st.list)} of their full value</em></span>`
-                      : `<span><em>${st.images} images, ${dollars(st.earned)}</em><em>sold at ${percent(st.earned / st.list)} of price</em></span>
-                       <span><em>sharpness ${percent(st.sharp / st.images)} x angle ${percent(st.angle / st.images)} x speed ${percent(st.fresh / st.images)}</em></span>`) +
-                  `<span><em>Cost ${dollars(sat.cost)}</em><em>${st.earned >= sat.cost ? "paid back" : `${dollars(sat.cost - st.earned)} to pay back`}</em></span>
-                  <span><em>Earns ${dollars(earning(sat))}/day, costs ${dollars(SAT_UPKEEP)}/day to operate</em></span>
-                  <span><em>${sat.shift ? `Shifting along its orbit, ${formatDuration(sat.shift.until - simTime)} to go` : "Propellant"}</em><em>${Math.round(sat.fuel)} of ${TANK} m/s left</em></span>
+                : `<table class="facts">${facts.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("")}</table>
                   ${fuelBar(sat)}
                   <button data-act="maneuver" ${tipAttr("Change this satellite's altitude, or shift it along its orbit. Both use propellant. The orbit's plane cannot be changed.")}>Change orbit</button>
                   <button data-act="deorbit" ${tipAttr("Bring the satellite down now. It stops earning and stops costing money to operate.")}>${deorbiting === sat ? "Press again to deorbit" : "Deorbit"}</button>`;

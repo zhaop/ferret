@@ -933,3 +933,37 @@ h2 em {
   text-decoration: none;
   cursor: pointer;
 }
+
+/* ---------- Selected satellite: facts as a two-column table ---------- */
+
+#fleet-list table.facts {
+  width: 100%;
+  margin: 5px 0 3px;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+#fleet-list table.facts td {
+  padding: 1px 0;
+  vertical-align: top;
+  color: #c9d3e2;
+  border: 0;
+}
+
+#fleet-list table.facts td:first-child {
+  padding-right: 10px;
+  color: #6f7f96;
+  white-space: nowrap;
+}
+
+#fleet-list table.facts td:last-child {
+  text-align: right;
+}
+
+#fleet-list table.facts i {
+  font-style: normal;
+}
+
+#fleet-list table.facts i.low {
+  color: #ff7a6b;
+}
