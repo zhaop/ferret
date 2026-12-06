@@ -78,6 +78,34 @@ function circle(lonDeg: number, latDeg: number, radius: number): number[][] {
   return points;
 }
 
+// Land outlines as [bounding box, rings], for telling land from sea.
+const LAND = land.features.flatMap((feature) => {
+  const geom = feature.geometry as { type: string; coordinates: unknown };
+  const polygons = (geom.type === "Polygon" ? [geom.coordinates] : geom.coordinates) as number[][][][];
+  return polygons.map((rings) => {
+    const lons = rings[0].map((q) => q[0]);
+    const lats = rings[0].map((q) => q[1]);
+    return { box: [Math.min(...lons), Math.min(...lats), Math.max(...lons), Math.max(...lats)], rings };
+  });
+});
+
+function isLand(lon: number, lat: number) {
+  const inside = (ring: number[][]) => {
+    let odd = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [xi, yi] = ring[i];
+      const [xj, yj] = ring[j];
+      if (yi > lat !== yj > lat && lon < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) odd = !odd;
+    }
+    return odd;
+  };
+  return LAND.some(
+    ({ box, rings }) =>
+      lon >= box[0] && lat >= box[1] && lon <= box[2] && lat <= box[3] &&
+      inside(rings[0]) && !rings.slice(1).some(inside),
+  );
+}
+
 // ---------- What an orbit is worth: the numbers shown before launch ----------
 
 const CAMERA_MAX_TILT = 30 * DEG; // how far to the side the camera can point
@@ -137,6 +165,8 @@ type Request = {
   angle: number;
   contract: Contract | null;
   region: number;
+  event: boolean; // something happening now, anywhere on land: pays well, loses value fast
+  decay: number; // share of its value lost per hour
 };
 
 /** A customer's offer: a series of images of one city, one per interval, with a penalty per miss. */
@@ -188,7 +218,7 @@ const books = () =>
 type Retired = { name: string; altitude: number; inclination: number; lived: number; cost: number; stats: Stats };
 const retired: Retired[] = [];
 
-let autoAccept = false;
+let autoAccept = true;
 /** The place under the pointer in a list or card, ringed on the map. */
 let hovered: { lon: number; lat: number } | null = null;
 let hoveredOffer: Contract | null = null;
@@ -351,6 +381,8 @@ function updateContracts() {
         angle: 1,
         contract: c,
         region: c.region,
+        event: false,
+        decay: CITY_DECAY,
       });
     }
     if (c.delivered + c.missed >= c.images) {
@@ -447,6 +479,49 @@ function say(text: string, kind: Kind = "info") {
   messages.length = Math.min(messages.length, 6);
 }
 
+const CITY_DECAY = 0.01;
+const EVENT_DECAY = 0.05;
+const EVENT_EVERY = 1.2 * DAY;
+const MAX_EVENTS = 2;
+const EVENT_COLOR = "#ff8f5a";
+const EVENTS = ["Wildfire", "Flood", "Eruption", "Landslide", "Earthquake", "Storm damage", "Dam failure"];
+let nextEvent = 0.6 * DAY;
+
+/** An urgent request at a random place on land, as far north or south as people live. */
+function spawnEvent() {
+  let lon = 0;
+  let lat = 0;
+  for (let tries = 0; tries < 200; tries++) {
+    lon = -180 + 360 * Math.random();
+    lat = Math.asin(-0.82 + 1.78 * Math.random()) / DEG; // 55 S to 74 N, even by area
+    if (isLand(lon, lat)) break;
+  }
+  if (!isLand(lon, lat)) return;
+  let region = 0;
+  REGIONS.forEach((r, i) => {
+    if (angleBetween(lon, lat, r.lon, r.lat) < angleBetween(lon, lat, REGIONS[region].lon, REGIONS[region].lat)) region = i;
+  });
+  const name = EVENTS[Math.floor(Math.random() * EVENTS.length)];
+  requests.push({
+    contract: null,
+    region,
+    event: true,
+    decay: EVENT_DECAY,
+    name,
+    lon,
+    lat,
+    payout: 80 + 10 * Math.floor(Math.random() * 9),
+    deadline: simTime + (0.5 + 0.5 * Math.random()) * DAY,
+    issuedAt: simTime,
+    sat: null,
+    capturedAt: 0,
+    sharp: 1,
+    angle: 1,
+  });
+  say(`${name} in ${REGIONS[region].name}: images wanted fast`);
+  flash(lon, lat, name, EVENT_COLOR);
+}
+
 function spawnRequest() {
   const city = freeCity(pickRegion());
   if (!city) return;
@@ -454,6 +529,8 @@ function spawnRequest() {
   requests.push({
     contract: null,
     region,
+    event: false,
+    decay: CITY_DECAY,
     name,
     lon,
     lat,
@@ -475,7 +552,7 @@ function removeRequest(r: Request) {
 
 /** Share of its value a request keeps: it loses 1% per hour from the moment it is made, down to 30%. */
 function freshness(r: Request) {
-  return Math.max(0.3, 1 - (0.01 * (simTime - r.issuedAt)) / 3600);
+  return Math.max(0.3, 1 - (r.decay * (simTime - r.issuedAt)) / 3600);
 }
 
 /** What a request pays if delivered right now. An image not yet taken is valued as a perfect one. */
@@ -533,8 +610,12 @@ function tick(dt: number) {
 
   if (simTime >= nextSpawn) {
     const scale = totalDemand() / REGIONS.length;
-    if (requests.filter((r) => !r.contract).length < Math.round(MAX_REQUESTS * scale)) spawnRequest();
+    if (requests.filter((r) => !r.contract && !r.event).length < Math.round(MAX_REQUESTS * scale)) spawnRequest();
     nextSpawn = simTime + SPAWN_EVERY / scale;
+  }
+  if (simTime >= nextEvent) {
+    if (sats.length > 0 && requests.filter((r) => r.event).length < MAX_EVENTS) spawnEvent();
+    nextEvent = simTime + (EVENT_EVERY * (0.5 + Math.random())) / (totalDemand() / REGIONS.length);
   }
 
   for (const sat of [...sats]) {
@@ -1015,19 +1096,25 @@ function draw() {
     const [rx, ry] = px(r.lon, r.lat);
     const next = fleetForecast.get(r);
     const reachable = next !== undefined && simTime + next.t <= r.deadline;
-    const color = r.sat ? "#6fb6ff" : reachable ? "#ffc85a" : "#b0763a";
+    const color = r.sat ? "#6fb6ff" : r.event ? (reachable ? EVENT_COLOR : "#a8603f") : reachable ? "#ffc85a" : "#b0763a";
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(rx, ry - 5);
-    ctx.lineTo(rx + 5, ry);
-    ctx.lineTo(rx, ry + 5);
-    ctx.lineTo(rx - 5, ry);
-    ctx.closePath();
+    if (r.event) {
+      ctx.arc(rx, ry, 5, 0, 2 * Math.PI);
+      ctx.moveTo(rx + 9, ry);
+      ctx.arc(rx, ry, 9, 0, 2 * Math.PI);
+    } else {
+      ctx.moveTo(rx, ry - 5);
+      ctx.lineTo(rx + 5, ry);
+      ctx.lineTo(rx, ry + 5);
+      ctx.lineTo(rx - 5, ry);
+      ctx.closePath();
+    }
     ctx.stroke();
     if (r.sat) ctx.fill();
-    ctx.fillText(r.name, rx + 9, ry + 4);
+    ctx.fillText(r.name, rx + (r.event ? 13 : 9), ry + 4);
   }
 
   if (ghost) {
@@ -1210,7 +1297,7 @@ buyButton.onclick = () => setPlacing(!placing);
 canvas.addEventListener("click", (e) => {
   const lon = ((e.clientX - view.x) / view.w) * 360 - 180;
   const lat = 90 - ((e.clientY - view.y) / view.h) * 180;
-  if (!placing || Math.abs(lon) > 180 || Math.abs(lat) > 90) return;
+  if (!placing || Math.abs(lon) > 180 || Math.abs(lat) > 90 || !isLand(lon, lat)) return;
   money -= stationPrice();
   capex += stationPrice();
   books().stations += stationPrice();
@@ -1234,7 +1321,9 @@ document.addEventListener("pointermove", (e) => {
   if (placing && e.target === canvas) {
     const lon = ((e.clientX - view.x) / view.w) * 360 - 180;
     const lat = 90 - ((e.clientY - view.y) / view.h) * 180;
-    if (Math.abs(lon) <= 180 && Math.abs(lat) <= 90) ghost = { lon, lat };
+    const ok = Math.abs(lon) <= 180 && Math.abs(lat) <= 90 && isLand(lon, lat);
+    if (ok) ghost = { lon, lat };
+    canvas.style.cursor = ok ? "crosshair" : "not-allowed";
   }
 });
 
@@ -1284,7 +1373,7 @@ function requestTip(r: Request) {
       : simTime + next.t > r.deadline
         ? `${next.sat.name} gets there too late`
         : `${next.sat.name} flies over in ${formatDuration(next.t)}`;
-  return `<b>${r.name}</b> ${r.contract ? `for ${r.contract.customer}` : "one-off request"}<br>
+  return `<b>${r.name}</b> ${r.contract ? `for ${r.contract.customer}` : r.event ? `in ${REGIONS[r.region].name}, loses ${percent(r.decay)} of its value per hour` : "one-off request"}<br>
     Price ${dollars(r.payout)}, now worth ${dollars(valueNow(r))}<br>
     Due in ${formatDuration(r.deadline - simTime)}<br>${status}`;
 }
@@ -1401,8 +1490,8 @@ function updateText() {
           planning && !r.sat
             ? `<em class="plan">plan ${planNext === undefined ? "none" : formatDuration(planNext)}</em>`
             : "";
-        return `<li ${tipAttr(requestTip(r))} data-lon="${r.lon}" data-lat="${r.lat}" class="${r.sat ? "taken" : ok ? "" : "miss"}">
-          <span><b>${r.name}${r.contract ? " □" : ""}</b><em>${status}</em>${planNote}<b>${dollars(valueNow(r))}</b></span></li>`;
+        return `<li ${tipAttr(requestTip(r))} data-lon="${r.lon}" data-lat="${r.lat}" class="${r.sat ? "taken" : ok ? "" : "miss"} ${r.event ? "event" : ""}">
+          <span><b>${r.name}${r.contract ? " □" : r.event ? " ◎" : ""}</b><em>${status}</em>${planNote}<b>${dollars(valueNow(r))}</b></span></li>`;
       })
       .join(""),
   );
@@ -1580,7 +1669,7 @@ function updateText() {
   if (placing && money < stationPrice()) setPlacing(false);
   buyButton.disabled = money < stationPrice();
   buyButton.textContent = placing
-    ? "Click the map to place it (Esc cancels)"
+    ? "Click on land to place it (Esc cancels)"
     : `Build a ground station (${dollars(stationPrice())})`;
   buyButton.classList.toggle("active", placing);
 
@@ -1773,15 +1862,15 @@ const profit = (b: Books) => operating(b) - b.wear;
 
 function updateCompany() {
   const { recent, all } = figures();
-  const p = profit(recent);
-  setHTML($("profit"), `Profit <b class="${p >= 0 ? "good" : "bad"}">${signed(p)}/day</b>`);
-  if (!$("company").classList.contains("on")) return;
+  const days = Math.max(simTime, 3600) / DAY;
+  const daily = { ...all };
+  for (const key of Object.keys(daily) as (keyof Books)[]) daily[key] /= days;
 
-  const row = (label: string, pick: (b: Books) => number, cls = "") =>
-    `<tr class="${cls}"><td>${label}</td><td>${signed(pick(recent))}</td><td>${signed(pick(all))}</td></tr>`;
-  setHTML(
-    $("company-money"),
-    `<tr><td></td><td>Last ${RECENT_DAYS} days, per day</td><td>Whole game</td></tr>` +
+  const moneyTip = (heads: string[], cols: Books[]) => {
+    const row = (label: string, pick: (b: Books) => number, cls = "") =>
+      `<tr class="${cls}"><td>${label}</td>${cols.map((b) => `<td>${signed(pick(b))}</td>`).join("")}</tr>`;
+    return (
+      `<table class="grid"><tr><td></td>${heads.map((h) => `<td>${h}</td>`).join("")}</tr>` +
       row("Image income", (b) => b.income) +
       row("Contract penalties", (b) => -b.penalties) +
       row("Running the ground stations", (b) => -b.upkeep) +
@@ -1789,26 +1878,63 @@ function updateCompany() {
       row("Satellite wear", (b) => -b.wear) +
       row("Profit", profit, "sum") +
       row("Spent on launches", (b) => -b.launches, "aside") +
-      row("Spent on building stations", (b) => -b.stations, "aside"),
-  );
+      row("Spent on building stations", (b) => -b.stations, "aside") +
+      `</table>Satellite wear is each launch's cost spread over the satellite's lifetime.
+       Building stations is not counted in profit.`
+    );
+  };
 
-  const line = (name: string, demand: string, r: { delivered: number; missed: number; wait: number; board: number; earned: number; list: number }) =>
-    `<tr><td>${name}</td><td>${demand}</td><td>${r.delivered}</td><td>${r.missed}</td>
-      <td>${r.delivered ? formatDuration(r.wait / r.delivered) : ""}</td>
-      <td>${r.delivered ? formatDuration(r.board / r.delivered) : ""}</td>
-      <td>${r.list ? percent(r.earned / r.list) : ""}</td></tr>`;
-  const sum = { delivered: 0, missed: 0, wait: 0, board: 0, earned: 0, list: 0 };
-  for (const r of REGIONS) for (const k of Object.keys(sum) as (keyof typeof sum)[]) sum[k] += r[k];
+  type Sums = { delivered: number; missed: number; wait: number; board: number; earned: number; list: number };
+  const sum: Sums = { delivered: 0, missed: 0, wait: 0, board: 0, earned: 0, list: 0 };
+  for (const r of REGIONS) for (const k of Object.keys(sum) as (keyof Sums)[]) sum[k] += r[k];
+  const regionTip = (heads: string[], cells: (r: Sums) => string[], note: string) => {
+    const line = (name: string, r: Sums, cls = "") =>
+      `<tr class="${cls}"><td>${name}</td>${cells(r).map((c) => `<td>${c}</td>`).join("")}</tr>`;
+    return (
+      `<table class="grid"><tr><td>Region</td>${heads.map((h) => `<td>${h}</td>`).join("")}</tr>` +
+      REGIONS.map((r) => line(r.name, r)).join("") +
+      line("All regions", sum, "sum") +
+      `</table>${note}`
+    );
+  };
+  const avg = (total: number, n: number) => (n ? formatDuration(total / n) : "");
+  const share = (r: Sums) => (r.list ? percent(r.earned / r.list) : "");
+
+  const st = { images: 0, sharp: 0, angle: 0, fresh: 0 };
+  for (const x of [...sats, ...retired]) {
+    for (const k of Object.keys(st) as (keyof typeof st)[]) st[k] += x.stats[k];
+  }
+  const factors = st.images
+    ? `Sharpness ${percent(st.sharp / st.images)} x angle ${percent(st.angle / st.images)} x speed ${percent(st.fresh / st.images)}, on average.`
+    : "";
+
+  const stat = (label: string, value: string, tip: string, cls = "") =>
+    `<span ${tipAttr(tip)}>${label} <b class="${cls}">${value}</b></span>`;
+  const p10 = profit(recent);
+  const pAll = profit(daily);
   setHTML(
-    $("company-regions"),
-    `<tr><td>Region</td><td>Demand</td><td>Delivered</td><td>Missed</td><td>Request to image</td><td>Image to delivery</td><td>Paid, of price</td></tr>` +
-      REGIONS.map((r) => line(r.name, `x${r.demand.toFixed(1)}`, r)).join("") +
-      line("All regions", "", sum).replace("<tr>", `<tr class="sum">`),
+    $("stats"),
+    stat("Profit, 10 days", `${signed(p10)}/day`, moneyTip(["Per day, last 10 days"], [recent]), p10 >= 0 ? "good" : "bad") +
+      stat("whole game", `${signed(pAll)}/day`, moneyTip(["Per day", "Total"], [daily, all]), pAll >= 0 ? "good" : "bad") +
+      stat(
+        "Request to image",
+        avg(sum.wait, sum.delivered) || "none yet",
+        regionTip(["Delivered", "Request to image"], (r) => [String(r.delivered), avg(r.wait, r.delivered)],
+          "How long a delivered request waited for a satellite to fly over."),
+      ) +
+      stat(
+        "Image to delivery",
+        avg(sum.board, sum.delivered) || "none yet",
+        regionTip(["Delivered", "Image to delivery"], (r) => [String(r.delivered), avg(r.board, r.delivered)],
+          "How long an image waited on board for a ground station."),
+      ) +
+      stat(
+        "Paid",
+        share(sum) ? `${share(sum)} of price` : "none yet",
+        regionTip(["Delivered", "Missed", "Paid, of price"], (r) => [String(r.delivered), String(r.missed), share(r)], factors),
+      ),
   );
 }
-
-$("company-button").onclick = $("profit").onclick = () => $("company").classList.add("on");
-$("company").onclick = () => $("company").classList.remove("on");
 
 // ---------- Orbit planes diagram ----------
 // Each satellite is a dot: across, how long until the launch site passes under its orbit's

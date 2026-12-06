@@ -12,12 +12,8 @@
       <strong>Ferret</strong>
       <span id="clock"></span>
       <b id="money"></b>
-      <span
-        id="profit"
-        data-tip="Image income, less contract penalties, station running costs and satellite wear, per day over the last 10 days. Click for the company's figures."
-      ></span>
+      <span id="stats"></span>
       <span id="speeds"></span>
-      <button id="company-button">Company</button>
       <button id="help-button">How it works</button>
     </div>
 
@@ -79,27 +75,9 @@
       <div id="contract-box">
         <h2>
           □ Contracts
-          <label><input type="checkbox" id="auto-accept" /> Accept offers my fleet can fully deliver</label>
+          <label><input type="checkbox" id="auto-accept" checked /> Accept offers my fleet can fully deliver</label>
         </h2>
         <div id="contract-cards"></div>
-      </div>
-    </div>
-
-    <div id="company" class="overlay">
-      <div>
-        <h1>Company</h1>
-        <table id="company-money" class="grid"></table>
-        <p class="hint">
-          Satellite wear spreads the cost of each launch over the satellite's lifetime, so a
-          day with a launch can be compared with a day without one. Building a station is not
-          counted in profit: stations do not wear out.
-        </p>
-        <table id="company-regions" class="grid"></table>
-        <p class="hint">
-          Request to image is how long a request waits for a satellite to fly over. Image to
-          delivery is how long the image waits on board for a ground station.
-        </p>
-        <button>Close</button>
       </div>
     </div>
 
@@ -112,6 +90,11 @@
           it passes a ground station. A request loses 1% of its value per hour from the moment
           it is made, so quick delivery pays more. Requests marked with a square belong to a
           contract, and the same square marks contract cities on the map.
+        </p>
+        <p>
+          <b>Events.</b> Now and then something happens somewhere on land: a wildfire, a flood,
+          an eruption. They are marked with a ring. An event pays several times what a city
+          does, but loses 5% of its value per hour and is gone within a day.
         </p>
         <p>
           <b>What an image pays.</b> The price, times sharpness (lower orbits are sharper), times
@@ -130,7 +113,7 @@
           at different rates, depending on altitude and inclination.
         </p>
         <p>
-          <b>Ground stations.</b> Each costs $400k to build and $10k per day to run. The bars
+          <b>Ground stations.</b> They can be built anywhere on land. Each costs $400k to build and $10k per day to run. The bars
           show each satellite's passes over the next 24 hours. While placing a station, the
           passes it would add are shown in pink.
         </p>

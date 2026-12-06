@@ -450,7 +450,7 @@ li em {
 
 /* ---------- Declutter pass ---------- */
 
-#company-button {
+#help-button {
   margin-left: 8px;
 }
 
@@ -634,49 +634,67 @@ h2 em {
   flex: 0 0 250px;
 }
 
-/* ---------- Company figures ---------- */
+/* ---------- Company figures in the top bar ---------- */
 
-#profit {
-  cursor: pointer;
+#stats {
+  display: flex;
+  gap: 14px;
+  font-size: 12px;
   color: #8a99ad;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
-#profit .good {
+#stats b {
+  color: #c9d3e2;
+}
+
+#stats b.good {
   color: #5fe08a;
 }
 
-#profit .bad {
+#stats b.bad {
   color: #ff7a6b;
 }
 
-#company table {
+#tip {
+  max-width: 400px;
+}
+
+#tip table {
   width: 100%;
-  margin: 10px 0 4px;
+  margin-bottom: 5px;
   border-collapse: collapse;
-  font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
 
-#company .grid td {
-  padding: 4px 6px;
+#tip .grid td {
+  padding: 2px 5px;
 }
 
-#company tr:first-child td {
+#tip tr:first-child td {
+  border-top: 0;
   color: #8a99ad;
-  font-size: 11px;
 }
 
-#company tr.sum td {
+#tip tr.sum td {
   color: #fff;
   font-weight: 600;
   border-top-color: #3a4a63;
 }
 
-#company tr.aside td {
+#tip tr.aside td {
   color: #8a99ad;
 }
 
-#company > div {
-  max-width: 720px;
+#request-list li.event b:first-child {
+  color: #ff8f5a;
+}
+
+#request-list li.event.taken b:first-child {
+  color: #6fb6ff;
+}
+
+#clock {
+  white-space: nowrap;
 }

@@ -199,3 +199,10 @@ Pace and controls:
   one-off construction, and with launches either left out or spread over the satellite's life.
   Also wants per-request timings (wait for an image, time on board), maybe by region.
 - It is hard to see when a new ground station complements existing passes.
+
+### Build `91ee5a1`: orbit planes diagram, company figures
+
+- Profit per day "is great". Prefers the figures always visible in the top bar with details on
+  hover, over a dialog that has to be opened.
+- Auto-accepting fully deliverable offers should be the default.
+- Ground stations should only go on land.
