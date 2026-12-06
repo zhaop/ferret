@@ -870,3 +870,7 @@ h2 em {
   z-index: 10;
   text-align: center;
 }
+
+#topbar button {
+  white-space: nowrap;
+}

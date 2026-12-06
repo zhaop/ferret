@@ -368,3 +368,17 @@ $1.07M per day.
   build meant starting over. (The game is now kept across reloads.)
 - The 10-day sparklines are not helpful: too sensitive to the shot noise of random demand,
   "they go up and down and I don't know why".
+
+### Demand, after the day-66 game (2026-12-06)
+
+- The lead's test for a kind of demand: "something has no purpose when removing it does not
+  change the player's strategy." By it, city contracts and events do little; camera versus
+  radar passes. Background on real imaging businesses is in
+  [remote-sensing-business.md](remote-sensing-business.md).
+- Agreed direction: kinds of demand should differ in what they make scarce. Tasked looks make
+  the moment scarce; area subscriptions make data volume scarce. Sharpness should be a
+  requirement per customer, not a multiplier.
+- Clouds stay out for now: "mostly imagining this as a tax with no recourse for the player"
+  until there is design work on ways around them.
+- Hundreds of cheap satellites, weather and on-board processing are each a system of their
+  own; the aim is to pick one or two, not all.

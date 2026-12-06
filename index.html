@@ -15,7 +15,7 @@
       <span id="stats"></span>
       <span id="speeds"></span>
       <span id="timer" data-tip="How long this game has been played, in hours and minutes."></span>
-      <button id="help-button">How it works</button>
+      <button id="help-button">Help</button>
       <button id="new-game" data-tip="The game is saved in this browser as you play and picked up again when the page is reloaded. This throws it away and starts over.">New game</button>
     </div>
 
@@ -57,6 +57,7 @@
           <div id="sensor">
             <button data-sensor="camera" data-tip="Takes camera requests, and only of places in daylight.">Camera</button>
             <button data-sensor="radar" data-tip="Takes radar requests (shown in cyan), day and night. The satellite costs $250k more.">Radar</button>
+            <button data-sensor="scanner" data-tip="Images all land under it in a wide strip, in daylight, for regional subscriptions. Higher is wider but coarser. Takes no requests.">Scanner</button>
           </div>
           <label>
             <span>Altitude <b id="alt-value"></b></span>
@@ -167,6 +168,17 @@
           Requests of a kind you have no satellite for do not hurt a region's demand.
           A camera request that is waiting for its image does not lose value while its place
           is in the dark.
+        </p>
+        <p>
+          <b>Subscriptions.</b> Every region has customers who pay for fresh imagery of all its
+          land, shown as a grid of squares once you plan or own a scanner. A scanner satellite
+          images everything under it in daylight, in a strip one and a half times as wide as
+          its altitude, at a resolution of 1 m per 100 km of altitude. Each region needs a
+          resolution (4, 7 or 12 m) and pays nothing for scenes coarser than that, and nothing
+          extra for sharper ones. A scene pays in full if its square was last imaged a day or
+          more before. A scanner holds 40 scenes and sends three per minute to a ground
+          station; when it is full it stops imaging. The Cover figure in the top bar lists what
+          each region needs and pays.
         </p>
         <p>
           <b>Orbit planes.</b> The diagram above the satellite list shows each satellite by its inclination and by how
