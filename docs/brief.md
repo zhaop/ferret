@@ -166,6 +166,83 @@ game up and running.
 A complete minimal game has a start, a way to earn money, a way to lose, a goal to reach, and
 enough on-screen guidance that someone can play it without the lead explaining.
 
+## What the prototype has taught so far
+
+Written on 2026-12-06, after two days of play. The details are in
+[playtest-notes.md](playtest-notes.md).
+
+### What the game turned into
+
+- The prototype is a management sim in the vein of Simutrans, not an operations game. The lead
+  kept asking for per-item decisions to be automated (pointing, burns, even accepting
+  contracts) and kept the decisions that are made once and lived with. Those all happen at
+  launch.
+- The lead's own statement of the core idea is "space is challenging, building infra makes it
+  easier", more than "the orbit is the economic choice".
+- The fantasy is a vertically integrated space company, meaning "seeing my own pieces work
+  together": a standing system of ground and space infrastructure that runs by itself, as in
+  RimWorld or Factorio, onto which new kinds of request land.
+- The unfamiliar geometry of orbits should get easier as the player learns. The lasting
+  difficulty should be that the system could always work better with a better understanding of
+  the physics.
+
+### How it should grow: design through the back door
+
+Each real-world constraint is added together with the design choice that answers it, so
+spacecraft design (and later launchers) arrives as a consequence of problems the player can see
+on the map, never as a design screen for its own sake.
+
+- Daylight means cameras cannot image the night side. Radar can, which makes a second kind of
+  satellite.
+- Radar needs a lot of power and can image for only part of each orbit. That brings in solar
+  panels, batteries and Earth's shadow, and gives the dawn-dusk orbit a purpose.
+- Panels, batteries and telescopes add mass, and mass sets the launch cost. That brings in
+  launchers.
+- Limited ground station capacity brings in downlink speed, storage and relays.
+- Long satellite lifetimes bring in propellant, shifting a satellite along its orbit, running
+  costs and deorbiting early.
+
+A constraint with no tool that answers it is a tax on the player. Daylight is in that state
+until a sensor that works at night exists.
+
+### Guards
+
+- **Right answers.** It is fine for "where does a camera go?" to have an answer the player
+  learns. The game is in trouble if "what do I build next?" has one. The next purchase should
+  depend on what the player already owns: a good slot fills up, demand differs by place and
+  urgency, and money forces an order. Watch for one fleet recipe that wins every game.
+- **Overload.** Everything is coupled to everything, and that can become more work to track
+  than to think about.
+  - Show what is holding each satellite back (light, power, storage, contact), not its internals.
+  - Give one headline prediction, with the arithmetic on hover.
+  - Design a class of satellite once and launch copies.
+  - Always offer a standard design that works.
+  - Add one dial per subsystem, one at a time, and remove any dial that never changes a decision.
+- **One game.** Earlier layers must stay in play when later ones arrive. If the imaging network
+  could be deleted and a later mission would play the same apart from the bank balance, it has
+  become two games sharing a wallet. Anomalies such as solar storms are a way to send the
+  player back to infrastructure that has been running for a while, and a reason to automate it.
+
+### The long ladder
+
+This is the lead's map of where the game could go, not the scope of this prototype.
+
+Requests ask for things, and the player builds systems that fulfil them, each rung adding one
+thing the player does not yet know how to do:
+
+1. Images of Earth (built).
+2. Transport of cargo to someone else's station, which introduces maneuvering and rendezvous.
+3. Images of the Moon, which introduces the transfer and a way to show it.
+4. Transport of people, which is cargo with higher stakes: reliability, abort and return.
+
+Imaging, and perhaps communications, stay as the base layer that brings in revenue and provides
+the infrastructure later rungs lean on. Something belongs in the base layer if a later mission
+would use it.
+
+For this prototype, the imaging business plus one more rung of requests is enough to test
+whether the central moment works: a running business, and the first request that needs something
+the player cannot do yet.
+
 ## Open questions
 
 - Competition with named rivals, or a single-player economy with abstract market pressure?
