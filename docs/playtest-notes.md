@@ -397,3 +397,24 @@ $1.07M per day.
 - Paint (build `7c66343`): mixing both subscriptions in one picture is confusing: "I can't tell
   which areas were mapped but not monitored, or which were monitored but not mapped." Wants
   layers, one subscription at a time, and fading makes sense again within a layer.
+
+### Build `952a712`: scanners, paint layers, no contracts (played to day 25)
+
+Fleet at day 25: two scanners at 1,000 km, two at 300 km, six cameras, one radar, nine
+stations. Monitoring 94% and mapping 100% covered; subscriptions paid about $400k per day.
+
+- Scanners are too strong: a pair of high sun-synchronous scanners made $182k and $74k per
+  day "and they do the whole map". Wants "something more interesting for those".
+- Cannot tell whether stations matter. Never noticed a satellite being full, "or if they do, I
+  don't know, and I'm not seeing anything that suggests being full is a problem". Already
+  builds several stations out of habit, and the pass bars lead to polar sites. The station
+  tooltip's busy and waiting figures "don't tell me much": a waiting satellite may just
+  unload at the next station.
+- Subscriptions "do feel like a new mission type where I'm asked to position satellites so
+  that they paint the map a certain way". Some frustration when one satellite followed
+  another almost exactly, one period apart; altitude changes fixed it.
+- With two scanners of each kind and polar stations it reached 90 to 100%, "and then it was
+  basically a solved problem and a free lucrative source of cash". Not sure this is the right
+  model: like city requests, "random revenue, except much more predictable and
+  self-contained".
+- "I'm still looking for a problem to introduce such that designing sats would make sense."
