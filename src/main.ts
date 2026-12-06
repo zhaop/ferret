@@ -1110,25 +1110,32 @@ function draw() {
     const [ra, dec] = sunDirection(0);
     const sunLon = (ra - earthAngle) / DEG;
     const limit = Math.sin(MIN_SUN);
+    // In each column of the map the lit part is one stretch of latitudes, found exactly.
     ctx.fillStyle = "rgba(0, 0, 0, 0.42)";
-    const cols = 360;
-    const rows = 180;
+    ctx.beginPath();
+    const cols = Math.ceil(view.w / 2);
     const w = view.w / cols;
-    const h = view.h / rows;
+    const yOf = (lat: number) => view.y + ((Math.PI / 2 - lat) / Math.PI) * view.h;
     for (let i = 0; i < cols; i++) {
-      const cosLon = Math.cos((-180 + (i + 0.5) * (360 / cols) - sunLon) * DEG);
-      let start = -1;
-      for (let j = 0; j <= rows; j++) {
-        const lat = (90 - (j + 0.5) * (180 / rows)) * DEG;
-        const dark =
-          j < rows && Math.sin(lat) * Math.sin(dec) + Math.cos(lat) * Math.cos(dec) * cosLon < limit;
-        if (dark && start < 0) start = j;
-        if (!dark && start >= 0) {
-          ctx.fillRect(view.x + i * w, view.y + start * h, w + 0.5, (j - start) * h);
-          start = -1;
-        }
+      const a = Math.sin(dec);
+      const b = Math.cos(dec) * Math.cos((-180 + (i + 0.5) * (360 / cols) - sunLon) * DEG);
+      const r = Math.hypot(a, b);
+      const x = view.x + i * w;
+      let top = Math.PI / 2; // lit from `bottom` to `top`; equal when the column is all dark
+      let bottom = Math.PI / 2;
+      if (limit < r) {
+        const half = Math.acos(limit / r);
+        let mid = Math.atan2(a, b);
+        if (mid - half > Math.PI / 2) mid -= 2 * Math.PI;
+        if (mid + half < -Math.PI / 2) mid += 2 * Math.PI;
+        top = Math.min(Math.PI / 2, mid + half);
+        bottom = Math.max(-Math.PI / 2, mid - half);
+        if (top < bottom) top = bottom = Math.PI / 2;
       }
+      if (top < Math.PI / 2) ctx.rect(x, view.y, w + 0.5, yOf(top) - view.y);
+      ctx.rect(x, yOf(bottom), w + 0.5, view.y + view.h - yOf(bottom));
     }
+    ctx.fill();
   }
 
   if (planning) drawPlan();
