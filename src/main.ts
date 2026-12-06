@@ -549,25 +549,26 @@ const EVENT_COLOR = "#ff8f5a";
 // Radar sees through smoke and cloud and measures how the ground has moved.
 const EVENTS: [string, Sensor][] = [
   ["Wildfire", "camera"], ["Eruption", "camera"], ["Dam failure", "camera"], ["Storm damage", "camera"],
-  ["Flood", "radar"], ["Landslide", "radar"], ["Earthquake", "radar"], ["Oil spill on the coast", "radar"],
+  ["Flood", "radar"], ["Landslide", "radar"], ["Earthquake", "radar"], ["Oil spill", "radar"],
 ];
 let nextEvent = 0.6 * DAY;
 
 /** An urgent request at a random place on land, as far north or south as people live. */
 function spawnEvent() {
+  const [name, wants] = EVENTS[Math.floor(Math.random() * EVENTS.length)];
+  const atSea = name === "Oil spill";
   let lon = 0;
   let lat = 0;
   for (let tries = 0; tries < 200; tries++) {
     lon = -180 + 360 * Math.random();
     lat = Math.asin(-0.82 + 1.78 * Math.random()) / DEG; // 55 S to 74 N, even by area
-    if (isLand(lon, lat)) break;
+    if (isLand(lon, lat) !== atSea) break;
   }
-  if (!isLand(lon, lat)) return;
+  if (isLand(lon, lat) === atSea) return;
   let region = 0;
   REGIONS.forEach((r, i) => {
     if (angleBetween(lon, lat, r.lon, r.lat) < angleBetween(lon, lat, REGIONS[region].lon, REGIONS[region].lat)) region = i;
   });
-  const [name, wants] = EVENTS[Math.floor(Math.random() * EVENTS.length)];
   requests.push({
     contract: null,
     region,
@@ -586,7 +587,7 @@ function spawnEvent() {
     sharp: 1,
     angle: 1,
   });
-  say(`${name} in ${REGIONS[region].name}: images wanted fast`);
+  say(`${name} ${atSea ? "off" : "in"} ${REGIONS[region].name}: images wanted fast`);
   flash(lon, lat, name, EVENT_COLOR);
 }
 
@@ -1237,9 +1238,18 @@ function draw() {
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     if (r.event) {
+      // The outer ring runs down like a clock as the event's time runs out.
+      const left = Math.max(0, (r.deadline - simTime) / (r.deadline - r.issuedAt));
       ctx.arc(rx, ry, 5, 0, 2 * Math.PI);
-      ctx.moveTo(rx + 9, ry);
-      ctx.arc(rx, ry, 9, 0, 2 * Math.PI);
+      ctx.stroke();
+      ctx.globalAlpha = 0.25;
+      ctx.beginPath();
+      ctx.arc(rx, ry, 9.5, 0, 2 * Math.PI);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(rx, ry, 9.5, -Math.PI / 2, -Math.PI / 2 + 2 * Math.PI * left);
     } else {
       ctx.moveTo(rx, ry - 5);
       ctx.lineTo(rx + 5, ry);
