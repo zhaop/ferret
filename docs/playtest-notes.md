@@ -296,3 +296,6 @@ The reboost story was "one sample out of a distribution", so the lead reacted to
   transporting people. Imaging or comms stay the revenue base, and earlier layers must stay in
   use. For this repo: "the imaging business / imaging requests + another rung of requests will
   suffice."
+- On a first radar that could take any request at lower sharpness: radar should be connected
+  to requests. "A visible image or a radar image are not the same thing. A request usually
+  knows what kind it wants."

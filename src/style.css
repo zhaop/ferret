@@ -698,3 +698,18 @@ h2 em {
 #clock {
   white-space: nowrap;
 }
+
+#sensor {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+#sensor button {
+  flex: 1;
+}
+
+#request-list li.radar b:first-child,
+.card b.radar {
+  color: #7fe3ff;
+}

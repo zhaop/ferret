@@ -13,7 +13,16 @@ const DAY = 86400;
 const ALT_MIN = 250;
 const ALT_MAX = 40000;
 
+// Customers ask for a camera image or a radar image, and only a satellite with that sensor can
+// take it. A camera needs daylight. A radar lights the ground itself, so it works at night, and
+// the satellite costs more.
+type Sensor = "camera" | "radar";
+const RADAR_SHARE = 0.3; // share of city requests and contracts that want radar
+const RADAR_PRICE = 1.3; // radar images sell for this much more
+const RADAR_COST = 250; // thousands of dollars on top of a camera satellite
+
 type Orbit = {
+  sensor: Sensor;
   altitude: number; // km
   inclination: number; // degrees
   u: number; // argument of latitude, rad
@@ -64,6 +73,10 @@ function sunDirection(ahead: number): [number, number] {
     Math.asin(Math.sin(OBLIQUITY) * Math.sin(l)),
   ];
 }
+
+/** Whether this orbit's sensor can image a place `ahead` seconds from now: a camera needs daylight. */
+const canSee = (o: Orbit, lon: number, lat: number, ahead: number) =>
+  o.sensor === "radar" || daylit(lon, lat, ahead);
 
 /** Whether a place has enough daylight to be imaged, `ahead` seconds from now. */
 function daylit(lon: number, lat: number, ahead: number) {
@@ -163,7 +176,8 @@ const sharpness = (alt: number) => Math.min(1.5, 500 / alt);
 const lifeOf = (alt: number) => Math.min(60, 5 * 2 ** ((alt - 300) / 100)) * DAY;
 
 /** Thousands of dollars. Higher and more inclined orbits need a bigger rocket. */
-const launchCost = (alt: number, inc: number) => Math.round((500 + 0.2 * alt + 0.5 * inc) / 5) * 5;
+const launchCost = (alt: number, inc: number, sensor: Sensor = "camera") =>
+  Math.round((500 + 0.2 * alt + 0.5 * inc) / 5) * 5 + (sensor === "radar" ? RADAR_COST : 0);
 
 /** Highest latitude the camera ever reaches. */
 function maxLatitude(alt: number, inc: number) {
@@ -200,6 +214,7 @@ type Request = {
   angle: number;
   contract: Contract | null;
   region: number;
+  wants: Sensor;
   event: boolean; // something happening now, anywhere on land: pays well, loses value fast
   decay: number; // share of its value lost per hour
 };
@@ -209,6 +224,7 @@ type Contract = {
   customer: string;
   city: string;
   region: number;
+  wants: Sensor;
   lon: number;
   lat: number;
   images: number;
@@ -250,7 +266,7 @@ const ledger: Books[] = [];
 const books = () =>
   (ledger[Math.floor(simTime / DAY)] ??= { income: 0, penalties: 0, upkeep: 0, wear: 0, launches: 0, stations: 0 });
 
-type Retired = { name: string; altitude: number; inclination: number; lived: number; cost: number; stats: Stats };
+type Retired = { sensor: Sensor; name: string; altitude: number; inclination: number; lived: number; cost: number; stats: Stats };
 const retired: Retired[] = [];
 
 let autoAccept = true;
@@ -263,7 +279,7 @@ let placing = false;
 
 // The launch being planned.
 let planning = true;
-const plan = { altitude: 550, inclination: 53 };
+const plan: { altitude: number; inclination: number; sensor: Sensor } = { altitude: 550, inclination: 53, sensor: "camera" };
 const planOrbit = (): Orbit => ({ ...plan, u: 0, node: LAUNCH_LON * DEG + earthAngle });
 
 // Regional markets. Demand is a multiplier on how often a region asks for images: it grows
@@ -366,8 +382,10 @@ function offerContract() {
   const found = freeCity(pickRegion());
   if (!found) return;
   const [city, lat, lon, region] = found;
-  const price = 40 + 5 * Math.floor(Math.random() * 9);
+  const wants: Sensor = Math.random() < RADAR_SHARE ? "radar" : "camera";
+  const price = Math.round(((40 + 5 * Math.floor(Math.random() * 9)) * (wants === "radar" ? RADAR_PRICE : 1)) / 5) * 5;
   contracts.push({
+    wants,
     customer: CUSTOMERS[Math.floor(Math.random() * CUSTOMERS.length)],
     city,
     region,
@@ -416,6 +434,7 @@ function updateContracts() {
         angle: 1,
         contract: c,
         region: c.region,
+        wants: c.wants,
         event: false,
         decay: CITY_DECAY,
       });
@@ -459,8 +478,8 @@ function scanContracts(o: Orbit, life: number) {
   for (let t = gridStart(); t <= horizon; t += FORECAST_STEP) {
     const [lon, lat] = groundPoint(o, t);
     contracts.forEach((c, i) => {
-      if (Math.abs(lat - c.lat) * DEG > reach) return;
-      if (angleBetween(lon, lat, c.lon, c.lat) > reach || !daylit(c.lon, c.lat, t)) return;
+      if (c.wants !== o.sensor || Math.abs(lat - c.lat) * DEG > reach) return;
+      if (angleBetween(lon, lat, c.lon, c.lat) > reach || !canSee(o, c.lon, c.lat, t)) return;
       const k = windows[i].findIndex(([a, b]) => t >= a && t <= b);
       if (k >= 0) result.get(c)!.add(c.issued + k);
     });
@@ -519,7 +538,11 @@ const EVENT_DECAY = 0.05;
 const EVENT_EVERY = 1.2 * DAY;
 const MAX_EVENTS = 2;
 const EVENT_COLOR = "#ff8f5a";
-const EVENTS = ["Wildfire", "Flood", "Eruption", "Landslide", "Earthquake", "Storm damage", "Dam failure"];
+// Radar sees through smoke and cloud and measures how the ground has moved.
+const EVENTS: [string, Sensor][] = [
+  ["Wildfire", "camera"], ["Eruption", "camera"], ["Dam failure", "camera"], ["Storm damage", "camera"],
+  ["Flood", "radar"], ["Landslide", "radar"], ["Earthquake", "radar"], ["Oil spill on the coast", "radar"],
+];
 let nextEvent = 0.6 * DAY;
 
 /** An urgent request at a random place on land, as far north or south as people live. */
@@ -536,10 +559,11 @@ function spawnEvent() {
   REGIONS.forEach((r, i) => {
     if (angleBetween(lon, lat, r.lon, r.lat) < angleBetween(lon, lat, REGIONS[region].lon, REGIONS[region].lat)) region = i;
   });
-  const name = EVENTS[Math.floor(Math.random() * EVENTS.length)];
+  const [name, wants] = EVENTS[Math.floor(Math.random() * EVENTS.length)];
   requests.push({
     contract: null,
     region,
+    wants,
     event: true,
     decay: EVENT_DECAY,
     name,
@@ -561,7 +585,9 @@ function spawnRequest() {
   const city = freeCity(pickRegion());
   if (!city) return;
   const [name, lat, lon, region] = city;
+  const wants: Sensor = Math.random() < RADAR_SHARE ? "radar" : "camera";
   requests.push({
+    wants,
     contract: null,
     region,
     event: false,
@@ -569,7 +595,7 @@ function spawnRequest() {
     name,
     lon,
     lat,
-    payout: 20 + 5 * Math.floor(Math.random() * 9),
+    payout: Math.round(((20 + 5 * Math.floor(Math.random() * 9)) * (wants === "radar" ? RADAR_PRICE : 1)) / 5) * 5,
     deadline: simTime + (2 + 2 * Math.random()) * DAY,
     issuedAt: simTime,
     sat: null,
@@ -601,7 +627,7 @@ function inContact(o: Orbit, ahead: number) {
 }
 
 function launch() {
-  const cost = launchCost(plan.altitude, plan.inclination);
+  const cost = launchCost(plan.altitude, plan.inclination, plan.sensor);
   if (money < cost) return;
   money -= cost;
   capex += cost;
@@ -626,7 +652,7 @@ function launch() {
   selected = sat;
   planning = false;
   lastContractForecast = -Infinity;
-  say(`Launched ${sat.name} to ${km(sat.altitude)}, ${sat.inclination}°`);
+  say(`Launched ${sat.name} to ${km(sat.altitude)}, ${sat.inclination}°${sat.sensor === "radar" ? ", radar" : ""}`);
   flash(LAUNCH_LON, 0, "Launch", PLAN_COLOR);
 }
 
@@ -672,7 +698,7 @@ function tick(dt: number) {
       const prev = sat.lastDist.get(r);
       sat.lastDist.set(r, d);
       if (prev === undefined || prev > reach || d <= prev || stored.length >= STORAGE) continue;
-      if (!daylit(r.lon, r.lat, 0)) continue;
+      if (r.wants !== sat.sensor || !canSee(sat, r.lon, r.lat, 0)) continue;
       r.sat = sat;
       r.capturedAt = simTime;
       r.sharp = sharpness(sat.altitude);
@@ -743,7 +769,7 @@ function tick(dt: number) {
         flash(r.lon, r.lat, `-${dollars(r.contract.penalty)}`, "#ff7a6b");
       } else {
         say(`Request for ${r.name} expired`, "loss");
-        grow(r.region, -0.04);
+        if (sats.some((sat) => sat.sensor === r.wants)) grow(r.region, -0.04);
       }
       REGIONS[r.region].missed++;
       removeRequest(r);
@@ -800,13 +826,13 @@ const FORECAST_SPAN = 2 * DAY;
 /** Seconds until this orbit's camera can next reach each open request, within two days. */
 function flyovers(o: Orbit): Map<Request, number> {
   const result = new Map<Request, number>();
-  const open = requests.filter((r) => !r.sat);
+  const open = requests.filter((r) => !r.sat && r.wants === o.sensor);
   const reach = reachAngle(o.altitude);
   for (let t = gridStart(); t <= FORECAST_SPAN && result.size < open.length; t += FORECAST_STEP) {
     const [lon, lat] = groundPoint(o, t);
     for (const r of open) {
       if (result.has(r) || Math.abs(lat - r.lat) * DEG > reach) continue;
-      if (angleBetween(lon, lat, r.lon, r.lat) <= reach && daylit(r.lon, r.lat, t)) result.set(r, t);
+      if (angleBetween(lon, lat, r.lon, r.lat) <= reach && canSee(o, r.lon, r.lat, t)) result.set(r, t);
     }
   }
   return result;
@@ -1000,6 +1026,7 @@ function flash(lon: number, lat: number, text: string, color: string) {
 
 const CONTACT_COLOR = "#5fe08a";
 const PLAN_COLOR = "#c9a0ff";
+const RADAR_COLOR = "#7fe3ff";
 const GHOST_COLOR = "#ff6ad5";
 const TRACK_COLOR = "rgba(255, 200, 90, 0.8)";
 
@@ -1091,7 +1118,7 @@ function drawSat(sat: Sat) {
   }
   ctx.setLineDash([]);
 
-  ctx.fillStyle = "#fff";
+  ctx.fillStyle = sat.sensor === "radar" ? RADAR_COLOR : "#fff";
   ctx.beginPath();
   ctx.arc(x, y, isSel ? 4.5 : 3, 0, 2 * Math.PI);
   ctx.fill();
@@ -1165,7 +1192,13 @@ function draw() {
     const [rx, ry] = px(r.lon, r.lat);
     const next = fleetForecast.get(r);
     const reachable = next !== undefined && simTime + next.t <= r.deadline;
-    const color = r.sat ? "#6fb6ff" : r.event ? (reachable ? EVENT_COLOR : "#a8603f") : reachable ? "#ffc85a" : "#b0763a";
+    const color = r.sat
+      ? "#6fb6ff"
+      : r.wants === "radar"
+        ? (reachable ? RADAR_COLOR : "#4f8494")
+        : r.event
+          ? (reachable ? EVENT_COLOR : "#a8603f")
+          : reachable ? "#ffc85a" : "#b0763a";
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
     ctx.lineWidth = 1.5;
@@ -1206,6 +1239,7 @@ function draw() {
     ctx.fillStyle = "#fff";
     ctx.lineWidth = 1.5;
     ctx.strokeRect(cx - 4, cy - 4, 8, 8);
+    ctx.strokeStyle = ctx.fillStyle = "#fff";
     ctx.fillText(c.acceptedAt === null ? `${c.city} (offer)` : c.city, cx + 9, cy + 4);
   }
 
@@ -1326,6 +1360,13 @@ incInput.oninput = () => {
   plan.inclination = Number(incInput.value);
   lastForecast = lastContractForecast = -Infinity;
 };
+
+for (const button of document.querySelectorAll<HTMLButtonElement>("#sensor button")) {
+  button.onclick = () => {
+    plan.sensor = button.dataset.sensor as Sensor;
+    lastForecast = lastContractForecast = -Infinity;
+  };
+}
 
 function setPlanning(p: boolean) {
   planning = p;
@@ -1455,13 +1496,13 @@ function requestTip(r: Request) {
       : simTime + next.t > r.deadline
         ? `${next.sat.name} gets there too late`
         : `${next.sat.name} flies over in ${formatDuration(next.t)}`;
-  return `<b>${r.name}</b> ${r.contract ? `for ${r.contract.customer}` : r.event ? `in ${REGIONS[r.region].name}, loses ${percent(r.decay)} of its value per hour` : "one-off request"}<br>
+  return `<b>${r.name}</b>, ${r.wants} image<br>${r.contract ? `for ${r.contract.customer}` : r.event ? `in ${REGIONS[r.region].name}, loses ${percent(r.decay)} of its value per hour` : "one-off request"}<br>
     Price ${dollars(r.payout)}, now worth ${dollars(valueNow(r))}<br>
     Due in ${formatDuration(r.deadline - simTime)}<br>${status}`;
 }
 
 function contractTip(c: Contract) {
-  const terms = `${c.images} images, ${c.interval === DAY ? "one a day" : "one every 2 days"}<br>
+  const terms = `${c.images} ${c.wants} images, ${c.interval === DAY ? "one a day" : "one every 2 days"}<br>
     ${dollars(c.price)} each, ${dollars(c.penalty)} penalty per miss`;
   if (c.acceptedAt === null) return `<b>${c.city}</b> offer from ${c.customer}<br>${terms}`;
   const net = c.earned - c.missed * c.penalty;
@@ -1481,7 +1522,7 @@ function regionTip(region: Region) {
 
 function satTip(sat: Sat) {
   const age = simTime - sat.launchedAt;
-  return `<b>${sat.name}</b> ${km(sat.altitude)}, ${sat.inclination}°<br>
+  return `<b>${sat.name}</b> ${km(sat.altitude)}, ${sat.inclination}°${sat.sensor === "radar" ? ", radar" : ""}<br>
     ${dollars(sat.stats.earned / Math.max(age / DAY, 0.5))} per day, ${sat.stats.images} images<br>
     ${formatDuration(lifeOf(sat.altitude) - age)} of life left<br>
     ${requests.filter((r) => r.sat === sat).length} of ${STORAGE} images stored`;
@@ -1572,8 +1613,8 @@ function updateText() {
           planning && !r.sat
             ? `<em class="plan">plan ${planNext === undefined ? "none" : formatDuration(planNext)}</em>`
             : "";
-        return `<li ${tipAttr(requestTip(r))} data-lon="${r.lon}" data-lat="${r.lat}" class="${r.sat ? "taken" : ok ? "" : "miss"} ${r.event ? "event" : ""}">
-          <span><b>${r.name}${r.contract ? " □" : r.event ? " ◎" : ""}</b><em>${status}</em>${planNote}<b>${dollars(valueNow(r))}</b></span></li>`;
+        return `<li ${tipAttr(requestTip(r))} data-lon="${r.lon}" data-lat="${r.lat}" class="${r.sat ? "taken" : ok ? "" : "miss"} ${r.event ? "event" : ""} ${r.wants}">
+          <span><b>${r.name}${r.contract ? " □" : r.event ? " ◎" : ""}</b><em>${r.wants === "radar" ? "radar, " : ""}${status}</em>${planNote}<b>${dollars(valueNow(r))}</b></span></li>`;
       })
       .join(""),
   );
@@ -1609,7 +1650,7 @@ function updateText() {
                 : `<span class="${grade(c.fleetCan, c.images)}">Can take ${c.fleetCan} of ${c.images}, expect ${outcome >= 0 ? "+" : "-"}${dollars(Math.abs(outcome))}</span>`;
             return `<div class="card offer" data-c="${i}" data-lon="${c.lon}" data-lat="${c.lat}">
               <b>□ ${c.customer}</b>
-              <span>${c.city}, ${c.images} images, ${c.interval === DAY ? "daily" : "every 2 days"}</span>
+              <span>${c.city}, ${c.images} ${c.wants === "radar" ? `<b class="radar">radar</b> ` : ""}images, ${c.interval === DAY ? "daily" : "every 2 days"}</span>
               <span>${dollars(c.price)} each, ${dollars(c.penalty)} per miss</span>
               ${forecast}
               <span><em>${formatDuration(c.offeredUntil - simTime)} to decide</em></span>
@@ -1622,7 +1663,7 @@ function updateText() {
         .map(({ c }) => {
           const left = c.images - c.issued;
           return `<div class="row" ${tipAttr(contractTip(c))} data-lon="${c.lon}" data-lat="${c.lat}">
-            <span><b>□ ${c.city}</b> <em>${c.customer}</em></span>
+            <span><b>□ ${c.city}</b> <em>${c.customer}${c.wants === "radar" ? ", radar" : ""}</em></span>
             <span class="${c.missed ? "bad" : left > 0 ? grade(c.fleetCan, left) : "good"}">${c.delivered} of ${c.images} delivered${c.missed ? `, ${c.missed} missed` : ""}${left > 0 ? `, can take ${Math.min(c.fleetCan, left)} of ${left} left` : ""}</span>
           </div>`;
         })
@@ -1653,7 +1694,7 @@ function updateText() {
                        <span><em>sharpness ${percent(st.sharp / st.images)} x angle ${percent(st.angle / st.images)} x speed ${percent(st.fresh / st.images)}</em></span>`) +
                   `<span><em>Cost ${dollars(sat.cost)}</em><em>${st.earned >= sat.cost ? "paid back" : `${dollars(sat.cost - st.earned)} to pay back`}</em></span>`;
             return `<li data-i="${i}" class="${sat === selected ? "sel" : ""}">
-              <span><b>${sat.name}</b><em>${km(sat.altitude)}, ${sat.inclination}°</em><b>${perDay}/day</b></span>
+              <span><b>${sat.name}</b><em>${km(sat.altitude)}, ${sat.inclination}°${sat.sensor === "radar" ? ", radar" : ""}</em><b>${perDay}/day</b></span>
               <div class="life"><i class="${left < 0.2 * life ? "low" : ""}" style="width:${(100 * left) / life}%"></i></div>
               ${detail}
             </li>`;
@@ -1668,7 +1709,7 @@ function updateText() {
       retired
         .map((r) => {
           const net = r.stats.earned - r.cost;
-          return `<tr><td>${r.name}<br>${km(r.altitude)}, ${r.inclination}°</td>
+          return `<tr><td>${r.name}<br>${km(r.altitude)}, ${r.inclination}°${r.sensor === "radar" ? ", radar" : ""}</td>
             <td>${Math.round(r.lived / DAY)} d</td>
             <td>${dollars(r.stats.earned)}</td>
             <td>${dollars(r.stats.earned / (r.lived / DAY))}</td>
@@ -1685,20 +1726,24 @@ function updateText() {
   launchCancel.style.display = sats.length > 0 ? "" : "none";
   if (planning) {
     const { altitude: alt, inclination: inc } = plan;
-    const cost = launchCost(alt, inc);
+    const cost = launchCost(alt, inc, plan.sensor);
     const top = maxLatitude(alt, inc);
     const cities = CITIES.filter(([, lat]) => Math.abs(lat) <= top).length;
-    const open = requests.filter((r) => !r.sat);
+    const open = requests.filter((r) => !r.sat && r.wants === plan.sensor);
     const reached = open.filter((r) => {
       const t = planForecast.get(r);
       return t !== undefined && simTime + t <= r.deadline;
     }).length;
     const life = lifeOf(alt);
+    for (const button of document.querySelectorAll<HTMLButtonElement>("#sensor button")) {
+      button.classList.toggle("active", button.dataset.sensor === plan.sensor);
+    }
     $("alt-value").textContent = km(alt);
     $("inc-value").textContent = `${inc}°`;
     const rows: [string, string][] = [
       ["Launch cost", dollars(cost)],
       ["Lifetime", `${formatDuration(life)}${life >= 60 * DAY ? " (hardware limit)" : " (drag)"}`],
+      ["Sensor", plan.sensor === "radar" ? "radar, takes radar requests day and night" : "camera, takes camera requests in daylight"],
       ["Image sharpness", `${percent(sharpness(alt))} of list price`],
       ["Camera reach", `${km(reachAngle(alt) * RE)} each side, edge pays ${percent(EDGE_PAY)}`],
       ["Latitudes reached", `up to ${Math.round(top)}°, ${cities} of ${CITIES.length} cities`],
@@ -1856,7 +1901,7 @@ function drawChart() {
       : placing
         ? projection(null, stationPrice(), STATION_UPKEEP)
         : planning
-          ? projection(null, launchCost(plan.altitude, plan.inclination))
+          ? projection(null, launchCost(plan.altitude, plan.inclination, plan.sensor))
           : null;
 
   const values = [...past, ...future, ...(withOffer ?? [])].map((p) => p[1]);
@@ -2134,7 +2179,7 @@ function planeTip() {
       between the lines fly along the edge of night.`;
   }
   const drift = (nodeRate(sat.altitude, sat.inclination) * DAY) / DEG;
-  return `<b>${sat.name}</b> ${km(sat.altitude)}, ${sat.inclination}°<br>
+  return `<b>${sat.name}</b> ${km(sat.altitude)}, ${sat.inclination}°${sat.sensor === "radar" ? ", radar" : ""}<br>
     Launch site is under its plane in ${formatDuration(planeWait(sat))}<br>
     Crosses the equator at ${describeCrossing(sat)}<br>
     Its plane drifts ${Math.abs(drift).toFixed(1)}° ${drift < 0 ? "west" : "east"} per day`;

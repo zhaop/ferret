@@ -23,6 +23,10 @@
         <ul id="fleet-list"></ul>
         <button id="plan-launch" class="wide">Plan a launch</button>
         <div id="launch">
+          <div id="sensor">
+            <button data-sensor="camera" data-tip="Takes camera requests, and only of places in daylight.">Camera</button>
+            <button data-sensor="radar" data-tip="Takes radar requests (shown in cyan), day and night. The satellite costs $250k more.">Radar</button>
+          </div>
           <label>
             <span>Altitude <b id="alt-value"></b></span>
             <input id="alt" type="range" min="0" max="1000" step="1" />
@@ -112,6 +116,12 @@
           times, twelve hours apart, and for most orbits these drift from day to day. Near 98°
           inclination the drift stops: such an orbit sees every place at the same time of day
           for its whole life, so the moment of launch decides whether that is noon or dusk.
+        </p>
+        <p>
+          <b>Camera and radar.</b> Each request and contract asks for a camera image or a radar
+          image, and only a satellite with that sensor can take it. Radar requests are shown in
+          cyan and pay more. A radar satellite images day and night and costs $250k more.
+          Requests of a kind you have no satellite for do not hurt a region's demand.
         </p>
         <p>
           <b>Orbit planes.</b> The diagram shows each satellite by its inclination and by how
