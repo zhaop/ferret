@@ -303,7 +303,11 @@ let money = Number(new URLSearchParams(location.search).get("money") ?? 1200);
 const sats: Sat[] = [];
 let satCount = 0;
 let selected: Sat | null = null;
-const stations = [{ lon: -3.7, lat: 40.4 }];
+// A station's antenna follows one satellite at a time. `user` is the one it is taking images
+// from; `busy` and `waited` count the seconds it has spent serving and keeping others waiting.
+type Station = { lon: number; lat: number; user: Sat | null; builtAt: number; busy: number; waited: number };
+const newStation = (lon: number, lat: number): Station => ({ lon, lat, user: null, builtAt: simTime, busy: 0, waited: 0 });
+const stations: Station[] = [newStation(-3.7, 40.4)];
 const STATION_PRICE = 400; // thousands of dollars to build
 const STATION_UPKEEP = 10; // thousands of dollars per day to run, each
 const stationPrice = () => STATION_PRICE;
@@ -823,6 +827,15 @@ function tick(dt: number) {
     nextEvent = simTime + (EVENT_EVERY * (0.5 + Math.random())) / (totalDemand() / REGIONS.length);
   }
 
+  // A station lets go of a satellite that has nothing left to send or has gone out of view.
+  for (const st of stations) {
+    const user = st.user;
+    if (!user) continue;
+    const [ulon, ulat] = groundPoint(user, 0);
+    const seen = angleBetween(ulon, ulat, st.lon, st.lat) <= viewAngle(user.altitude);
+    if (!seen || !sats.includes(user) || !requests.some((r) => r.sat === user)) st.user = null;
+  }
+
   for (const sat of [...sats]) {
     if (sat.shift && simTime >= sat.shift.until) {
       sat.altitude = sat.shift.backTo;
@@ -856,8 +869,16 @@ function tick(dt: number) {
       flash(r.lon, r.lat, "Imaged", "#6fb6ff");
     }
 
-    // In contact, the oldest image goes down first.
-    if (stored.length > 0 && inContact(sat, 0)) {
+    // In contact with a station that is free, the oldest image goes down first.
+    const inView =
+      stored.length > 0
+        ? stations.filter((st) => angleBetween(lon, lat, st.lon, st.lat) <= viewAngle(sat.altitude))
+        : [];
+    const serving = inView.find((st) => st.user === sat) ?? inView.find((st) => st.user === null);
+    if (!serving && inView.length > 0) inView[0].waited += dt;
+    if (serving) {
+      serving.user = sat;
+      serving.busy += dt;
       sat.downlinkTimer += dt;
       if (sat.downlinkTimer >= DOWNLINK_TIME) {
         sat.downlinkTimer = 0;
@@ -898,10 +919,7 @@ function tick(dt: number) {
           boardHours: Number(((simTime - r.capturedAt) / 3600).toFixed(1)),
         });
         say(`${sat.name} delivered ${r.name}, +${dollars(pay)}`, "gain");
-        const to = stations.find(
-          (s) => angleBetween(lon, lat, s.lon, s.lat) <= viewAngle(sat.altitude),
-        );
-        if (to) flash(to.lon, to.lat, `+${dollars(pay)}`, "#5fe08a");
+        flash(serving.lon, serving.lat, `+${dollars(pay)}`, "#5fe08a");
         moneyEl.animate([{ transform: "scale(1.6)" }, { transform: "scale(1)" }], 600);
         removeRequest(r);
       }
@@ -1274,11 +1292,11 @@ function drawSat(sat: Sat) {
   ctx.strokeStyle = "rgba(255, 255, 255, 0.8)";
   strokeLine(circle(lon, lat, reachAngle(sat.altitude)));
 
-  ctx.strokeStyle = CONTACT_COLOR;
   ctx.setLineDash([4, 4]);
   for (const s of stations) {
     if (angleBetween(lon, lat, s.lon, s.lat) > viewAngle(sat.altitude)) continue;
     if (Math.abs(lon - s.lon) > 180) continue;
+    ctx.strokeStyle = s.user === sat ? CONTACT_COLOR : s.user ? "#ff7a6b" : "rgba(95, 224, 138, 0.35)";
     ctx.beginPath();
     ctx.moveTo(...px(s.lon, s.lat));
     ctx.lineTo(x, y);
@@ -1434,10 +1452,7 @@ function draw() {
 
   for (const s of stations) {
     const [sx, sy] = px(s.lon, s.lat);
-    const linked = sats.some(
-      (sat) => angleBetween(...groundPoint(sat, 0), s.lon, s.lat) <= viewAngle(sat.altitude),
-    );
-    ctx.fillStyle = linked ? CONTACT_COLOR : "#8fa3bd";
+    ctx.fillStyle = s.user ? CONTACT_COLOR : "#8fa3bd";
     ctx.beginPath();
     ctx.moveTo(sx, sy - 7);
     ctx.lineTo(sx + 6, sy + 5);
@@ -1643,7 +1658,7 @@ canvas.addEventListener("click", (e) => {
   money -= stationPrice();
   capex += stationPrice();
   books().stations += stationPrice();
-  stations.push({ lon, lat });
+  stations.push(newStation(lon, lat));
   record("station", { lon: Math.round(lon), lat: Math.round(lat), stations: stations.length, moneyAfter: Math.round(money) });
   say("Built a ground station");
   flash(lon, lat, "Station built", CONTACT_COLOR);
@@ -1796,7 +1811,13 @@ function mapTip() {
   for (const r of requests) if (near(r.lon, r.lat)) return requestTip(r);
   for (const c of contracts) if (near(c.lon, c.lat)) return contractTip(c);
   for (const st of stations) {
-    if (near(st.lon, st.lat)) return `<b>Ground station</b><br>${dollars(STATION_UPKEEP)} per day to run`;
+    if (near(st.lon, st.lat)) {
+      const age = Math.max(simTime - st.builtAt, 3600);
+      return `<b>Ground station</b><br>${st.user ? `Taking images from ${st.user.name}` : "Idle"}<br>
+        Busy ${percent(st.busy / age)} of the time<br>
+        Kept other satellites waiting ${formatDuration((st.waited / age) * DAY)} per day<br>
+        ${dollars(STATION_UPKEEP)} per day to run`;
+    }
   }
   for (const region of REGIONS) {
     const [x, y] = px(region.lon, region.lat);
