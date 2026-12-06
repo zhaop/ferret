@@ -574,3 +574,54 @@ h2 em {
   font-style: normal;
   color: #8a99ad;
 }
+
+/* ---------- Tooltips and the company log ---------- */
+
+#tip {
+  position: fixed;
+  display: none;
+  max-width: 270px;
+  padding: 6px 9px;
+  background: #0b101a;
+  border: 1px solid #3a4a63;
+  border-radius: 5px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #c9d3e2;
+  pointer-events: none;
+  z-index: 3;
+}
+
+#tip b {
+  color: #fff;
+}
+
+#messages {
+  border-top: 0;
+  margin-top: 0;
+  padding-top: 0;
+}
+
+#messages li,
+#messages li:first-child {
+  padding: 1px 0 1px 7px;
+  margin-bottom: 3px;
+  border-left: 2px solid #3a4a63;
+  color: #aab6c6;
+}
+
+#messages li.gain {
+  border-left-color: #5fe08a;
+  color: #bfe3cb;
+}
+
+#messages li.loss {
+  border-left-color: #ff7a6b;
+  color: #ecc1bb;
+}
+
+#messages li em {
+  display: block;
+  font-size: 10px;
+  color: #6f7f96;
+}

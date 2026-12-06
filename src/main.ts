@@ -259,7 +259,8 @@ const CITIES: [string, number, number, number][] = [
 const MAX_REQUESTS = 3; // one-off requests open at a time
 const SPAWN_EVERY = 8 * 3600;
 const requests: Request[] = [];
-const messages: string[] = [];
+type Kind = "gain" | "loss" | "info";
+const messages: { text: string; kind: Kind; t: number }[] = [];
 let nextSpawn = SPAWN_EVERY;
 
 const CUSTOMERS = [
@@ -391,14 +392,15 @@ function refreshContractForecasts() {
     c.planCan = planning ? fleetHits[i].filter((hit, k) => hit || planHits[i][k]).length : null;
   });
   if (autoAccept) {
-    for (const c of contracts) if (c.acceptedAt === null && outcomeOf(c) > 0) accept(c);
+    for (const c of contracts) if (c.acceptedAt === null && c.fleetCan >= c.images) accept(c);
   }
 }
 let lastContractForecast = -Infinity;
 
-function say(text: string) {
-  messages.unshift(text);
-  messages.length = Math.min(messages.length, 3);
+/** Add a line to the event log: money in, money or capability lost, or a decision taken. */
+function say(text: string, kind: Kind = "info") {
+  messages.unshift({ text, kind, t: simTime });
+  messages.length = Math.min(messages.length, 6);
 }
 
 function spawnRequest() {
@@ -507,7 +509,6 @@ function tick(dt: number) {
       r.sharp = sharpness(sat.altitude);
       r.angle = 1 - (1 - EDGE_PAY) * (prev / reach);
       stored.push(r);
-      say(`${sat.name} imaged ${r.name}`);
       flash(r.lon, r.lat, "Imaged", "#6fb6ff");
     }
 
@@ -533,7 +534,7 @@ function tick(dt: number) {
         st.fresh += freshness(r);
         REGIONS[r.region].delivered++;
         grow(r.region, 0.06 * freshness(r));
-        say(`Delivered ${r.name}, +${dollars(pay)}`);
+        say(`${sat.name} delivered ${r.name}, +${dollars(pay)}`, "gain");
         const to = stations.find(
           (s) => angleBetween(lon, lat, s.lon, s.lat) <= viewAngle(sat.altitude),
         );
@@ -550,7 +551,7 @@ function tick(dt: number) {
       retired.push({ ...sat, lived: simTime - sat.launchedAt });
       for (const r of requests) if (r.sat === sat) r.sat = null;
       if (selected === sat) selected = sats[sats.length - 1] ?? null;
-      say(`${sat.name} reached the end of its life`);
+      say(`${sat.name} wore out after ${Math.round((simTime - sat.launchedAt) / DAY)} days`, "loss");
       flash(lon, lat, `${sat.name} lost`, "#ff7a6b");
     }
   }
@@ -562,10 +563,10 @@ function tick(dt: number) {
         grow(r.region, -0.1);
         money -= r.contract.penalty;
         contractNet -= r.contract.penalty;
-        say(`Missed ${r.name} for ${r.contract.customer}, -${dollars(r.contract.penalty)}`);
+        say(`Missed ${r.name} for ${r.contract.customer}, -${dollars(r.contract.penalty)}`, "loss");
         flash(r.lon, r.lat, `-${dollars(r.contract.penalty)}`, "#ff7a6b");
       } else {
-        say(`Request for ${r.name} expired`);
+        say(`Request for ${r.name} expired`, "loss");
         grow(r.region, -0.04);
       }
       REGIONS[r.region].missed++;
@@ -1195,6 +1196,88 @@ function formatDuration(seconds: number) {
   return h > 0 ? `${h} h ${String(m).padStart(2, "0")} min` : `${m} min`;
 }
 
+// Tooltips appear at once, next to the pointer, for list rows and for things on the map.
+const tipAttr = (html: string) => `data-tip="${html.replace(/"/g, "&quot;")}"`;
+
+function requestTip(r: Request) {
+  const next = fleetForecast.get(r);
+  const status = r.sat
+    ? `Image is on ${r.sat.name}, waiting for a station`
+    : !next
+      ? "No satellite reaches it in the next 2 days"
+      : simTime + next.t > r.deadline
+        ? `${next.sat.name} gets there too late`
+        : `${next.sat.name} flies over in ${formatDuration(next.t)}`;
+  return `<b>${r.name}</b> ${r.contract ? `for ${r.contract.customer}` : "one-off request"}<br>
+    Price ${dollars(r.payout)}, now worth ${dollars(valueNow(r))}<br>
+    Due in ${formatDuration(r.deadline - simTime)}<br>${status}`;
+}
+
+function contractTip(c: Contract) {
+  const terms = `${c.images} images, ${c.interval === DAY ? "one a day" : "one every 2 days"}<br>
+    ${dollars(c.price)} each, ${dollars(c.penalty)} penalty per miss`;
+  if (c.acceptedAt === null) return `<b>${c.city}</b> offer from ${c.customer}<br>${terms}`;
+  const net = c.earned - c.missed * c.penalty;
+  return `<b>${c.city}</b> for ${c.customer}<br>${terms}<br>
+    ${c.delivered} delivered, ${c.missed} missed, ${net >= 0 ? "+" : "-"}${dollars(Math.abs(net))} so far`;
+}
+
+function regionTip(region: Region) {
+  const i = REGIONS.indexOf(region);
+  const recent = simTime - region.trendAt < 2 * DAY ? region.trend : 0;
+  return `<b>${region.name}</b><br>
+    Demand x${region.demand.toFixed(2)}${recent > 0 ? ", growing" : recent < 0 ? ", shrinking" : ""}<br>
+    ${region.delivered} delivered, ${region.missed} missed<br>
+    ${requests.filter((r) => r.region === i).length} open requests,
+    ${contracts.filter((c) => c.region === i && c.acceptedAt !== null).length} contracts`;
+}
+
+function satTip(sat: Sat) {
+  const age = simTime - sat.launchedAt;
+  return `<b>${sat.name}</b> ${km(sat.altitude)}, ${sat.inclination}°<br>
+    ${dollars(sat.stats.earned / Math.max(age / DAY, 0.5))} per day, ${sat.stats.images} images<br>
+    ${formatDuration(lifeOf(sat.altitude) - age)} of life left<br>
+    ${requests.filter((r) => r.sat === sat).length} of ${STORAGE} images stored`;
+}
+
+const pointer = { x: -1, y: -1 };
+document.addEventListener("pointermove", (e) => Object.assign(pointer, { x: e.clientX, y: e.clientY }));
+
+function mapTip() {
+  const near = (lon: number, lat: number) => {
+    const [x, y] = px(lon, lat);
+    return Math.hypot(x - pointer.x, y - pointer.y) <= 9;
+  };
+  for (const sat of sats) if (near(...groundPoint(sat, 0))) return satTip(sat);
+  for (const r of requests) if (near(r.lon, r.lat)) return requestTip(r);
+  for (const c of contracts) if (near(c.lon, c.lat)) return contractTip(c);
+  for (const st of stations) {
+    if (near(st.lon, st.lat)) return `<b>Ground station</b><br>${dollars(STATION_UPKEEP)} per day to run`;
+  }
+  for (const region of REGIONS) {
+    const [x, y] = px(region.lon, region.lat);
+    if (Math.abs(pointer.x - x) < 70 && Math.abs(pointer.y - y + 4) < 9) return regionTip(region);
+  }
+  return null;
+}
+
+function updateTip() {
+  const tip = $("tip");
+  const over = document.elementFromPoint(pointer.x, pointer.y);
+  const html =
+    over === canvas
+      ? placing
+        ? null
+        : mapTip()
+      : (over?.closest<HTMLElement>("[data-tip]")?.dataset.tip ?? null);
+  tip.style.display = html ? "block" : "none";
+  if (!html) return;
+  setHTML(tip, html);
+  tip.style.left = `${Math.min(pointer.x + 14, window.innerWidth - tip.offsetWidth - 8)}px`;
+  const below = pointer.y + 18;
+  tip.style.top = `${below + tip.offsetHeight > window.innerHeight ? pointer.y - tip.offsetHeight - 10 : below}px`;
+}
+
 /** Only touch the page when the text changes, so buttons and rows stay clickable. */
 const shown = new Map<HTMLElement, string>();
 function setHTML(el: HTMLElement, html: string) {
@@ -1240,13 +1323,22 @@ function updateText() {
           planning && !r.sat
             ? `<em class="plan">plan ${planNext === undefined ? "none" : formatDuration(planNext)}</em>`
             : "";
-        const title = `${r.contract ? `For ${r.contract.customer}` : "One-off request"}, due in ${formatDuration(r.deadline - simTime)}`;
-        return `<li title="${title}" data-lon="${r.lon}" data-lat="${r.lat}" class="${r.sat ? "taken" : ok ? "" : "miss"}">
+        return `<li ${tipAttr(requestTip(r))} data-lon="${r.lon}" data-lat="${r.lat}" class="${r.sat ? "taken" : ok ? "" : "miss"}">
           <span><b>${r.name}${r.contract ? " ★" : ""}</b><em>${status}</em>${planNote}<b>${dollars(valueNow(r))}</b></span></li>`;
       })
       .join(""),
   );
-  setHTML($("messages"), messages.map((m) => `<li>${m}</li>`).join(""));
+  setHTML(
+    $("messages"),
+    messages.length === 0
+      ? `<li class="info"><em></em>Nothing yet</li>`
+      : messages
+          .map((m) => {
+            const clock = new Date((m.t % DAY) * 1000).toISOString().slice(11, 16);
+            return `<li class="${m.kind}"><em>Day ${Math.floor(m.t / DAY) + 1}, ${clock}</em>${m.text}</li>`;
+          })
+          .join(""),
+  );
 
   // Contracts: offers first with the newest on the left, then contracts under way.
   const grade = (can: number, of: number) => (can >= of ? "good" : can === 0 ? "bad" : "mid");
@@ -1276,7 +1368,7 @@ function updateText() {
       active
         .map(({ c }) => {
           const left = c.images - c.issued;
-          return `<div class="row" data-lon="${c.lon}" data-lat="${c.lat}">
+          return `<div class="row" ${tipAttr(contractTip(c))} data-lon="${c.lon}" data-lat="${c.lat}">
             <span><b>${c.city}</b> <em>${c.customer}</em></span>
             <span class="${c.missed ? "bad" : left > 0 ? grade(c.fleetCan, left) : "good"}">${c.delivered} of ${c.images} delivered${c.missed ? `, ${c.missed} missed` : ""}${left > 0 ? `, can take ${Math.min(c.fleetCan, left)} of ${left} left` : ""}</span>
           </div>`;
@@ -1574,6 +1666,7 @@ function frame(now: number) {
   draw();
   drawChart();
   updateText();
+  updateTip();
   requestAnimationFrame(frame);
 }
 
