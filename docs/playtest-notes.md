@@ -311,3 +311,17 @@ The reboost story was "one sample out of a distribution", so the lead reacted to
 
 - "I keep unrealistically setting altitudes to 660 km everywhere to get the max lifetime, this
   is no longer an interesting choice." Wants long-lived satellites.
+
+### Build `b38f5f6`: long-lived satellites (from a side chat, before playing)
+
+- A session is about 100 days: "100 days is short but also I wouldn't want to play more than
+  that atm". So lifetime beyond that is worth nothing, and the first reaction was "now I'm just
+  going to size my satellites to a 100 day lifetime instead". That is about 340 km, right where
+  sharpness reaches its cap, so a new single right answer may be forming. Camera reach is the
+  trade that pushes back, and the lead wants it kept.
+- On the cost scale: running costs and image prices are both sped up against capital cost by a
+  similar factor. "Looks like we still have relative consistency."
+- An earnings estimate in the launch planner was discussed and put off. It should not be based
+  on open requests: "launch time planning shouldn't depend on the tiny list of current
+  requests". Not objected to: predicted average request-to-image time over all cities, weighted
+  by demand, now versus with this launch.
