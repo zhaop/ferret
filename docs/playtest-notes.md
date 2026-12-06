@@ -306,3 +306,8 @@ The reboost story was "one sample out of a distribution", so the lead reacted to
   would be the single best slot, a recipe made by the rule and not by physics.
 - Reversed soon after in favor of a more general rule: camera requests do not lose value
   overnight. It also covers contract images, which are requested on a fixed schedule.
+
+### Build `da1b7aa`: radar, daylight rules
+
+- "I keep unrealistically setting altitudes to 660 km everywhere to get the max lifetime, this
+  is no longer an interesting choice." Wants long-lived satellites.

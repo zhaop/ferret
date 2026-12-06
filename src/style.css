@@ -713,3 +713,13 @@ h2 em {
 .card b.radar {
   color: #7fe3ff;
 }
+
+#fleet-list li button {
+  margin-top: 4px;
+  font-size: 11px;
+  padding: 1px 8px;
+}
+
+#fleet-list b.bad {
+  color: #ff7a6b;
+}

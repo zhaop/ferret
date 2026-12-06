@@ -172,8 +172,13 @@ const reachAngle = (alt: number) =>
 /** Share of the list price an image earns for its sharpness. Lower orbits see more detail. */
 const sharpness = (alt: number) => Math.min(1.5, 500 / alt);
 
-/** Seconds a satellite lasts. Drag ends low orbits early; hardware wears out after 60 days. */
-const lifeOf = (alt: number) => Math.min(60, 5 * 2 ** ((alt - 300) / 100)) * DAY;
+/**
+ * Seconds a satellite lasts. Drag brings low orbits down within months, and doubles in
+ * strength every 50 km lower; above about 550 km the hardware gives out first, after 5 years.
+ */
+const lifeOf = (alt: number) => Math.min(HARDWARE_LIFE, 30 * 2 ** ((alt - 250) / 50)) * DAY;
+const HARDWARE_LIFE = 5 * 365; // days
+const SAT_UPKEEP = 15; // thousands of dollars per day to operate each satellite
 
 /** Thousands of dollars. Higher and more inclined orbits need a bigger rocket. */
 const launchCost = (alt: number, inc: number, sensor: Sensor = "camera") =>
@@ -192,6 +197,7 @@ type Sat = Orbit & {
   launchedAt: number;
   cost: number;
   downlinkTimer: number;
+  daily: Map<number, number>; // earnings by day number
   lastDist: Map<Request, number>;
   trail: number[][];
   lastTrail: number;
@@ -245,7 +251,7 @@ type Contract = {
 };
 
 // Thousands of dollars. For testing, `?money=5000` in the address sets the starting amount.
-let money = Number(new URLSearchParams(location.search).get("money") ?? 700);
+let money = Number(new URLSearchParams(location.search).get("money") ?? 900);
 const sats: Sat[] = [];
 let satCount = 0;
 let selected: Sat | null = null;
@@ -262,10 +268,10 @@ let lastSample = 0;
 
 // The books, one entry per day, in thousands of dollars. `wear` spreads each launch's cost
 // over the satellite's lifetime, so profit can be compared between days with and without launches.
-type Books = { income: number; penalties: number; upkeep: number; wear: number; launches: number; stations: number };
+type Books = { income: number; penalties: number; upkeep: number; operations: number; wear: number; launches: number; stations: number };
 const ledger: Books[] = [];
 const books = () =>
-  (ledger[Math.floor(simTime / DAY)] ??= { income: 0, penalties: 0, upkeep: 0, wear: 0, launches: 0, stations: 0 });
+  (ledger[Math.floor(simTime / DAY)] ??= { income: 0, penalties: 0, upkeep: 0, operations: 0, wear: 0, launches: 0, stations: 0 });
 
 type Retired = { sensor: Sensor; name: string; altitude: number; inclination: number; lived: number; cost: number; stats: Stats };
 const retired: Retired[] = [];
@@ -642,6 +648,7 @@ function launch() {
     launchedAt: simTime,
     cost,
     downlinkTimer: 0,
+    daily: new Map(),
     lastDist: new Map(),
     trail: [],
     lastTrail: -Infinity,
@@ -660,6 +667,24 @@ function launch() {
   flash(LAUNCH_LON, 0, "Launch", PLAN_COLOR);
 }
 
+function retire(sat: Sat) {
+  sats.splice(sats.indexOf(sat), 1);
+  retired.push({ ...sat, lived: simTime - sat.launchedAt });
+  for (const r of requests) if (r.sat === sat) r.sat = null;
+  if (selected === sat) selected = null;
+}
+
+/** The satellite whose Deorbit button was pressed once; a second press brings it down. */
+let deorbiting: Sat | null = null;
+
+function deorbit(sat: Sat) {
+  // What is left of its launch cost is written off now.
+  books().wear += sat.cost * Math.max(0, 1 - (simTime - sat.launchedAt) / lifeOf(sat.altitude));
+  retire(sat);
+  say(`Deorbited ${sat.name} after ${Math.round((simTime - sat.launchedAt) / DAY)} days`);
+  flash(...groundPoint(sat, 0), `${sat.name} deorbited`, "#8fa3bd");
+}
+
 // ---------- Simulation step ----------
 
 function tick(dt: number) {
@@ -668,6 +693,8 @@ function tick(dt: number) {
   money -= (stations.length * STATION_UPKEEP * dt) / DAY;
   books().upkeep += (stations.length * STATION_UPKEEP * dt) / DAY;
   for (const sat of sats) books().wear += (sat.cost * dt) / lifeOf(sat.altitude);
+  money -= (sats.length * SAT_UPKEEP * dt) / DAY;
+  books().operations += (sats.length * SAT_UPKEEP * dt) / DAY;
   if (simTime - lastSample >= DAY / 4) {
     history.push({ t: simTime, money, capex, contractNet });
     lastSample = simTime;
@@ -727,6 +754,8 @@ function tick(dt: number) {
         const st = sat.stats;
         st.images++;
         st.earned += pay;
+        const today = Math.floor(simTime / DAY);
+        sat.daily.set(today, (sat.daily.get(today) ?? 0) + pay);
         st.list += r.payout;
         st.sharp += r.sharp;
         st.angle += r.angle;
@@ -752,10 +781,7 @@ function tick(dt: number) {
     }
 
     if (simTime - sat.launchedAt >= lifeOf(sat.altitude)) {
-      sats.splice(sats.indexOf(sat), 1);
-      retired.push({ ...sat, lived: simTime - sat.launchedAt });
-      for (const r of requests) if (r.sat === sat) r.sat = null;
-      if (selected === sat) selected = sats[sats.length - 1] ?? null;
+      retire(sat);
       say(`${sat.name} wore out after ${Math.round((simTime - sat.launchedAt) / DAY)} days`, "loss");
       flash(lon, lat, `${sat.name} lost`, "#ff7a6b");
     }
@@ -1402,6 +1428,12 @@ fleetList.addEventListener("pointerdown", (e) => {
   const row = (e.target as HTMLElement).closest<HTMLElement>("[data-i]");
   if (!row) return;
   const sat = sats[Number(row.dataset.i)];
+  if ((e.target as HTMLElement).closest("[data-act]")) {
+    if (deorbiting === sat) deorbit(sat);
+    else deorbiting = sat;
+    return;
+  }
+  deorbiting = null;
   selected = sat === selected ? null : sat;
 });
 
@@ -1483,6 +1515,8 @@ const dollars = (k: number) =>
 const percent = (x: number) => `${Math.round(x * 100)}%`;
 
 function formatDuration(seconds: number) {
+  if (seconds >= 365 * DAY) return `${(seconds / (365 * DAY)).toFixed(1)} years`;
+  if (seconds >= 60 * DAY) return `${Math.floor(seconds / DAY)} days`;
   if (seconds >= DAY) {
     return `${Math.floor(seconds / DAY)} d ${String(Math.floor((seconds % DAY) / 3600)).padStart(2, "0")} h`;
   }
@@ -1527,10 +1561,20 @@ function regionTip(region: Region) {
     ${contracts.filter((c) => c.region === i && c.acceptedAt !== null).length} contracts`;
 }
 
+/** What a satellite earned per day over the last ten days, before its running cost. */
+function earning(sat: Sat) {
+  const today = Math.floor(simTime / DAY);
+  let sum = 0;
+  for (let d = Math.max(0, today - 9); d <= today; d++) sum += sat.daily.get(d) ?? 0;
+  const since = Math.max(sat.launchedAt, Math.max(0, today - 9) * DAY);
+  return sum / Math.max((simTime - since) / DAY, 0.5);
+}
+
 function satTip(sat: Sat) {
   const age = simTime - sat.launchedAt;
   return `<b>${sat.name}</b> ${km(sat.altitude)}, ${sat.inclination}°${sat.sensor === "radar" ? ", radar" : ""}<br>
-    ${dollars(sat.stats.earned / Math.max(age / DAY, 0.5))} per day, ${sat.stats.images} images<br>
+    Earns ${dollars(earning(sat))} per day, costs ${dollars(SAT_UPKEEP)} per day to operate<br>
+    ${sat.stats.images} images delivered<br>
     ${formatDuration(lifeOf(sat.altitude) - age)} of life left<br>
     ${requests.filter((r) => r.sat === sat).length} of ${STORAGE} images stored`;
 }
@@ -1690,7 +1734,7 @@ function updateText() {
             const left = life - age;
             const st = sat.stats;
             const stored = requests.filter((r) => r.sat === sat).length;
-            const perDay = dollars(st.earned / Math.max(age / DAY, 0.5));
+            const net = earning(sat) - SAT_UPKEEP;
             const detail =
               sat !== selected
                 ? ""
@@ -1699,9 +1743,11 @@ function updateText() {
                     ? "<span><em>No images delivered yet</em></span>"
                     : `<span><em>${st.images} images, ${dollars(st.earned)}</em><em>sold at ${percent(st.earned / st.list)} of price</em></span>
                        <span><em>sharpness ${percent(st.sharp / st.images)} x angle ${percent(st.angle / st.images)} x speed ${percent(st.fresh / st.images)}</em></span>`) +
-                  `<span><em>Cost ${dollars(sat.cost)}</em><em>${st.earned >= sat.cost ? "paid back" : `${dollars(sat.cost - st.earned)} to pay back`}</em></span>`;
+                  `<span><em>Cost ${dollars(sat.cost)}</em><em>${st.earned >= sat.cost ? "paid back" : `${dollars(sat.cost - st.earned)} to pay back`}</em></span>
+                  <span><em>Earns ${dollars(earning(sat))}/day, costs ${dollars(SAT_UPKEEP)}/day to operate</em></span>
+                  <button data-act="deorbit" ${tipAttr("Bring the satellite down now. It stops earning and stops costing money to operate.")}>${deorbiting === sat ? "Press again to deorbit" : "Deorbit"}</button>`;
             return `<li data-i="${i}" class="${sat === selected ? "sel" : ""}">
-              <span><b>${sat.name}</b><em>${km(sat.altitude)}, ${sat.inclination}°${sat.sensor === "radar" ? ", radar" : ""}</em><b>${perDay}/day</b></span>
+              <span><b>${sat.name}</b><em>${km(sat.altitude)}, ${sat.inclination}°${sat.sensor === "radar" ? ", radar" : ""}</em><b class="${net >= 0 ? "" : "bad"}" ${tipAttr("Earnings per day over the last 10 days, less the cost of operating the satellite.")}>${signed(net)}/day</b></span>
               <div class="life"><i class="${left < 0.2 * life ? "low" : ""}" style="width:${(100 * left) / life}%"></i></div>
               ${detail}
             </li>`;
@@ -1749,13 +1795,14 @@ function updateText() {
     $("inc-value").textContent = `${inc}°`;
     const rows: [string, string][] = [
       ["Launch cost", dollars(cost)],
-      ["Lifetime", `${formatDuration(life)}${life >= 60 * DAY ? " (hardware limit)" : " (drag)"}`],
+      ["Lifetime", `${formatDuration(life)}${life >= HARDWARE_LIFE * DAY ? " (hardware limit)" : " (drag)"}`],
       ["Sensor", plan.sensor === "radar" ? "radar, takes radar requests day and night" : "camera, takes camera requests in daylight"],
       ["Image sharpness", `${percent(sharpness(alt))} of list price`],
       ["Camera reach", `${km(reachAngle(alt) * RE)} each side, edge pays ${percent(EDGE_PAY)}`],
       ["Latitudes reached", `up to ${Math.round(top)}°, ${cities} of ${CITIES.length} cities`],
       ["Current requests", `${reached} of ${open.length} reached in time`],
       ["Station contact", `${passSummary(planPasses)} per day`],
+      ["Running cost", `${dollars(SAT_UPKEEP)} per day`],
       ["Orbit period", formatDuration(periodOf(alt))],
       ["Crosses the equator", `${describeCrossing(planOrbit())}, if launched now`],
     ];
@@ -1875,7 +1922,9 @@ function projection(extra: Contract | null, cost = 0, upkeep = 0) {
   }
   // One-off income is split evenly between satellites, and stops for each as it wears out.
   let rate = baseRate();
-  const perSat = sats.length ? Math.max(0, rate + stations.length * STATION_UPKEEP) / sats.length : 0;
+  const perSat = sats.length
+    ? Math.max(0, rate + stations.length * STATION_UPKEEP + sats.length * SAT_UPKEEP) / sats.length - SAT_UPKEEP
+    : 0;
   for (const s of sats) events.push({ t: s.launchedAt + lifeOf(s.altitude), add: 0, drop: perSat });
   events.sort((a, b) => a.t - b.t);
   rate -= upkeep;
@@ -1908,7 +1957,7 @@ function drawChart() {
       : placing
         ? projection(null, stationPrice(), STATION_UPKEEP)
         : planning
-          ? projection(null, launchCost(plan.altitude, plan.inclination, plan.sensor))
+          ? projection(null, launchCost(plan.altitude, plan.inclination, plan.sensor), SAT_UPKEEP)
           : null;
 
   const values = [...past, ...future, ...(withOffer ?? [])].map((p) => p[1]);
@@ -1981,7 +2030,7 @@ function figures() {
   const today = Math.floor(simTime / DAY);
   const first = Math.max(0, today - RECENT_DAYS + 1);
   const span = Math.max(simTime - first * DAY, 3600) / DAY;
-  const zero = (): Books => ({ income: 0, penalties: 0, upkeep: 0, wear: 0, launches: 0, stations: 0 });
+  const zero = (): Books => ({ income: 0, penalties: 0, upkeep: 0, operations: 0, wear: 0, launches: 0, stations: 0 });
   const recent = zero();
   const all = zero();
   ledger.forEach((day, d) => {
@@ -1992,7 +2041,7 @@ function figures() {
   });
   return { recent, all };
 }
-const operating = (b: Books) => b.income - b.penalties - b.upkeep;
+const operating = (b: Books) => b.income - b.penalties - b.upkeep - b.operations;
 const profit = (b: Books) => operating(b) - b.wear;
 
 function updateCompany() {
@@ -2009,6 +2058,7 @@ function updateCompany() {
       row("Image income", (b) => b.income) +
       row("Contract penalties", (b) => -b.penalties) +
       row("Running the ground stations", (b) => -b.upkeep) +
+      row("Operating the satellites", (b) => -b.operations) +
       row("Operating profit", operating, "sum") +
       row("Satellite wear", (b) => -b.wear) +
       row("Profit", profit, "sum") +
