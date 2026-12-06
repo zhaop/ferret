@@ -261,6 +261,7 @@ type Sat = Orbit & {
   lastDist: Map<Request, number>;
   buffer: [number, number][]; // a scanner's scenes on board: [land point, time taken]
   scanned: Map<number, number>; // when it last imaged each land point
+  pass?: { scenes: number; pay: number; lon: number; lat: number }; // scenes sent down in the contact under way
   trail: number[][];
   lastTrail: number;
   stats: Stats;
@@ -792,6 +793,16 @@ function launch() {
   flash(LAUNCH_LON, 0, "Launch", PLAN_COLOR);
 }
 
+/** Reports what a scanner sent down in the contact that just ended, as one message. */
+function endPass(sat: Sat) {
+  const pass = sat.pass;
+  if (!pass) return;
+  sat.pass = undefined;
+  say(`${sat.name} sent down ${pass.scenes} scenes, +${dollars(pass.pay)}`, "gain");
+  flash(pass.lon, pass.lat, `+${dollars(pass.pay)}`, "#5fe08a");
+  moneyEl.animate([{ transform: "scale(1.6)" }, { transform: "scale(1)" }], 600);
+}
+
 function retire(sat: Sat) {
   sats.splice(sats.indexOf(sat), 1);
   retired.push({ ...sat, lived: simTime - sat.launchedAt });
@@ -992,6 +1003,12 @@ function tick(dt: number) {
         st.list += fee;
         const today = Math.floor(simTime / DAY);
         sat.daily.set(today, (sat.daily.get(today) ?? 0) + pay);
+        sat.pass ??= { scenes: 0, pay: 0, lon: serving.lon, lat: serving.lat };
+        sat.pass.scenes++;
+        sat.pass.pay += pay;
+        // Each scene lights up its square as it lands.
+        if (pay > 0.05) effects.push({ lon: q.lon, lat: q.lat, text: "", color: "#5fe08a", start: performance.now() });
+        if (sat.buffer.length === 0) endPass(sat);
       }
       if (stored.length > 0 && sat.downlinkTimer >= DOWNLINK_TIME) {
         sat.downlinkTimer = 0;
@@ -1038,6 +1055,7 @@ function tick(dt: number) {
       }
     } else {
       sat.downlinkTimer = 0;
+      endPass(sat);
     }
 
     if (simTime - sat.launchedAt >= lifeOf(sat.altitude)) {
@@ -1476,8 +1494,15 @@ function draw() {
   // day. Shown once there is a scanner, or while one is being planned.
   if (sats.some((sat) => sat.sensor === "scanner") || (planning && plan.sensor === "scanner")) {
     const planRes = planning && plan.sensor === "scanner" ? scanResolution(plan.altitude) : 0;
-    for (const q of POINTS) {
+    const onBoard = new Set(sats.flatMap((sat) => sat.buffer.map(([k]) => k)));
+    for (const [k, q] of POINTS.entries()) {
       const [qx, qy] = px(q.lon, q.lat);
+      if (onBoard.has(k)) {
+        // Imaged, waiting on a satellite for a ground station.
+        ctx.strokeStyle = "#6fb6ff";
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(qx - 3.5, qy - 3.5, 7, 7);
+      }
       const fresh = Math.max(0, 1 - (simTime - q.last) / DAY);
       if (planRes > NEED[q.region]) {
         // Too coarse for this region at the planned altitude.

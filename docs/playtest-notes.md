@@ -382,3 +382,11 @@ $1.07M per day.
   until there is design work on ways around them.
 - Hundreds of cheap satellites, weather and on-board processing are each a system of their
   own; the aim is to pick one or two, not all.
+
+### Build `ffcdb1a`: scanners and subscriptions, first try with one scanner
+
+- "Neat." The delay between imaging and payment felt unsatisfying without a sign that scenes
+  are on board, and delivery needs a "money is coming in" moment like the cities have.
+- The regional resolution requirement "feels a bit artificial": it should inform a choice and
+  does not. "What am I meant to do with the information that Oceania cares less than Europe?
+  I'm going to just aim for the finest level then."
