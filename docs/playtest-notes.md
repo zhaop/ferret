@@ -166,3 +166,16 @@ Pace and controls:
 - Never pauses; 1x serves as pause, 100x or 1000x to watch things move, 10000x "when I want
   money to do the next thing".
 - Wanted hovering a contract to highlight its city, for the fantasy more than for information.
+
+### Builds `9b53450`, `be52542`: outer-loop tools, speed of delivery, cash flow projection
+
+- On ways demand could grow: "these ways all sound exciting (maybe except reputation, which
+  seems least connected to reality)". "It's telling that I don't have a clear preference. I
+  think I'm learning game design by experience and example at the same time." Chose regional
+  markets first, to get a feel for the mechanic, and wondered whether anything should be shown
+  to the player or whether it stays in the background.
+- "At list price" on a contract was not understood as different from what is actually paid, so
+  a "+$25k" offer whose projection ended below the baseline was confusing. That also made
+  auto-accept doubtful.
+- Forecasts that flip without anything happening ("3 of 4" to "4 of 4" and back, "flyover is
+  too late" to "flyover in x h") undermine trust in them.
