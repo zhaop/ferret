@@ -58,7 +58,7 @@ let simTime = 0; // s
   simTime = day * DAY;
   earthAngle += EARTH_RATE * simTime;
 }
-const START = simTime;
+let START = simTime;
 
 function meanMotion(alt: number) {
   const a = RE + alt;
@@ -346,6 +346,10 @@ let placing = false;
 // The launch being planned.
 let planning = true;
 const plan: { altitude: number; inclination: number; sensor: Sensor } = { altitude: 550, inclination: 53, sensor: "camera" };
+const planSets: Record<Sensor, { altitude: number; inclination: number }> = {
+  camera: { altitude: 550, inclination: 53 },
+  radar: { altitude: 550, inclination: 53 },
+};
 const planOrbit = (): Orbit => ({ ...plan, u: 0, node: LAUNCH_LON * DEG + earthAngle });
 
 // Regional markets. Demand is a multiplier on how often a region asks for images: it grows
@@ -1571,7 +1575,12 @@ incInput.oninput = () => {
 
 for (const button of document.querySelectorAll<HTMLButtonElement>("#sensor button")) {
   button.onclick = () => {
+    // Each kind of satellite remembers the orbit last chosen for it.
+    planSets[plan.sensor] = { altitude: plan.altitude, inclination: plan.inclination };
     plan.sensor = button.dataset.sensor as Sensor;
+    Object.assign(plan, planSets[plan.sensor]);
+    altInput.value = String(altToSlider(plan.altitude));
+    incInput.value = String(plan.inclination);
     planTweaks++;
     lastForecast = lastContractForecast = -Infinity;
   };
@@ -1869,7 +1878,7 @@ function updateText() {
   const rest = new Date((simTime % DAY) * 1000).toISOString().slice(11, 19);
   $("clock").textContent = `Day ${days + 1}, ${rest}`;
   moneyEl.textContent = dollars(money);
-  const played = Math.floor(performance.now() / 60000);
+  const played = Math.floor(playedMs() / 60000);
   $("timer").textContent = `${Math.floor(played / 60)}:${String(played % 60).padStart(2, "0")}`;
 
   // Requests
@@ -2124,7 +2133,10 @@ function updateText() {
   buyButton.classList.toggle("active", placing);
 
   const broke = sats.length === 0 && money < launchCost(ALT_MIN, 0);
-  if (broke && !$("gameover").classList.contains("on")) record("game over");
+  if (broke && !$("gameover").classList.contains("on")) {
+    record("game over");
+    localStorage.removeItem(SAVE_KEY);
+  }
   $("gameover").classList.toggle("on", broke);
 }
 
@@ -2572,6 +2584,122 @@ planesCanvas.addEventListener("pointerdown", () => {
   if (sat) selected = sat === selected ? null : sat;
 });
 
+// ---------- Saving ----------
+// The game is kept in the browser every few seconds and picked up again when the page is
+// reloaded, so a new build does not cost the lead their company. An address with test
+// settings (`?money=`, `?day=`, `?speed=`) neither loads nor saves, unless it also has `save`.
+
+const SAVE_KEY = "ferret-save-1";
+const SAVING = !location.search || new URLSearchParams(location.search).has("save");
+let playedBefore = 0;
+let abandoned = false;
+function playedMs() {
+  return playedBefore + performance.now();
+}
+
+function saveGame() {
+  if (!SAVING || abandoned || $("gameover").classList.contains("on")) return;
+  const data = {
+    simTime, earthAngle, START, money, satCount, capex, contractNet, history, lastSample, ledger, regionLedger,
+    autoAccept, plan, planSets, messages, nextSpawn, nextOffer, nextEvent, speed, planning,
+    played: playedMs(),
+    regions: REGIONS,
+    retired: retired.map(({ sensor, name, altitude, inclination, lived, cost, stats }) => ({ sensor, name, altitude, inclination, lived, cost, stats })),
+    contracts: contracts.map((c) => ({ ...c, checkedAt: 0 })),
+    requests: requests.map((r) => ({ ...r, sat: r.sat ? sats.indexOf(r.sat) : -1, contract: r.contract ? contracts.indexOf(r.contract) : -1 })),
+    sats: sats.map(({ sensor, altitude, inclination, u, node, name, launchedAt, cost, downlinkTimer, daily, fuel, shift, stats }) => ({
+      sensor, altitude, inclination, u, node, name, launchedAt, cost, downlinkTimer, daily: [...daily], fuel, shift, stats,
+    })),
+    stations: stations.map((st) => ({ ...st, user: st.user ? sats.indexOf(st.user) : -1 })),
+    selected: selected ? sats.indexOf(selected) : -1,
+  };
+  try {
+    localStorage.setItem(SAVE_KEY, JSON.stringify(data));
+  } catch {
+    // Storage is full or switched off: play on without saving.
+  }
+}
+
+/** Puts a saved game back. Returns whether there was one. */
+function loadGame() {
+  const text = SAVING ? localStorage.getItem(SAVE_KEY) : null;
+  if (!text) return false;
+  const d = JSON.parse(text);
+  const fill = <T>(target: T[], source: (T | null)[]) => {
+    target.length = 0;
+    source.forEach((x, i) => {
+      if (x !== null) target[i] = x;
+    });
+  };
+  ({ simTime, earthAngle, START, money, satCount, capex, contractNet, lastSample, autoAccept, nextSpawn, nextOffer, nextEvent, speed, planning } = d);
+  playedBefore = d.played;
+  Object.assign(plan, d.plan);
+  Object.assign(planSets, d.planSets);
+  fill(history, d.history);
+  fill(ledger, d.ledger);
+  fill(regionLedger, d.regionLedger);
+  fill(messages, d.messages);
+  fill(retired, d.retired);
+  fill(contracts, d.contracts);
+  REGIONS.forEach((r, i) => Object.assign(r, d.regions[i]));
+  sats.length = 0;
+  for (const x of d.sats) {
+    const sat: Sat = {
+      ...x,
+      daily: new Map(x.daily),
+      lastDist: new Map(),
+      trail: [],
+      lastTrail: -Infinity,
+      fly: new Map(),
+      takes: new Map(),
+      bar: { sat: null!, now: [], added: [] },
+    };
+    sats.push(sat);
+  }
+  fill(requests, d.requests.map((r: { sat: number; contract: number }) => ({ ...r, sat: sats[r.sat] ?? null, contract: contracts[r.contract] ?? null })));
+  fill(stations, d.stations.map((st: { user: number }) => ({ ...st, user: sats[st.user] ?? null })));
+  selected = sats[d.selected] ?? null;
+  for (const sat of sats) {
+    sat.takes = scanContracts(sat, lifeLeft(sat));
+    refreshSat(sat);
+  }
+  altInput.value = String(altToSlider(plan.altitude));
+  incInput.value = String(plan.inclination);
+  $<HTMLInputElement>("auto-accept").checked = autoAccept;
+  return true;
+}
+
+let resumed = false;
+try {
+  resumed = loadGame();
+} catch (error) {
+  // A save from a build that kept the game differently. Leave it in place and say so.
+  console.error("Could not load the saved game", error);
+  localStorage.setItem(`${SAVE_KEY}-unreadable`, localStorage.getItem(SAVE_KEY) ?? "");
+  localStorage.removeItem(SAVE_KEY);
+  location.reload();
+}
+if (resumed) {
+  paused = true;
+  say("Picked up the saved game, paused");
+}
+setInterval(saveGame, 3000);
+window.addEventListener("pagehide", saveGame);
+
+// Starting over takes two presses.
+let newGameArmed = 0;
+$("new-game").onclick = () => {
+  if (performance.now() - newGameArmed > 4000) {
+    newGameArmed = performance.now();
+    $("new-game").textContent = "Press again to start over";
+    setTimeout(() => ($("new-game").textContent = "New game"), 4000);
+    return;
+  }
+  abandoned = true;
+  localStorage.removeItem(SAVE_KEY);
+  location.reload();
+};
+
 // ---------- Main loop ----------
 
 // For testing, `?speed=100000` in the address runs the game faster than the buttons allow.
@@ -2602,4 +2730,4 @@ resize();
 updateSpeedButtons();
 requestAnimationFrame(frame);
 
-record("start", { money, url: location.search });
+record(resumed ? "resumed" : "start", { money, url: location.search });
