@@ -2789,6 +2789,23 @@ $("new-game").onclick = () => {
   location.reload();
 };
 
+// ---------- Bedtime ----------
+// The lead asked for a cutoff at 21:20 on the evening of 2026-12-06 only. From then until 8
+// hours later, by the browser's clock, the game is saved and cannot be played.
+const BEDTIME = new Date(1796573795000);
+BEDTIME.setHours(21, 20, 0, 0);
+function pastBedtime() {
+  const late = Date.now() - BEDTIME.getTime();
+  const over = late >= 0 && late < 8 * 3600 * 1000;
+  if (over && !$("bedtime").classList.contains("on")) {
+    paused = true;
+    saveGame();
+    updateSpeedButtons();
+  }
+  $("bedtime").classList.toggle("on", over);
+  return over;
+}
+
 // ---------- Main loop ----------
 
 // For testing, `?speed=100000` in the address runs the game faster than the buttons allow.
@@ -2798,6 +2815,7 @@ let lastText = -Infinity;
 function frame(now: number) {
   const dt = Math.min((now - last) / 1000, 0.1);
   last = now;
+  if (pastBedtime()) paused = true;
   if (!paused) simulate(dt * (TEST_SPEED || speed));
   refreshForecasts(now);
   refreshContractForecasts(now);

@@ -865,3 +865,8 @@ h2 em {
 .bar.fuel i.over {
   background: #ff7a6b;
 }
+
+#bedtime {
+  z-index: 10;
+  text-align: center;
+}
