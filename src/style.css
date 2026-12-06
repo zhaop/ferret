@@ -627,3 +627,9 @@ h2 em {
   font-size: 10px;
   color: #6f7f96;
 }
+
+/* ---------- Orbit planes ---------- */
+
+#planes-box {
+  flex: 0 0 250px;
+}

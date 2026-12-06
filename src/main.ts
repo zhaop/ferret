@@ -1323,7 +1323,9 @@ function updateTip() {
       ? placing
         ? null
         : mapTip()
-      : (over?.closest<HTMLElement>("[data-tip]")?.dataset.tip ?? null);
+      : over === planesCanvas
+        ? planeTip()
+        : (over?.closest<HTMLElement>("[data-tip]")?.dataset.tip ?? null);
   tip.style.display = html ? "block" : "none";
   if (!html) return;
   setHTML(tip, html);
@@ -1722,6 +1724,116 @@ function drawChart() {
         : `${r >= 0 ? "+" : "-"}${dollars(Math.abs(r))} per day before contracts`;
 }
 
+// ---------- Orbit planes diagram ----------
+// Each satellite is a dot: across, how long until the launch site passes under its orbit's
+// plane (a launch at that moment joins the plane); up, its inclination.
+
+const planesCanvas = $<HTMLCanvasElement>("planes");
+const pg = planesCanvas.getContext("2d")!;
+const PW = 250;
+const PH = 112;
+{
+  const dpr = window.devicePixelRatio || 1;
+  planesCanvas.width = PW * dpr;
+  planesCanvas.height = PH * dpr;
+  planesCanvas.style.width = `${PW}px`;
+  planesCanvas.style.height = `${PH}px`;
+  pg.scale(dpr, dpr);
+}
+let planeDots: { x: number; y: number; sat: Sat }[] = [];
+
+/** How far east of the launch site this orbit's ascending node is, as a share of a full turn. */
+function planeAhead(o: Orbit) {
+  const d = (o.node - (LAUNCH_LON * DEG + earthAngle)) / (2 * Math.PI);
+  return d - Math.floor(d);
+}
+
+/** Seconds until the launch site is under this orbit's plane. */
+const planeWait = (o: Orbit) =>
+  (planeAhead(o) * 2 * Math.PI) / (EARTH_RATE - nodeRate(o.altitude, o.inclination));
+
+function drawPlanes() {
+  const incs = sats.map((sat) => sat.inclination);
+  if (planning) incs.push(plan.inclination);
+  if (incs.length === 0) incs.push(45);
+  const lo = Math.max(0, Math.floor((Math.min(...incs) - 8) / 10) * 10);
+  const hi = Math.min(180, Math.ceil((Math.max(...incs) + 8) / 10) * 10);
+  const x = (share: number) => 30 + share * (PW - 40);
+  const y = (inc: number) => PH - 20 - ((inc - lo) / (hi - lo)) * (PH - 32);
+
+  pg.clearRect(0, 0, PW, PH);
+  pg.font = "10px system-ui, sans-serif";
+  pg.lineWidth = 1;
+  pg.strokeStyle = "#1c2433";
+  pg.fillStyle = "#8a99ad";
+  pg.textAlign = "center";
+  for (let h = 0; h <= 24; h += 6) {
+    pg.beginPath();
+    pg.moveTo(x(h / 24), y(hi) - 6);
+    pg.lineTo(x(h / 24), y(lo) + 6);
+    pg.stroke();
+    pg.fillText(h === 0 ? "now" : `${h} h`, x(h / 24), PH - 2);
+  }
+  pg.textAlign = "right";
+  for (let inc = lo; inc <= hi; inc += 10) {
+    if ((hi - lo) / 10 > 5 && (inc / 10) % 2 === 1) continue;
+    pg.beginPath();
+    pg.moveTo(x(0), y(inc));
+    pg.lineTo(x(1), y(inc));
+    pg.stroke();
+    pg.fillText(`${inc}°`, 24, y(inc) + 3);
+  }
+
+  if (planning) {
+    pg.strokeStyle = PLAN_COLOR;
+    pg.setLineDash([3, 4]);
+    pg.beginPath();
+    pg.moveTo(x(0), y(plan.inclination));
+    pg.lineTo(x(1), y(plan.inclination));
+    pg.stroke();
+    pg.setLineDash([]);
+    pg.fillStyle = PLAN_COLOR;
+    pg.beginPath();
+    pg.arc(x(0), y(plan.inclination), 4.5, 0, 2 * Math.PI);
+    pg.fill();
+  }
+
+  planeDots = sats.map((sat) => ({ x: x(planeAhead(sat)), y: y(sat.inclination), sat }));
+  pg.textAlign = "center";
+  for (const dot of planeDots) {
+    const isSel = dot.sat === selected;
+    pg.fillStyle = isSel ? "#fff" : "#ffc85a";
+    pg.beginPath();
+    pg.arc(dot.x, dot.y, isSel ? 4.5 : 3.5, 0, 2 * Math.PI);
+    pg.fill();
+    pg.fillStyle = isSel ? "#fff" : "#c9d3e2";
+    pg.fillText(dot.sat.name.replace("Sat ", ""), dot.x, dot.y - 6);
+  }
+  pg.textAlign = "start";
+}
+
+const dotUnderPointer = () => {
+  const box = planesCanvas.getBoundingClientRect();
+  return planeDots.find((d) => Math.hypot(d.x - (pointer.x - box.left), d.y - (pointer.y - box.top)) <= 7);
+};
+
+function planeTip() {
+  const sat = dotUnderPointer()?.sat;
+  if (!sat) {
+    return `Across: how long until the launch site passes under each satellite's orbit plane.
+      A launch at that moment joins the plane.<br>Up: inclination.`;
+  }
+  const drift = (nodeRate(sat.altitude, sat.inclination) * DAY) / DEG;
+  return `<b>${sat.name}</b> ${km(sat.altitude)}, ${sat.inclination}°<br>
+    Launch site is under its plane in ${formatDuration(planeWait(sat))}<br>
+    Its plane drifts ${Math.abs(drift).toFixed(1)}° ${drift < 0 ? "west" : "east"} per day`;
+}
+
+planesCanvas.addEventListener("pointerdown", () => {
+  const sat = dotUnderPointer()?.sat;
+  if (sat) selected = sat === selected ? null : sat;
+});
+
 // ---------- Main loop ----------
 
 let last = performance.now();
@@ -1736,6 +1848,7 @@ function frame(now: number) {
   // The page's text changes all the time at high warp; ten times a second is plenty.
   if (now - lastText > 100) {
     drawChart();
+    drawPlanes();
     updateText();
     lastText = now;
   }
