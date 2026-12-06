@@ -206,3 +206,17 @@ Pace and controls:
   hover, over a dialog that has to be opened.
 - Auto-accepting fully deliverable offers should be the default.
 - Ground stations should only go on land.
+
+### Build `262e57b`: events, top bar figures. A step back
+
+- Satellite wear in the profit breakdown was a surprise: "didn't realize satellite wear cost this
+  much, this makes things so much clearer".
+- "A really cool loop", well tuned, and enjoyable. It has become a management sim in the vein of
+  Simutrans: look for demand, plan, get profit, grow the network. It is not much of an
+  operations game. Telling: the lead first asked to remove per-image handling, then in effect
+  the contracts too (auto-accept).
+- It is clearly neither KSP nor Mars Horizon, which was part of the aim.
+- What is missed: launch is just "satellite pops into orbit", and all satellites are the same.
+  "I do miss doing some good satellite design in a context where that really does matter."
+- Compares the process to simulated annealing: the temperature has come down a lot and the
+  game is in a good spot. Wondering whether to raise it again.
