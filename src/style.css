@@ -899,3 +899,37 @@ h2 em {
 #money-box {
   flex: none;
 }
+
+/* ---------- Paint layer switch and legend, on the bottom edge of the map ---------- */
+
+#layers {
+  position: fixed;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: #8a99ad;
+}
+
+#layers button {
+  padding: 2px 8px;
+  font-size: 11px;
+}
+
+#layers-legend {
+  margin-left: 6px;
+}
+
+#layers-legend i {
+  display: inline-block;
+  width: 22px;
+  height: 9px;
+  margin: 0 5px 0 10px;
+  vertical-align: -1px;
+  border-radius: 2px;
+}
+
+#stats u {
+  text-decoration: none;
+  cursor: pointer;
+}

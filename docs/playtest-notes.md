@@ -394,3 +394,6 @@ $1.07M per day.
   grand scheme of things". Wants scanners to paint continents as they pass, with the paint
   changing color on delivery and as it goes stale. Contracts removed at the lead's request:
   "they can come back in a different form in the future".
+- Paint (build `7c66343`): mixing both subscriptions in one picture is confusing: "I can't tell
+  which areas were mapped but not monitored, or which were monitored but not mapped." Wants
+  layers, one subscription at a time, and fading makes sense again within a layer.

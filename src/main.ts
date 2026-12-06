@@ -1168,9 +1168,10 @@ const GHOST_COLOR = "#ff6ad5";
 const TRACK_COLOR = "rgba(255, 200, 90, 0.8)";
 
 // ---------- Paint: land the scanners have imaged ----------
-// Drawn into one layer the size of a half-degree world map and laid over the map. Colors are
-// flat: yellow where a scene still counts for mapping, teal over it where one still counts for
-// monitoring, blue over that for scenes still on board. Paint disappears when its time is up.
+// Drawn into one layer the size of a half-degree world map and laid over the map. The player
+// picks which subscription to look at. Its delivered scenes are painted in its color, fading
+// toward the color of bare land as they near the end of their period; scenes still on board
+// are blue. A newer strip is drawn over an older one.
 
 const PAINT_W = 720;
 const PAINT_H = 360;
@@ -1183,6 +1184,20 @@ paintCanvas.height = PAINT_H;
 const paintG = paintCanvas.getContext("2d")!;
 let lastPaint = -Infinity;
 let paintedAt = -Infinity; // game time the layer was last drawn for
+let paintProduct = 0; // which subscription the paint shows: an index into PRODUCTS
+const PAINT_COLORS = [PAINT_DAILY, PAINT_WEEKLY];
+const PAINT_STALE = [38, 62, 58];
+const PAINT_STEPS = 7;
+/** A product's color at a freshness from 1 (just taken) to 0 (about to expire). */
+const paintShade = (product: number, fresh: number) => {
+  const full = PAINT_COLORS[product].split(",").map(Number);
+  return full.map((c, i) => Math.round(PAINT_STALE[i] + (c - PAINT_STALE[i]) * fresh)).join(", ");
+};
+
+function showPaint(product: number) {
+  paintProduct = product;
+  lastPaint = paintedAt = -Infinity;
+}
 
 /** Land between the latitudes the subscriptions cover, as a stencil for the paint. */
 const landMask = (() => {
@@ -1224,10 +1239,17 @@ function renderPaint() {
       const b = stroke.pts[k];
       if (b[2] - a[2] > 200 || Math.abs(b[0] - a[0]) > 180) continue;
       const width = Math.max(1, Math.round(2 * b[3] * (PAINT_H / 180)));
+      const product = PRODUCTS[paintProduct];
       const age = simTime - b[2];
-      if (b[2] >= stroke.sentTo) add(2, PAINT_BOARD, width, a, b);
-      else if (age < PRODUCTS[0].period) add(1, PAINT_DAILY, width, a, b);
-      else if (b[4] && age < PRODUCTS[1].period) add(0, PAINT_WEEKLY, width, a, b);
+      if (paintProduct === 1 && !b[4]) continue; // too coarse for mapping
+      if (age >= product.period) continue;
+      if (b[2] >= stroke.sentTo) {
+        add(PAINT_STEPS + 1, PAINT_BOARD, width, a, b);
+        continue;
+      }
+      // Oldest first, so that newer paint lies on top.
+      const step = Math.floor((age / product.period) * PAINT_STEPS);
+      add(PAINT_STEPS - step, paintShade(paintProduct, 1 - step / PAINT_STEPS), width, a, b);
     }
   }
   const g = paintG;
@@ -1396,15 +1418,6 @@ function draw() {
     ctx.globalAlpha = 0.45;
     ctx.drawImage(paintCanvas, view.x, view.y, view.w, view.h);
     ctx.globalAlpha = 1;
-    ctx.font = "11px system-ui, sans-serif";
-    let lx = view.x + 10;
-    for (const [color, label] of [[PAINT_BOARD, "imaged, still on board"], [PAINT_DAILY, "delivered: counts for monitoring for a day"], [PAINT_WEEKLY, "then for mapping until a week old, if sharp enough"]]) {
-      ctx.fillStyle = `rgb(${color})`;
-      ctx.fillRect(lx, view.y + view.h - 17, 10, 10);
-      ctx.fillStyle = "#8a99ad";
-      ctx.fillText(label, lx + 15, view.y + view.h - 8);
-      lx += 26 + ctx.measureText(label).width;
-    }
   }
 
   if (planning) drawPlan();
@@ -1918,6 +1931,21 @@ const servedBy = (alt: number) =>
   PRODUCTS.filter((product) => scanResolution(alt) <= product.need).map((product) => product.name.toLowerCase()).join(" and ") || "nobody";
 
 function updateText() {
+  // The paint's layer switch and legend sit on the bottom edge of the map.
+  const layersEl = $("layers");
+  layersEl.style.display = paint.size > 0 ? "" : "none";
+  layersEl.style.left = `${view.x + 8}px`;
+  layersEl.style.top = `${view.y + view.h - 30}px`;
+  for (const button of layersEl.querySelectorAll<HTMLButtonElement>("button")) {
+    button.classList.toggle("active", Number(button.dataset.product) === paintProduct);
+  }
+  setHTML(
+    $("layers-legend"),
+    `<i style="background:rgb(${PAINT_BOARD})"></i>on board
+     <i style="background:linear-gradient(90deg, rgb(${PAINT_COLORS[paintProduct]}), rgb(${paintShade(paintProduct, 0.15)}))"></i>delivered, fading over a ${paintProduct === 0 ? "day" : "week"}
+     ${paintProduct === 1 ? "(scanners at 300 km or lower only)" : ""}`,
+  );
+
   const days = Math.floor(simTime / DAY);
   const rest = new Date((simTime % DAY) * 1000).toISOString().slice(11, 19);
   $("clock").textContent = `Day ${days + 1}, ${rest}`;
@@ -2479,14 +2507,14 @@ function updateCompany() {
       ) +
       PRODUCTS.map((product, k) =>
         stat(
-          product.name === "Monitoring" ? "Monitor" : "Map",
+          `<u data-product="${k}">${product.name === "Monitoring" ? "Monitor" : "Map"}</u>`,
           percent(coverage(null, k)),
           `<table class="grid"><tr><td>Region</td><td>Covered ${product.every}</td><td>Pays up to</td></tr>` +
             REGIONS.map((r, i) => `<tr><td>${r.name}</td><td>${percent(coverage(i, k))}</td><td>${dollars(subscriptionWorth(i, k))}/d</td></tr>`).join("") +
             `<tr class="sum"><td>All regions</td><td>${percent(coverage(null, k))}</td><td>${dollars(subscriptionWorth(null, k))}/d</td></tr></table>
             ${product.name} subscribers want all of a region's land imaged ${product.every} at ${product.need} m or better, by scanner satellites.
             A scene pays in full if this product's last scene of the place is ${product.period === DAY ? "a day" : "a week"} old or more, less if newer, and less the longer it waited on board.
-            On the map, ${k === 0 ? "land imaged in the last day is teal" : "land imaged sharply enough in the last week is yellow, or teal while the scene is under a day old"}.`,
+            Click to show this subscription's paint on the map.`,
         ),
       ).join(""),
   );
@@ -2762,6 +2790,14 @@ function pastBedtime() {
   $("bedtime").classList.toggle("on", over);
   return over;
 }
+
+for (const button of document.querySelectorAll<HTMLButtonElement>("#layers button")) {
+  button.onclick = () => showPaint(Number(button.dataset.product));
+}
+$("stats").addEventListener("pointerdown", (e) => {
+  const product = (e.target as HTMLElement).closest("span")?.querySelector<HTMLElement>("[data-product]")?.dataset.product;
+  if (product !== undefined) showPaint(Number(product));
+});
 
 // ---------- Main loop ----------
 

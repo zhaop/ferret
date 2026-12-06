@@ -103,6 +103,12 @@
       </section>
     </div>
 
+    <div id="layers">
+      <button data-product="0" data-tip="Show what counts for monitoring: any scanner's scenes from the last day.">Monitoring</button>
+      <button data-product="1" data-tip="Show what counts for mapping: scenes of 3 m or better from the last week.">Mapping</button>
+      <span id="layers-legend"></span>
+    </div>
+
     <div id="bedtime" class="overlay">
       <div>
         <h1>21:20. Time for bed.</h1>
@@ -170,8 +176,9 @@
           that product's last scene of the square is a whole period old. A scanner holds 40
           scenes and sends three per minute to a ground station; when it is full it stops
           imaging. A scanner paints the land it images: blue while
-          the scenes are still on board, teal once delivered and fresh for monitoring, and
-          yellow while still fresh for mapping.
+          the scenes are still on board, then the color of the subscription once delivered,
+          fading as the scene ages. The switch at the bottom of the map chooses which
+          subscription to show: monitoring (a day) or mapping (a week, sharp scenes only).
         </p>
         <p>
           <b>Orbit planes.</b> The diagram above the satellite list shows each satellite by its inclination and by how
