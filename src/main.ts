@@ -206,6 +206,30 @@ const SAT_UPKEEP = 12; // thousands of dollars per day to operate each satellite
 const launchCost = (alt: number, inc: number, sensor: Sensor = "camera") =>
   Math.round((500 + 0.2 * alt + 0.5 * inc) / 5) * 5 + (sensor === "radar" ? RADAR_COST : 0);
 
+const TANK = 300; // metres per second of velocity change in a new satellite's tank
+
+/** Velocity change, in m/s, to move between two circular orbits by a two-burn transfer. */
+function transferCost(alt1: number, alt2: number) {
+  const r1 = RE + alt1;
+  const r2 = RE + alt2;
+  const first = Math.sqrt(MU / r1) * (Math.sqrt((2 * r2) / (r1 + r2)) - 1);
+  const second = Math.sqrt(MU / r2) * (1 - Math.sqrt((2 * r1) / (r1 + r2)));
+  return (Math.abs(first) + Math.abs(second)) * 1000;
+}
+
+/**
+ * To move `degrees` ahead along its orbit (behind if negative) within `days`, a satellite
+ * flies a little lower (or higher) for that time and then returns. This gives the altitude
+ * to fly at and the velocity change for going there and back.
+ */
+function shiftPlan(alt: number, degrees: number, days: number) {
+  const n = meanMotion(alt);
+  const extra = (degrees * DEG) / (days * DAY); // rad/s faster than now
+  const a = (RE + alt) * (1 + extra / n) ** (-2 / 3);
+  const via = a - RE;
+  return { via, cost: 2 * transferCost(alt, via) };
+}
+
 /** Highest latitude the camera ever reaches. */
 function maxLatitude(alt: number, inc: number) {
   return Math.min(90, Math.min(inc, 180 - inc) + reachAngle(alt) / DEG);
@@ -220,6 +244,8 @@ type Sat = Orbit & {
   cost: number;
   downlinkTimer: number;
   daily: Map<number, number>; // earnings by day number
+  fuel: number; // m/s of velocity change left in the tank
+  shift: { until: number; backTo: number } | null; // drifting along the orbit until then
   lastDist: Map<Request, number>;
   trail: number[][];
   lastTrail: number;
@@ -685,6 +711,8 @@ function launch() {
     cost,
     downlinkTimer: 0,
     daily: new Map(),
+    fuel: TANK,
+    shift: null,
     lastDist: new Map(),
     trail: [],
     lastTrail: -Infinity,
@@ -714,6 +742,38 @@ function retire(sat: Sat) {
   retired.push({ ...sat, lived: simTime - sat.launchedAt });
   for (const r of requests) if (r.sat === sat) r.sat = null;
   if (selected === sat) selected = null;
+  if (maneuvering === sat) maneuvering = null;
+}
+
+/** The satellite whose orbit is being changed, and the change being considered. */
+let maneuvering: Sat | null = null;
+const change = { altitude: 550, degrees: 0, days: 3 };
+
+function changeAltitude() {
+  const sat = maneuvering;
+  if (!sat || sat.shift) return;
+  const cost = transferCost(sat.altitude, change.altitude);
+  if (cost > sat.fuel || change.altitude === sat.altitude) return;
+  record("altitude change", { name: sat.name, from: sat.altitude, to: change.altitude, cost: Math.round(cost) });
+  say(`${sat.name} moved from ${km(sat.altitude)} to ${km(change.altitude)}`);
+  sat.fuel -= cost;
+  sat.altitude = change.altitude;
+  sat.takes = scanContracts(sat, lifeLeft(sat));
+  refreshSat(sat);
+}
+
+function startShift() {
+  const sat = maneuvering;
+  if (!sat || sat.shift || change.degrees === 0) return;
+  const { via, cost } = shiftPlan(sat.altitude, change.degrees, change.days);
+  if (cost > sat.fuel || via < ALT_MIN - 50) return;
+  record("shift", { name: sat.name, degrees: change.degrees, days: change.days, cost: Math.round(cost) });
+  say(`${sat.name} is shifting ${Math.abs(change.degrees)}° ${change.degrees > 0 ? "ahead" : "back"} over ${change.days} days`);
+  sat.fuel -= cost;
+  sat.shift = { until: simTime + change.days * DAY, backTo: sat.altitude };
+  sat.altitude = via;
+  change.degrees = 0;
+  refreshSat(sat);
 }
 
 /** The satellite whose Deorbit button was pressed once; a second press brings it down. */
@@ -764,6 +824,11 @@ function tick(dt: number) {
   }
 
   for (const sat of [...sats]) {
+    if (sat.shift && simTime >= sat.shift.until) {
+      sat.altitude = sat.shift.backTo;
+      sat.shift = null;
+      say(`${sat.name} finished its shift along the orbit`);
+    }
     sat.u += meanMotion(sat.altitude) * dt;
     sat.node += nodeRate(sat.altitude, sat.inclination) * dt;
     const [lon, lat] = groundPoint(sat, 0);
@@ -1276,6 +1341,18 @@ function draw() {
 
   if (planning) drawPlan();
   for (const sat of sats) drawSat(sat);
+  if (maneuvering && !maneuvering.shift && change.degrees !== 0) {
+    // Where the shift being considered would put the satellite, relative to where it is now.
+    const [gx, gy] = px(...groundPoint({ ...maneuvering, u: maneuvering.u + change.degrees * DEG }, 0));
+    ctx.strokeStyle = PLAN_COLOR;
+    ctx.fillStyle = PLAN_COLOR;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(gx, gy, 5, 0, 2 * Math.PI);
+    ctx.stroke();
+    ctx.font = "11px system-ui, sans-serif";
+    ctx.fillText("after the shift", gx + 9, gy + 4);
+  }
 
   ctx.textAlign = "center";
   ctx.font = "10px system-ui, sans-serif";
@@ -1509,6 +1586,16 @@ $("contract-cards").addEventListener("pointerdown", (e) => {
 });
 planLaunch.onclick = () => setPlanning(true);
 launchCancel.onclick = () => setPlanning(false);
+
+$<HTMLInputElement>("new-alt").oninput = (e) => {
+  const alt = sliderToAlt(Number((e.target as HTMLInputElement).value));
+  change.altitude = alt < 2000 ? Math.round(alt / 10) * 10 : Math.round(alt / 100) * 100;
+};
+$<HTMLInputElement>("shift-deg").oninput = (e) => (change.degrees = Number((e.target as HTMLInputElement).value));
+$<HTMLInputElement>("shift-days").oninput = (e) => (change.days = Number((e.target as HTMLInputElement).value));
+$("alt-go").onclick = changeAltitude;
+$("shift-go").onclick = startShift;
+$("maneuver-close").onclick = () => (maneuvering = null);
 launchGo.onclick = launch;
 
 // The list is redrawn often, so select on press instead of on a full click.
@@ -1516,7 +1603,16 @@ fleetList.addEventListener("pointerdown", (e) => {
   const row = (e.target as HTMLElement).closest<HTMLElement>("[data-i]");
   if (!row) return;
   const sat = sats[Number(row.dataset.i)];
-  if ((e.target as HTMLElement).closest("[data-act]")) {
+  const act = (e.target as HTMLElement).closest<HTMLElement>("[data-act]")?.dataset.act;
+  if (act === "maneuver") {
+    maneuvering = maneuvering === sat ? null : sat;
+    change.altitude = sat.altitude;
+    change.degrees = 0;
+    $<HTMLInputElement>("new-alt").value = String(altToSlider(sat.altitude));
+    $<HTMLInputElement>("shift-deg").value = "0";
+    return;
+  }
+  if (act === "deorbit") {
     if (deorbiting === sat) deorbit(sat);
     else deorbiting = sat;
     return;
@@ -1867,6 +1963,8 @@ function updateText() {
                        <span><em>sharpness ${percent(st.sharp / st.images)} x angle ${percent(st.angle / st.images)} x speed ${percent(st.fresh / st.images)}</em></span>`) +
                   `<span><em>Cost ${dollars(sat.cost)}</em><em>${st.earned >= sat.cost ? "paid back" : `${dollars(sat.cost - st.earned)} to pay back`}</em></span>
                   <span><em>Earns ${dollars(earning(sat))}/day, costs ${dollars(SAT_UPKEEP)}/day to operate</em></span>
+                  <span><em>${sat.shift ? `Shifting along its orbit, ${formatDuration(sat.shift.until - simTime)} to go` : "Propellant"}</em><em>${Math.round(sat.fuel)} of ${TANK} m/s left</em></span>
+                  <button data-act="maneuver" ${tipAttr("Change this satellite's altitude, or shift it along its orbit. Both use propellant. The orbit's plane cannot be changed.")}>Change orbit</button>
                   <button data-act="deorbit" ${tipAttr("Bring the satellite down now. It stops earning and stops costing money to operate.")}>${deorbiting === sat ? "Press again to deorbit" : "Deorbit"}</button>`;
             return `${heading}<li data-i="${i}" class="${sat === selected ? "sel" : ""}">
               <span><b>${sat.name}</b><em>${km(sat.altitude)}, ${sat.inclination}°${lifeNote}</em><b class="${net >= 0 ? "" : "bad"}" ${tipAttr("Earnings per day over the last 10 days, less the cost of operating the satellite.")}>${signed(net)}/day</b></span>
@@ -1894,6 +1992,49 @@ function updateText() {
         .reverse()
         .join(""),
   );
+
+  // Orbit change
+  if (maneuvering && maneuvering !== selected) maneuvering = null;
+  $("maneuver").style.display = maneuvering ? "" : "none";
+  if (maneuvering) {
+    const sat = maneuvering;
+    const home = sat.shift ? sat.shift.backTo : sat.altitude;
+    const busy = sat.shift !== null;
+    const altCost = transferCost(sat.altitude, change.altitude);
+    const shift = shiftPlan(sat.altitude, change.degrees, change.days);
+    $("maneuver-title").textContent = `${sat.name}: ${Math.round(sat.fuel)} m/s of propellant left`;
+    $("new-alt-value").textContent = km(change.altitude);
+    $("shift-deg-value").textContent =
+      change.degrees === 0 ? "none" : `${Math.abs(change.degrees)}° ${change.degrees > 0 ? "ahead" : "back"}`;
+    $("shift-days-value").textContent = `${change.days} days`;
+    setHTML(
+      $("alt-info"),
+      [
+        ["Sharpness", `${percent(sharpness(home))} to ${percent(sharpness(change.altitude))}`],
+        ["Camera reach", `${km(reachAngle(home) * RE)} to ${km(reachAngle(change.altitude) * RE)}`],
+        ["Lifetime", `${formatDuration(lifeOf(home))} to ${formatDuration(lifeOf(change.altitude))}`],
+      ]
+        .map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`)
+        .join(""),
+    );
+    const altGo = $<HTMLButtonElement>("alt-go");
+    altGo.disabled = busy || change.altitude === sat.altitude || altCost > sat.fuel;
+    altGo.textContent = busy
+      ? "Busy shifting along its orbit"
+      : change.altitude === sat.altitude
+        ? "Move the slider to choose an altitude"
+        : `Change altitude (${Math.round(altCost)} m/s${altCost > sat.fuel ? ", not enough" : ""})`;
+    const shiftGo = $<HTMLButtonElement>("shift-go");
+    const tooLow = shift.via < ALT_MIN - 50;
+    shiftGo.disabled = busy || change.degrees === 0 || shift.cost > sat.fuel || tooLow;
+    shiftGo.textContent = busy
+      ? "Busy shifting along its orbit"
+      : change.degrees === 0
+        ? "Move the slider to choose a shift"
+        : tooLow
+          ? "Too fast: it would have to fly too low"
+          : `Shift (${Math.round(shift.cost)} m/s${shift.cost > sat.fuel ? ", not enough" : ""}), flying at ${km(shift.via)} meanwhile`;
+  }
 
   // Launch plan
   $("launch").style.display = planning ? "" : "none";
@@ -1925,6 +2066,7 @@ function updateText() {
       ["Current requests", `${reached} of ${open.length} reached in time`],
       ["Station contact", `${passSummary(planPasses)} per day`],
       ["Running cost", `${dollars(SAT_UPKEEP)} per day`],
+      ["Propellant", `${TANK} m/s, for later changes of altitude or position`],
       ["Orbit period", formatDuration(periodOf(alt))],
       ["Crosses the equator", `${describeCrossing(planOrbit())}, if launched now`],
     ];

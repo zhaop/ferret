@@ -23,6 +23,25 @@
         <h2>Satellites</h2>
         <canvas id="planes"></canvas>
         <ul id="fleet-list"></ul>
+        <div id="maneuver">
+          <b id="maneuver-title"></b>
+          <label>
+            <span>New altitude <b id="new-alt-value"></b></span>
+            <input id="new-alt" type="range" min="0" max="1000" step="1" />
+          </label>
+          <table id="alt-info"></table>
+          <button id="alt-go" class="wide"></button>
+          <label>
+            <span>Shift along the orbit <b id="shift-deg-value"></b></span>
+            <input id="shift-deg" type="range" min="-180" max="180" step="5" value="0" />
+          </label>
+          <label>
+            <span>Take <b id="shift-days-value"></b></span>
+            <input id="shift-days" type="range" min="1" max="15" step="1" value="3" />
+          </label>
+          <button id="shift-go" class="wide"></button>
+          <button id="maneuver-close" class="wide">Close</button>
+        </div>
         <button id="plan-launch" class="wide">Plan a launch</button>
         <div id="launch">
           <div id="sensor">
@@ -109,6 +128,13 @@
           year at 450 km. From about 550 km up a satellite lasts 5 years. Each satellite costs
           $12k per day to operate, so one that no longer earns its keep can be deorbited from
           its card in the list.
+        </p>
+        <p>
+          <b>Changing an orbit.</b> Every satellite carries 300 m/s of propellant. Select one and
+          press Change orbit. A change of altitude happens at once and costs about half a metre
+          per second for each kilometre. A shift along the orbit costs less the longer you let it
+          take: the satellite flies a little lower to get ahead, or higher to fall back, and
+          returns when it is in place. The plane of an orbit cannot be changed.
         </p>
         <p>
           <b>Daylight.</b> Cameras need the sun at least 10° above the place they image; the
