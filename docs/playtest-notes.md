@@ -187,7 +187,7 @@ Pace and controls:
   "There's a little too much text all over the place to the point where I don't see the things I
   care about at once anymore." New contracts should be on the left where they can be seen.
 
-## Build 385a8f3 (regional markets, tooltips, cost preview)
+### Build `385a8f3`: tooltips, cost preview
 
 - Growing demand "is really a game changer". The regions themselves do not add much beyond
   flavor yet.
