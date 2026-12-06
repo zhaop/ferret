@@ -404,6 +404,12 @@ const coverage = (region: number | null, product: number) => {
 const subscriptionWorth = (region: number | null, product: number) =>
   (pointsOf(region).length * PRODUCTS[product].fee * DAY) / PRODUCTS[product].period;
 
+// What scanners have imaged, as strips along their tracks, for painting the map. A strip
+// outlives its satellite. Each point is [lon, lat, time, half width in degrees, sharp enough
+// for mapping (1 or 0)]; points taken before `sentTo` have reached the ground.
+type Stroke = { pts: number[][]; sentTo: number };
+const paint = new Map<string, Stroke>();
+
 const totalDemand = () => REGIONS.reduce((sum, r) => sum + r.demand, 0);
 
 function grow(region: number, amount: number) {
@@ -612,6 +618,12 @@ function endPass(sat: Sat) {
 
 function retire(sat: Sat) {
   sats.splice(sats.indexOf(sat), 1);
+  // Scenes still on board are lost with the satellite.
+  const stroke = paint.get(sat.name);
+  if (stroke) {
+    stroke.pts = stroke.pts.filter((q) => q[2] < stroke.sentTo);
+    stroke.sentTo = Infinity;
+  }
   retired.push({ ...sat, lived: simTime - sat.launchedAt });
   for (const r of requests) if (r.sat === sat) r.sat = null;
   if (selected === sat) selected = null;
@@ -817,8 +829,6 @@ function tick(dt: number) {
         sat.pass ??= { scenes: 0, pay: 0, lon: serving.lon, lat: serving.lat };
         sat.pass.scenes++;
         sat.pass.pay += pay;
-        // Each scene lights up its square as it lands.
-        if (pay > 0.05) effects.push({ lon: q.lon, lat: q.lat, text: "", color: "#5fe08a", start: performance.now() });
         if (sat.buffer.length === 0) endPass(sat);
       }
       if (stored.length > 0 && sat.downlinkTimer >= DOWNLINK_TIME) {
@@ -862,6 +872,19 @@ function tick(dt: number) {
     } else {
       sat.downlinkTimer = 0;
       endPass(sat);
+    }
+
+    if (sat.sensor === "scanner") {
+      // Leave paint where it is imaging: in daylight, sharp enough to sell, with room on board.
+      const stroke = paint.get(sat.name) ?? { pts: [], sentTo: simTime };
+      paint.set(sat.name, stroke);
+      stroke.sentTo = sat.buffer.length > 0 ? sat.buffer[0][1] : simTime;
+      const res = scanResolution(sat.altitude);
+      const lastAt = stroke.pts.length ? stroke.pts[stroke.pts.length - 1][2] : -Infinity;
+      if (simTime - lastAt >= 60 && res <= PRODUCTS[0].need && sat.buffer.length < SCAN_STORAGE && daylit(lon, lat, 0)) {
+        stroke.pts.push([lon, lat, simTime, swathAngle(sat.altitude) / DEG, res <= PRODUCTS[1].need ? 1 : 0]);
+      }
+      while (stroke.pts.length && simTime - stroke.pts[0][2] > PRODUCTS[stroke.pts[0][4]].period) stroke.pts.shift();
     }
 
     if (simTime - sat.launchedAt >= lifeOf(sat.altitude)) {
@@ -1144,6 +1167,99 @@ const RADAR_COLOR = "#7fe3ff";
 const GHOST_COLOR = "#ff6ad5";
 const TRACK_COLOR = "rgba(255, 200, 90, 0.8)";
 
+// ---------- Paint: land the scanners have imaged ----------
+// Drawn into two layers the size of a quarter-degree world map and laid over the map: mapping
+// underneath (fades over a week), monitoring and scenes still on board on top.
+
+const PAINT_W = 1440;
+const PAINT_H = 720;
+const PAINT_BOARD = "111, 182, 255";
+const PAINT_DAILY = "89, 224, 194";
+const PAINT_WEEKLY = "255, 200, 90";
+const paintLayers = [0, 1].map(() => {
+  const canvas = document.createElement("canvas");
+  canvas.width = PAINT_W;
+  canvas.height = PAINT_H;
+  return { canvas, g: canvas.getContext("2d")! };
+});
+let lastPaint = -Infinity;
+
+/** Land between the latitudes the subscriptions cover, as a stencil for the paint. */
+const landMask = (() => {
+  const canvas = document.createElement("canvas");
+  canvas.width = PAINT_W;
+  canvas.height = PAINT_H;
+  const g = canvas.getContext("2d")!;
+  g.beginPath();
+  for (const { rings } of LAND) {
+    for (const ring of rings) {
+      ring.forEach(([lon, lat], i) => {
+        const x = ((lon + 180) / 360) * PAINT_W;
+        const y = ((90 - lat) / 180) * PAINT_H;
+        if (i) g.lineTo(x, y);
+        else g.moveTo(x, y);
+      });
+      g.closePath();
+    }
+  }
+  g.fill("evenodd");
+  g.clearRect(0, 0, PAINT_W, ((90 - 72.5) / 180) * PAINT_H);
+  g.clearRect(0, ((90 + 55) / 180) * PAINT_H, PAINT_W, PAINT_H);
+  return canvas;
+})();
+
+function renderPaint() {
+  // Strips are grouped by age and width, so that each group is one stroke.
+  type Group = { age: number; width: number; color: string; path: Path2D };
+  const groups: Map<string, Group>[] = [new Map(), new Map()];
+  const add = (layer: number, key: string, age: number, width: number, color: string, a: number[], b: number[]) => {
+    let group = groups[layer].get(key);
+    if (!group) groups[layer].set(key, (group = { age, width, color, path: new Path2D() }));
+    group.path.moveTo(((a[0] + 180) / 360) * PAINT_W, ((90 - a[1]) / 180) * PAINT_H);
+    group.path.lineTo(((b[0] + 180) / 360) * PAINT_W, ((90 - b[1]) / 180) * PAINT_H);
+  };
+  const shade = (color: string, fresh: number) => `rgba(${color}, ${0.3 + 0.7 * fresh})`;
+  for (const stroke of paint.values()) {
+    for (let k = 1; k < stroke.pts.length; k++) {
+      const a = stroke.pts[k - 1];
+      const b = stroke.pts[k];
+      if (b[2] - a[2] > 200 || Math.abs(b[0] - a[0]) > 180) continue;
+      const width = Math.round(2 * b[3] * (PAINT_H / 180));
+      const age = simTime - b[2];
+      if (b[2] >= stroke.sentTo) {
+        add(1, `board ${width}`, -1, width, shade(PAINT_BOARD, 1), a, b);
+        continue;
+      }
+      if (age < DAY) {
+        const step = Math.floor((age / DAY) * 6);
+        add(1, `${step} ${width}`, step, width, shade(PAINT_DAILY, 1 - step / 6), a, b);
+      }
+      if (b[4] && age < 7 * DAY) {
+        const step = Math.floor(age / DAY);
+        add(0, `${step} ${width}`, step, width, shade(PAINT_WEEKLY, 1 - step / 7), a, b);
+      }
+    }
+  }
+  paintLayers.forEach(({ g }, layer) => {
+    g.globalCompositeOperation = "source-over";
+    g.clearRect(0, 0, PAINT_W, PAINT_H);
+    g.lineCap = "round";
+    g.lineJoin = "round";
+    // Oldest first: a newer strip replaces what is under it instead of adding to it.
+    for (const group of [...groups[layer].values()].sort((x, y) => y.age - x.age)) {
+      g.lineWidth = group.width;
+      g.globalCompositeOperation = "destination-out";
+      g.strokeStyle = "#000";
+      g.stroke(group.path);
+      g.globalCompositeOperation = "source-over";
+      g.strokeStyle = group.color;
+      g.stroke(group.path);
+    }
+    g.globalCompositeOperation = "destination-in";
+    g.drawImage(landMask, 0, 0);
+  });
+}
+
 function drawPlan() {
   const o = planOrbit();
   const period = periodOf(o.altitude);
@@ -1285,27 +1401,23 @@ function draw() {
     ctx.fill("evenodd");
   }
 
-  // Land points for the subscriptions: bright where the latest scene is fresh, fading over a
-  // day. Shown once there is a scanner, or while one is being planned.
-  if (sats.some((sat) => sat.sensor === "scanner") || (planning && plan.sensor === "scanner")) {
-    const onBoard = new Set(sats.flatMap((sat) => sat.buffer.map(([k]) => k)));
-    for (const [k, q] of POINTS.entries()) {
-      const [qx, qy] = px(q.lon, q.lat);
-      if (onBoard.has(k)) {
-        // Imaged, waiting on a satellite for a ground station.
-        ctx.strokeStyle = "#6fb6ff";
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(qx - 4.5, qy - 4.5, 9, 9);
-      }
-      // The fill is monitoring (fades over a day), the frame is mapping (fades over a week).
-      const fresh = PRODUCTS.map((product, i) => Math.max(0, 1 - (simTime - q.last[i]) / product.period));
-      ctx.fillStyle = fresh[0] > 0 ? `rgba(89, 224, 194, ${0.25 + 0.75 * fresh[0]})` : "rgba(140, 160, 185, 0.3)";
-      ctx.fillRect(qx - 2, qy - 2, 4, 4);
-      if (fresh[1] > 0) {
-        ctx.strokeStyle = `rgba(255, 200, 90, ${0.25 + 0.75 * fresh[1]})`;
-        ctx.lineWidth = 1;
-        ctx.strokeRect(qx - 3, qy - 3, 6, 6);
-      }
+  // Land that scanners have imaged.
+  if (paint.size > 0) {
+    if (performance.now() - lastPaint > 250) {
+      renderPaint();
+      lastPaint = performance.now();
+    }
+    ctx.globalAlpha = 0.5;
+    for (const layer of paintLayers) ctx.drawImage(layer.canvas, view.x, view.y, view.w, view.h);
+    ctx.globalAlpha = 1;
+    ctx.font = "11px system-ui, sans-serif";
+    let lx = view.x + 10;
+    for (const [color, label] of [[PAINT_BOARD, "imaged, still on board"], [PAINT_DAILY, "delivered, fresh for monitoring (fades over a day)"], [PAINT_WEEKLY, "fresh for mapping (fades over a week)"]]) {
+      ctx.fillStyle = `rgb(${color})`;
+      ctx.fillRect(lx, view.y + view.h - 17, 10, 10);
+      ctx.fillStyle = "#8a99ad";
+      ctx.fillText(label, lx + 15, view.y + view.h - 8);
+      lx += 26 + ctx.measureText(label).width;
     }
   }
 
@@ -1815,6 +1927,10 @@ function describeFlyover(r: Request, t: number | undefined) {
 
 const SENSOR_ORDER: Sensor[] = ["camera", "radar", "scanner"];
 
+/** The subscriptions a scanner at this altitude is sharp enough for, in words. */
+const servedBy = (alt: number) =>
+  PRODUCTS.filter((product) => scanResolution(alt) <= product.need).map((product) => product.name.toLowerCase()).join(" and ") || "nobody";
+
 function updateText() {
   const days = Math.floor(simTime / DAY);
   const rest = new Date((simTime % DAY) * 1000).toISOString().slice(11, 19);
@@ -1952,8 +2068,16 @@ function updateText() {
     setHTML(
       $("alt-info"),
       [
-        ["Sharpness", `${percent(sharpness(home))} to ${percent(sharpness(change.altitude))}`],
-        ["Camera reach", `${km(reachAngle(home) * RE)} to ${km(reachAngle(change.altitude) * RE)}`],
+        ...(sat.sensor === "scanner"
+          ? [
+              ["Resolution", `${scanResolution(home).toFixed(1)} m to ${scanResolution(change.altitude).toFixed(1)} m`],
+              ["Sells to", `${servedBy(home)} to ${servedBy(change.altitude)}`],
+              ["Strip imaged", `${km(2 * swathAngle(home) * RE)} to ${km(2 * swathAngle(change.altitude) * RE)} wide`],
+            ]
+          : [
+              ["Sharpness", `${percent(sharpness(home))} to ${percent(sharpness(change.altitude))}`],
+              ["Camera reach", `${km(reachAngle(home) * RE)} to ${km(reachAngle(change.altitude) * RE)}`],
+            ]),
         ["Lifetime", `${formatDuration(lifeOf(home))} to ${formatDuration(lifeOf(change.altitude))}`],
       ]
         .map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`)
@@ -2376,7 +2500,7 @@ function updateCompany() {
             `<tr class="sum"><td>All regions</td><td>${percent(coverage(null, k))}</td><td>${dollars(subscriptionWorth(null, k))}/d</td></tr></table>
             ${product.name} subscribers want all of a region's land imaged ${product.every} at ${product.need} m or better, by scanner satellites.
             A scene pays in full if this product's last scene of the place is ${product.period === DAY ? "a day" : "a week"} old or more, less if newer, and less the longer it waited on board.
-            On the map, ${k === 0 ? "the fill of a square" : "the frame around a square"} shows it.`,
+            On the map, land with a fresh scene for it is painted ${k === 0 ? "teal, fading over a day" : "yellow, fading over a week"}.`,
         ),
       ).join(""),
   );
@@ -2526,7 +2650,8 @@ function saveGame() {
   if (!SAVING || abandoned || $("gameover").classList.contains("on")) return;
   const data = {
     simTime, earthAngle, START, money, satCount, capex, history, lastSample, ledger, regionLedger,
-    plan, planSets, messages, points: POINTS.map((q) => q.last), nextSpawn, nextEvent, speed, planning,
+    plan, planSets, messages,
+    paint: [...paint].map(([name, stroke]) => [name, { sentTo: stroke.sentTo, pts: stroke.pts.map(([lon, lat, t, half, sharp]) => [Number(lon.toFixed(2)), Number(lat.toFixed(2)), Math.round(t), Number(half.toFixed(2)), sharp]) }]), points: POINTS.map((q) => q.last), nextSpawn, nextEvent, speed, planning,
     played: playedMs(),
     regions: REGIONS,
     retired: retired.map(({ sensor, name, altitude, inclination, lived, cost, stats }) => ({ sensor, name, altitude, inclination, lived, cost, stats })),
@@ -2563,6 +2688,8 @@ function loadGame() {
   fill(ledger, d.ledger);
   fill(regionLedger, d.regionLedger);
   for (const day of ledger) if (day) day.scans ??= 0;
+  paint.clear();
+  for (const [name, stroke] of d.paint ?? []) paint.set(name, { pts: stroke.pts, sentTo: stroke.sentTo ?? Infinity });
   // Earlier saves kept one time per point, for what is now monitoring.
   (d.points ?? []).forEach((last: number | null | (number | null)[], k: number) => {
     if (POINTS[k]) POINTS[k].last = PRODUCTS.map((_, i) => (Array.isArray(last) ? last[i] : i === 0 ? last : null) ?? -Infinity);

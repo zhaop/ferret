@@ -390,3 +390,7 @@ $1.07M per day.
 - The regional resolution requirement "feels a bit artificial": it should inform a choice and
   does not. "What am I meant to do with the information that Oceania cares less than Europe?
   I'm going to just aim for the finest level then."
+- Two products per region (build `5628449`): "the tiny squares are quite distracting in the
+  grand scheme of things". Wants scanners to paint continents as they pass, with the paint
+  changing color on delivery and as it goes stale. Contracts removed at the lead's request:
+  "they can come back in a different form in the future".
