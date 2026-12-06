@@ -176,7 +176,7 @@ function isLand(lon: number, lat: number) {
 
 // ---------- What an orbit is worth: the numbers shown before launch ----------
 
-const CAMERA_MAX_TILT = 30 * DEG; // how far to the side the camera can point
+const CAMERA_MAX_TILT = 45 * DEG; // how far to the side the camera can point
 const EDGE_PAY = 0.6; // share of the price paid for an image taken at the edge of reach
 const STORAGE = 4; // images per satellite
 const DOWNLINK_TIME = 120; // seconds of contact to send one image down
@@ -271,7 +271,7 @@ type Contract = {
 };
 
 // Thousands of dollars. For testing, `?money=5000` in the address sets the starting amount.
-let money = Number(new URLSearchParams(location.search).get("money") ?? 900);
+let money = Number(new URLSearchParams(location.search).get("money") ?? 1200);
 const sats: Sat[] = [];
 let satCount = 0;
 let selected: Sat | null = null;
@@ -338,7 +338,7 @@ const REGIONS: Region[] = (
   ] as [string, number, number][]
 ).map(([name, lon, lat]) => ({ name, lon, lat, demand: 1, delivered: 0, missed: 0, wait: 0, board: 0, earned: 0, list: 0, trend: 0, trendAt: 0 }));
 const DEMAND_MIN = 0.3;
-const DEMAND_MAX = 5;
+const DEMAND_MAX = 2;
 const totalDemand = () => REGIONS.reduce((sum, r) => sum + r.demand, 0);
 
 function grow(region: number, amount: number) {
@@ -380,8 +380,8 @@ const CITIES: [string, number, number, number][] = [
   ["Sydney", -33.9, 151.2, 7], ["Perth", -31.95, 115.9, 7], ["Auckland", -36.85, 174.8, 7],
 ];
 
-const MAX_REQUESTS = 3; // one-off requests open at a time
-const SPAWN_EVERY = 8 * 3600;
+const MAX_REQUESTS = 8; // one-off requests open at a time
+const SPAWN_EVERY = 3 * 3600;
 const requests: Request[] = [];
 type Kind = "gain" | "loss" | "info";
 const messages: { text: string; kind: Kind; t: number }[] = [];
@@ -410,7 +410,7 @@ function offerContract() {
   if (!found) return;
   const [city, lat, lon, region] = found;
   const wants: Sensor = Math.random() < RADAR_SHARE ? "radar" : "camera";
-  const price = Math.round(((40 + 5 * Math.floor(Math.random() * 9)) * (wants === "radar" ? RADAR_PRICE : 1)) / 5) * 5;
+  const price = Math.round(((50 + 5 * Math.floor(Math.random() * 9)) * (wants === "radar" ? RADAR_PRICE : 1)) / 5) * 5;
   contracts.push({
     wants,
     customer: CUSTOMERS[Math.floor(Math.random() * CUSTOMERS.length)],
@@ -811,7 +811,7 @@ function tick(dt: number) {
         region.board += simTime - r.capturedAt;
         region.earned += pay;
         region.list += r.payout;
-        grow(r.region, 0.06 * freshness(r));
+        grow(r.region, 0.025 * freshness(r));
         record("delivered", {
           name: r.name, wants: r.wants, event: r.event, contract: !!r.contract, sat: sat.name, pay, price: r.payout,
           waitHours: Number(((r.capturedAt - r.issuedAt) / 3600).toFixed(1)),
@@ -853,7 +853,7 @@ function tick(dt: number) {
         flash(r.lon, r.lat, `-${dollars(r.contract.penalty)}`, "#ff7a6b");
       } else {
         say(`Request for ${r.name} expired`, "loss");
-        if (sats.some((sat) => sat.sensor === r.wants)) grow(r.region, -0.04);
+        if (sats.some((sat) => sat.sensor === r.wants)) grow(r.region, -0.02);
       }
       REGIONS[r.region].missed++;
       removeRequest(r);
@@ -2324,12 +2324,14 @@ planesCanvas.addEventListener("pointerdown", () => {
 
 // ---------- Main loop ----------
 
+// For testing, `?speed=100000` in the address runs the game faster than the buttons allow.
+const TEST_SPEED = Number(new URLSearchParams(location.search).get("speed") ?? 0);
 let last = performance.now();
 let lastText = -Infinity;
 function frame(now: number) {
   const dt = Math.min((now - last) / 1000, 0.1);
   last = now;
-  if (!paused) simulate(dt * speed);
+  if (!paused) simulate(dt * (TEST_SPEED || speed));
   refreshForecasts(now);
   refreshContractForecasts(now);
   draw();

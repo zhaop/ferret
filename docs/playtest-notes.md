@@ -325,3 +325,13 @@ The reboost story was "one sample out of a distribution", so the lead reacted to
   on open requests: "launch time planning shouldn't depend on the tiny list of current
   requests". Not objected to: predicted average request-to-image time over all cities, weighted
   by demand, now versus with this launch.
+
+### Build `dff4291`: long-lived satellites, played
+
+- "About to ragequit." By day 17 with one satellite (1040 km, 100 degrees) there was $350k and
+  about $12k per day of profit, and nothing interesting to buy. Low demand, the fixed running
+  cost as a "regressive tax", and a fleet of one make the start especially hard. Contracts
+  mostly do not help, do not pay well enough, or are about radar.
+- "Deciding on a launch and then basically nothing (besides the occasional auto-accepted
+  contract) isn't much game." Wants the start paced better without making the later game too
+  fast.
