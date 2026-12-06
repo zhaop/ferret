@@ -22,6 +22,12 @@ type Orbit = {
 
 let earthAngle = Math.PI; // rad. The game starts at midnight in Greenwich, at the March equinox.
 let simTime = 0; // s
+{
+  // For testing, `?day=60` in the address starts the game that many days into the year.
+  const day = Number(new URLSearchParams(location.search).get("day") ?? 0);
+  simTime = day * DAY;
+  earthAngle += EARTH_RATE * simTime;
+}
 
 function meanMotion(alt: number) {
   const a = RE + alt;
@@ -1105,37 +1111,37 @@ function draw() {
   ctx.rect(view.x, view.y, view.w, view.h);
   ctx.clip();
 
-  // Where it is too dark to take an image.
+  // Where it is too dark to take an image: everything outside a circle around the point the
+  // sun is over. The circle is drawn as one outline, so its edge is a clean curve.
   {
     const [ra, dec] = sunDirection(0);
-    const sunLon = (ra - earthAngle) / DEG;
-    const limit = Math.sin(MIN_SUN);
-    // In each column of the map the lit part is one stretch of latitudes, found exactly.
+    const outline = circle((ra - earthAngle) / DEG, dec / DEG, Math.PI / 2 - MIN_SUN);
+    // Follow the outline without jumping at the map's edge.
+    const points: number[][] = [];
+    for (const [lon, lat] of outline) {
+      const before = points.length ? points[points.length - 1][0] : lon;
+      points.push([before + wrapLon(lon - before), lat]);
+    }
+    const first = points[0][0];
+    const last = points[points.length - 1][0];
+    if (Math.abs(last - first) > 180) {
+      // The lit area reaches around a pole: close the outline along the top or bottom edge.
+      const pole = dec > 0 ? 90 : -90;
+      points.push([last, pole], [first, pole]);
+    }
     ctx.fillStyle = "rgba(0, 0, 0, 0.42)";
     ctx.beginPath();
-    const cols = Math.ceil(view.w / 2);
-    const w = view.w / cols;
-    const yOf = (lat: number) => view.y + ((Math.PI / 2 - lat) / Math.PI) * view.h;
-    for (let i = 0; i < cols; i++) {
-      const a = Math.sin(dec);
-      const b = Math.cos(dec) * Math.cos((-180 + (i + 0.5) * (360 / cols) - sunLon) * DEG);
-      const r = Math.hypot(a, b);
-      const x = view.x + i * w;
-      let top = Math.PI / 2; // lit from `bottom` to `top`; equal when the column is all dark
-      let bottom = Math.PI / 2;
-      if (limit < r) {
-        const half = Math.acos(limit / r);
-        let mid = Math.atan2(a, b);
-        if (mid - half > Math.PI / 2) mid -= 2 * Math.PI;
-        if (mid + half < -Math.PI / 2) mid += 2 * Math.PI;
-        top = Math.min(Math.PI / 2, mid + half);
-        bottom = Math.max(-Math.PI / 2, mid - half);
-        if (top < bottom) top = bottom = Math.PI / 2;
-      }
-      if (top < Math.PI / 2) ctx.rect(x, view.y, w + 0.5, yOf(top) - view.y);
-      ctx.rect(x, yOf(bottom), w + 0.5, view.y + view.h - yOf(bottom));
+    ctx.rect(view.x, view.y, view.w, view.h);
+    for (const shift of [-720, -360, 0, 360, 720]) {
+      points.forEach(([lon, lat], k) => {
+        const x = view.x + ((lon + shift + 180) / 360) * view.w;
+        const y = view.y + ((90 - lat) / 180) * view.h;
+        if (k === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.closePath();
     }
-    ctx.fill();
+    ctx.fill("evenodd");
   }
 
   if (planning) drawPlan();
