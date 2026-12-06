@@ -2418,11 +2418,20 @@ function sparkline(values: (number | null)[], withZero = false) {
   return `<svg width="${W}" height="${H}">${zero}<polyline points="${points}" fill="none" stroke="#9fb0c8" stroke-width="1.2"/></svg>`;
 }
 
-/** The last ten complete days, as day numbers. */
-function recentDays() {
+// The small charts cover the last 30 complete days. Each point sums the 5 days up to it,
+// because single days mostly show the luck of where requests happened to come up.
+const TREND_DAYS = 30;
+const TREND_SMOOTH = 5;
+
+/** For each point of a small chart, the complete days it covers, as day numbers. */
+function trendWindows() {
   const today = Math.floor(simTime / DAY);
-  const first = Math.max(Math.ceil(START / DAY), today - RECENT_DAYS);
-  return Array.from({ length: Math.max(0, today - first) }, (_, k) => first + k);
+  const start = Math.ceil(START / DAY);
+  const first = Math.max(start, today - TREND_DAYS);
+  return Array.from({ length: Math.max(0, today - first) }, (_, k) => {
+    const d = first + k;
+    return Array.from({ length: Math.min(TREND_SMOOTH, d - start + 1) }, (_, j) => d - j);
+  });
 }
 
 /** From red for the worst region to green for the best. */
@@ -2433,13 +2442,13 @@ function updateCompany() {
   const days = Math.max(simTime - START, 3600) / DAY;
   const daily = { ...all };
   for (const key of Object.keys(daily) as (keyof Books)[]) daily[key] /= days;
-  const dayList = recentDays();
-  const trendNote = `The small charts show each of the last ${RECENT_DAYS} full days.`;
+  const windows = trendWindows();
+  const trendNote = `The small charts cover the last ${TREND_DAYS} days, each point averaged over ${TREND_SMOOTH} days.`;
 
   const moneyTip = (heads: string[], cols: Books[]) => {
     const row = (label: string, pick: (b: Books) => number, cls = "") =>
       `<tr class="${cls}"><td>${label}</td>${cols.map((b) => `<td>${signed(pick(b))}</td>`).join("")}
-        <td>${sparkline(dayList.map((d) => (ledger[d] ? pick(ledger[d]) : null)), true)}</td></tr>`;
+        <td>${sparkline(windows.map((w) => w.reduce((sum, d) => sum + (ledger[d] ? pick(ledger[d]) : 0), 0) / w.length), true)}</td></tr>`;
     return (
       `<table class="grid"><tr><td></td>${heads.map((h) => `<td>${h}</td>`).join("")}<td></td></tr>` +
       row("Image income", (b) => b.income) +
@@ -2480,13 +2489,17 @@ function updateCompany() {
       return `<tr class="${cls}"><td>${name}</td><td>${r.delivered}</td>${withMissed ? `<td>${r.missed}</td>` : ""}
         <td ${color}>${v === null ? "" : show(v)}</td><td>${sparkline(trend)}</td></tr>`;
     };
-    const trendOf = (pick: (day: Sums[]) => Sums) =>
-      dayList.map((d) => (regionLedger[d] ? measure(pick(regionLedger[d])) : null));
     const total = (day: Sums[]) => {
       const t = noSums();
       for (const r of day) for (const k of Object.keys(t) as (keyof Sums)[]) t[k] += r[k];
       return t;
     };
+    // Each point measures all deliveries of its days together, so busy days count for more.
+    const trendOf = (pick: (day: Sums[]) => Sums) =>
+      windows.map((w) => {
+        const t = total(w.filter((d) => regionLedger[d]).map((d) => pick(regionLedger[d])));
+        return t.delivered >= 3 ? measure(t) : null;
+      });
     return (
       `<table class="grid"><tr><td>Region</td><td>Delivered</td>${withMissed ? "<td>Missed</td>" : ""}<td>${head}</td><td></td></tr>` +
       REGIONS.map((r, k) => line(r.name, r, trendOf((day) => day[k]))).join("") +
