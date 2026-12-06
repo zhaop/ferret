@@ -105,3 +105,64 @@ clearly marked. This is for game design feedback; bugs and small tweaks are left
   number go up (albeit slowly)." The lines get crowded with three satellites.
 - Confusing: the "paid ... of list price" line (which image, or an average?) and the order of
   the request list.
+
+## 2026-12-06
+
+### Build `6b6c367`: contracts. A long playthrough to day 110, 13 satellites, 6 stations
+
+The lead's caveat: "I wouldn't index too hard on any of these. These are just notes from one
+playthrough of one version of one variant of the project where I tried to learn the properties
+of this particular minmaxing puzzle."
+
+Contracts:
+
+- No real choice: "I just take anything that is net positive and decline anything that is net
+  negative." Past the first week, never refused anything. By day 60 wanted auto-accept.
+- But each new offer gave "a small rush", "like a pleasant surprise, like, 'oh, extra money!'".
+  "It felt like my first deliberate experience of 'intermittent rewards', so more of a principle
+  I feel we can keep", even if this contract mechanic is not the one to keep.
+- Contracts fed a fantasy: "it almost feels like a story, where Kestrel Energy is a real thing
+  and for some reason they want to take images of Manila and I'm making a choice that actually
+  affects them; and I'm searching the map for places like 'Dhaka' to imagine these things."
+- "I'm humbled by how much I don't know about the limits of my ability to predict the effects of
+  certain mechanics on the player downstream."
+- "With the planned launch" on a contract does not make sense: a satellite outlives any one
+  contract, so a launch should not be decided on a single contract.
+
+What the lead was optimizing:
+
+- "What I'm really optimizing for, it seems, is 'profit over time'." Suggested a trace of money
+  over time with a prediction of future money that accounts for known rewards and costs, as in
+  Mars Horizon.
+- The "$ per day" and average figures "seemed important to me in the long run. I really used
+  those as signals for whether my fleet is doing a good job at things and if not, why; and then
+  decide how to further develop my imaging fleet". "That seems like part of the 'outer loop'",
+  especially for a simulation too intractable to predict mentally.
+- Wanted stats for defunct satellites: "I frantically look for sat lifetime revenue and stats
+  before they die", to learn the lifetime versus altitude trade.
+- Reasoning about orbits: demand seems fixed, so maximize list price by flying low, traded
+  against lifetime, launch price and reach. Settled on 660 km, 62° after exploratory early
+  launches. A satellite high up can cannibalize revenue from more lucrative ones. Added a 22°
+  satellite and a station near Kourou after equatorial contracts were being missed.
+- Around day 43 realized that satellites at one altitude keep their relative positions. Launched
+  a useless satellite that trailed another, then worked out a layout: two pairs, each pair
+  sharing an equator crossing time with ascending nodes 180° apart, the pairs half a period
+  apart. "Demand doesn't seem to come in fast enough to sustain more than 4."
+- Idea: a freshness bonus for how soon after the request an image is delivered, in place of time
+  on board, could make global coverage matter more.
+
+Stations:
+
+- Bought more than needed because balancing the pass graph "just feels nice", and because a
+  station has no ongoing cost or lifetime, so it "feels like a 'correct' investment".
+- Dislikes the doubling station price: "I find it economically implausible", "arbitrary
+  ungrounded exponential costs". Ongoing costs would make more sense.
+- The pass bar was rarely used, but showed passes going from bunched to spread out as stations
+  were added. Maybe it could help when placing a new station.
+
+Pace and controls:
+
+- Never used "Skip to next pass", and did not trust it to keep events that warping would give.
+- Never pauses; 1x serves as pause, 100x or 1000x to watch things move, 10000x "when I want
+  money to do the next thing".
+- Wanted hovering a contract to highlight its city, for the fantasy more than for information.
