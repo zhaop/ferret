@@ -86,7 +86,7 @@
         <h1>How it works</h1>
         <p>
           <b>Requests.</b> Cities ask for images. A satellite takes an image when the city comes
-          within its camera's reach (the small white circle), then sends it down the next time
+          within its camera's reach (the small white circle) in daylight, then sends it down the next time
           it passes a ground station. A request loses 1% of its value per hour from the moment
           it is made, so quick delivery pays more. Requests marked with a square belong to a
           contract, and the same square marks contract cities on the map.
@@ -105,6 +105,13 @@
           <b>Launching.</b> An orbit cannot be changed after launch. The purple band is the
           ground the planned orbit's camera reaches in a day; darkened latitudes are out of its
           reach. Lower orbits wear out sooner.
+        </p>
+        <p>
+          <b>Daylight.</b> Cameras need the sun at least 10° above the place they image; the
+          darkened part of the map is too dark. An orbit crosses the equator at two fixed local
+          times, twelve hours apart, and for most orbits these drift from day to day. Near 98°
+          inclination the drift stops: such an orbit sees every place at the same time of day
+          for its whole life, so the moment of launch decides whether that is noon or dusk.
         </p>
         <p>
           <b>Orbit planes.</b> The diagram shows each satellite by its inclination and by how

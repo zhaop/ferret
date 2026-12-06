@@ -251,3 +251,26 @@ Pace and controls:
 - Of rockets, satellite design, a second business and going beyond Earth orbit, the one the
   lead would be saddest to lose is going beyond Earth orbit.
 - A buy-or-own launch choice "lands a lot in economic simulation".
+
+### Reactions to sample scenarios (2026-12-06)
+
+The reboost story was "one sample out of a distribution", so the lead reacted to seven more.
+
+- Coverage for one customer in one region: not realistic. Constellations cover the globe.
+- Relays that cut delivery time for the whole fleet: "I really like this idea." It extends
+  imaging: you care about profit, and get it by doing more engineering and building more.
+  Needs balancing taken from reality.
+- A custom sensor in a special orbit: likes time of day becoming a factor ("who wants city
+  pictures at night?") and sun-synchronous orbits getting a purpose. Likes different sensors and
+  customers if their requirements differ in real ways.
+- A solar storm forcing triage: doubts the player could tell which contract to protect, and
+  whether real operators drop contracts at all.
+- A lunar probe: out of scope for now and "a different game", but wanted at some point.
+- A crewed station: scope. "Am I trying to reimagine the imaging game we have or build another
+  prototype?"
+- Fleet rules and factories: useful later. Lifetimes are unrealistically short, and replacing
+  satellites should not be the core loop. Imaging should be "a thing you can set up and it runs
+  well for a while so you can do other stuff", where the setup can take many forms and is never
+  solved all at once: coverage to tune, kinds of images, running costs for satellites, capacity
+  limits on stations and relays, deorbiting early, and a small propellant budget to shift a
+  satellite along its orbit.

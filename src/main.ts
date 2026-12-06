@@ -20,7 +20,7 @@ type Orbit = {
   node: number; // right ascension of the ascending node, rad
 };
 
-let earthAngle = 0; // rad
+let earthAngle = Math.PI; // rad. The game starts at midnight in Greenwich, at the March equinox.
 let simTime = 0; // s
 
 function meanMotion(alt: number) {
@@ -45,6 +45,35 @@ function groundPoint(o: Orbit, ahead: number): [number, number] {
   const lon = node + Math.atan2(Math.cos(inc) * Math.sin(u), Math.cos(u)) - theta;
   return [wrapLon(lon / DEG), lat / DEG];
 }
+
+const OBLIQUITY = 23.44 * DEG;
+const SUN_RATE = (2 * Math.PI) / (365.25 * DAY); // rad/s along the ecliptic
+const MIN_SUN = 10 * DEG; // the sun must be this high over a place for a camera to image it
+
+/** The sun's right ascension and declination, `ahead` seconds from now, in radians. */
+function sunDirection(ahead: number): [number, number] {
+  const l = SUN_RATE * (simTime + ahead);
+  return [
+    Math.atan2(Math.cos(OBLIQUITY) * Math.sin(l), Math.cos(l)),
+    Math.asin(Math.sin(OBLIQUITY) * Math.sin(l)),
+  ];
+}
+
+/** Whether a place has enough daylight to be imaged, `ahead` seconds from now. */
+function daylit(lon: number, lat: number, ahead: number) {
+  const [ra, dec] = sunDirection(ahead);
+  const sunLon = (ra - earthAngle - EARTH_RATE * ahead) / DEG;
+  return angleBetween(lon, lat, sunLon, dec / DEG) <= Math.PI / 2 - MIN_SUN;
+}
+
+/** Local solar time, in hours, where an orbit crosses the equator going north. */
+function crossingTime(o: Orbit) {
+  const h = 12 + (o.node - sunDirection(0)[0]) / DEG / 15;
+  return ((h % 24) + 24) % 24;
+}
+
+/** Minutes per day by which that local time moves. Zero for a sun-synchronous orbit. */
+const crossingDrift = (o: Orbit) => (((nodeRate(o.altitude, o.inclination) - SUN_RATE) * DAY) / DEG) * 4;
 
 function wrapLon(lon: number) {
   return ((((lon + 180) % 360) + 360) % 360) - 180;
@@ -425,7 +454,7 @@ function scanContracts(o: Orbit, life: number) {
     const [lon, lat] = groundPoint(o, t);
     contracts.forEach((c, i) => {
       if (Math.abs(lat - c.lat) * DEG > reach) return;
-      if (angleBetween(lon, lat, c.lon, c.lat) > reach) return;
+      if (angleBetween(lon, lat, c.lon, c.lat) > reach || !daylit(c.lon, c.lat, t)) return;
       const k = windows[i].findIndex(([a, b]) => t >= a && t <= b);
       if (k >= 0) result.get(c)!.add(c.issued + k);
     });
@@ -637,6 +666,7 @@ function tick(dt: number) {
       const prev = sat.lastDist.get(r);
       sat.lastDist.set(r, d);
       if (prev === undefined || prev > reach || d <= prev || stored.length >= STORAGE) continue;
+      if (!daylit(r.lon, r.lat, 0)) continue;
       r.sat = sat;
       r.capturedAt = simTime;
       r.sharp = sharpness(sat.altitude);
@@ -770,7 +800,7 @@ function flyovers(o: Orbit): Map<Request, number> {
     const [lon, lat] = groundPoint(o, t);
     for (const r of open) {
       if (result.has(r) || Math.abs(lat - r.lat) * DEG > reach) continue;
-      if (angleBetween(lon, lat, r.lon, r.lat) <= reach) result.set(r, t);
+      if (angleBetween(lon, lat, r.lon, r.lat) <= reach && daylit(r.lon, r.lat, t)) result.set(r, t);
     }
   }
   return result;
@@ -1075,6 +1105,32 @@ function draw() {
   ctx.rect(view.x, view.y, view.w, view.h);
   ctx.clip();
 
+  // Where it is too dark to take an image.
+  {
+    const [ra, dec] = sunDirection(0);
+    const sunLon = (ra - earthAngle) / DEG;
+    const limit = Math.sin(MIN_SUN);
+    ctx.fillStyle = "rgba(0, 0, 0, 0.42)";
+    const cols = 360;
+    const rows = 180;
+    const w = view.w / cols;
+    const h = view.h / rows;
+    for (let i = 0; i < cols; i++) {
+      const cosLon = Math.cos((-180 + (i + 0.5) * (360 / cols) - sunLon) * DEG);
+      let start = -1;
+      for (let j = 0; j <= rows; j++) {
+        const lat = (90 - (j + 0.5) * (180 / rows)) * DEG;
+        const dark =
+          j < rows && Math.sin(lat) * Math.sin(dec) + Math.cos(lat) * Math.cos(dec) * cosLon < limit;
+        if (dark && start < 0) start = j;
+        if (!dark && start >= 0) {
+          ctx.fillRect(view.x + i * w, view.y + start * h, w + 0.5, (j - start) * h);
+          start = -1;
+        }
+      }
+    }
+  }
+
   if (planning) drawPlan();
   for (const sat of sats) drawSat(sat);
 
@@ -1347,6 +1403,19 @@ document.addEventListener("pointerup", () => (document.activeElement as HTMLElem
 
 // ---------- Text ----------
 
+const clockTime = (hours: number) =>
+  `${String(Math.floor(hours)).padStart(2, "0")}:${String(Math.floor((hours % 1) * 60)).padStart(2, "0")}`;
+
+/** When an orbit crosses the equator, in local time, and how that moves from day to day. */
+function describeCrossing(o: Orbit) {
+  const drift = crossingDrift(o);
+  const north = crossingTime(o);
+  return (
+    `${clockTime(north)} and ${clockTime((north + 12) % 24)} local time, ` +
+    (Math.abs(drift) < 1 ? "the same every day" : `${Math.round(Math.abs(drift))} min ${drift < 0 ? "earlier" : "later"} each day`)
+  );
+}
+
 const km = (n: number) => `${Math.round(n).toLocaleString("en-US")} km`;
 const dollars = (k: number) =>
   Math.abs(k) >= 1000 ? `$${(k / 1000).toFixed(2)}M` : `$${Math.round(k)}k`;
@@ -1369,7 +1438,7 @@ function requestTip(r: Request) {
   const status = r.sat
     ? `Image is on ${r.sat.name}, waiting for a station`
     : !next
-      ? "No satellite reaches it in the next 2 days"
+      ? "No satellite reaches it in daylight in the next 2 days"
       : simTime + next.t > r.deadline
         ? `${next.sat.name} gets there too late`
         : `${next.sat.name} flies over in ${formatDuration(next.t)}`;
@@ -1623,6 +1692,7 @@ function updateText() {
       ["Current requests", `${reached} of ${open.length} reached in time`],
       ["Station contact", `${passSummary(planPasses)} per day`],
       ["Orbit period", formatDuration(periodOf(alt))],
+      ["Crosses the equator", `${describeCrossing(planOrbit())}, if launched now`],
     ];
     setHTML($("plan-info"), rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join(""));
     launchGo.disabled = money < cost;
@@ -1996,6 +2066,19 @@ function drawPlanes() {
     pg.fillText(`${inc}°`, 24, y(inc) + 3);
   }
 
+  // Planes that cross the equator at local noon and at midnight.
+  const noon = (((sunDirection(0)[0] - LAUNCH_LON * DEG - earthAngle) / (2 * Math.PI)) % 1 + 1) % 1;
+  pg.textAlign = "center";
+  for (const [share, label, color] of [[noon, "noon", "#ffd866"], [(noon + 0.5) % 1, "midnight", "#6f7f96"]] as const) {
+    pg.strokeStyle = color;
+    pg.fillStyle = color;
+    pg.beginPath();
+    pg.moveTo(x(share), y(hi) - 2);
+    pg.lineTo(x(share), y(lo) + 6);
+    pg.stroke();
+    pg.fillText(label, Math.min(Math.max(x(share), 44), PW - 22), 8);
+  }
+
   if (planning) {
     pg.strokeStyle = PLAN_COLOR;
     pg.setLineDash([3, 4]);
@@ -2033,11 +2116,14 @@ function planeTip() {
   const sat = dotUnderPointer()?.sat;
   if (!sat) {
     return `Across: how long until the launch site passes under each satellite's orbit plane.
-      A launch at that moment joins the plane.<br>Up: inclination.`;
+      A launch at that moment joins the plane.<br>Up: inclination.<br>
+      A plane on the noon line crosses the equator at local noon and midnight. Planes halfway
+      between the lines fly along the edge of night.`;
   }
   const drift = (nodeRate(sat.altitude, sat.inclination) * DAY) / DEG;
   return `<b>${sat.name}</b> ${km(sat.altitude)}, ${sat.inclination}°<br>
     Launch site is under its plane in ${formatDuration(planeWait(sat))}<br>
+    Crosses the equator at ${describeCrossing(sat)}<br>
     Its plane drifts ${Math.abs(drift).toFixed(1)}° ${drift < 0 ? "west" : "east"} per day`;
 }
 
