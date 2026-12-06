@@ -57,7 +57,7 @@
           <div id="sensor">
             <button data-sensor="camera" data-tip="Takes camera requests, and only of places in daylight.">Camera</button>
             <button data-sensor="radar" data-tip="Takes radar requests (shown in cyan), day and night. The satellite costs $250k more.">Radar</button>
-            <button data-sensor="scanner" data-tip="Images all land under it in a wide strip, in daylight, for regional subscriptions. Higher is wider but coarser. Takes no requests.">Scanner</button>
+            <button data-sensor="scanner" data-tip="Images all land under it in a wide strip, in daylight, for subscriptions: monitoring at 10 m or better, mapping at 3 m or better. Higher is wider but coarser. Takes no requests.">Scanner</button>
           </div>
           <label>
             <span>Altitude <b id="alt-value"></b></span>
@@ -170,15 +170,17 @@
           is in the dark.
         </p>
         <p>
-          <b>Subscriptions.</b> Every region has customers who pay for fresh imagery of all its
-          land, shown as a grid of squares once you plan or own a scanner. A scanner satellite
-          images everything under it in daylight, in a strip one and a half times as wide as
-          its altitude, at a resolution of 1 m per 100 km of altitude. Each region needs a
-          resolution (4, 7 or 12 m) and pays nothing for scenes coarser than that, and nothing
-          extra for sharper ones. A scene pays in full if its square was last imaged a day or
-          more before. A scanner holds 40 scenes and sends three per minute to a ground
-          station; when it is full it stops imaging. The Cover figure in the top bar lists what
-          each region needs and pays.
+          <b>Subscriptions.</b> Every region has two kinds of customer who pay for imagery of
+          all its land, shown as a grid of squares once you plan or own a scanner. Monitoring
+          customers take scenes of 10 m or better and want them daily. Mapping customers need
+          3 m or better and want them weekly. A scanner satellite images everything under it in
+          daylight, in a strip one and a half times as wide as its altitude, at a resolution of
+          1 m per 100 km of altitude: high scanners cover a lot coarsely, and only scanners at
+          300 km or lower are sharp enough for mapping. A scene pays each product in full if
+          that product's last scene of the square is a whole period old. A scanner holds 40
+          scenes and sends three per minute to a ground station; when it is full it stops
+          imaging. A square's fill shows monitoring, its frame mapping, and a blue outline a
+          scene still on board.
         </p>
         <p>
           <b>Orbit planes.</b> The diagram above the satellite list shows each satellite by its inclination and by how

@@ -874,3 +874,12 @@ h2 em {
 #topbar button {
   white-space: nowrap;
 }
+
+#stats {
+  gap: 10px;
+}
+
+/* The top bar is full: the game's name gives way to the figures. */
+#topbar > strong {
+  display: none;
+}

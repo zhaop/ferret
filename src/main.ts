@@ -399,14 +399,18 @@ const REGIONS: Region[] = (
 const DEMAND_MIN = 0.3;
 const DEMAND_MAX = 2;
 // ---------- Subscriptions ----------
-// Each region has customers who subscribe to fresh imagery of all its land, at a resolution
-// they need and no better. Land is a grid of points; a scene of a point pays for the news in
-// it: in full if the point was last imaged a day or more before, less if sooner, and less the
-// longer the scene waited on board.
+// Every region has two kinds of subscriber to imagery of all its land. Monitoring customers
+// (crops, forests) take coarse scenes and want them daily; mapping customers (cities, roads)
+// need sharp scenes and are content with weekly. Land is a grid of points. A scene of a point
+// pays each product it is sharp enough for, for the news in it: in full if the product's last
+// scene of that point is a whole period old, less if newer, and less the longer the scene
+// waited on board.
 
-const NEED = [7, 12, 4, 12, 7, 4, 7, 12]; // meters per pixel each region needs, in REGIONS order
-const POINT_FEE: Record<number, number> = { 4: 1.4, 7: 1.0, 12: 0.8 }; // $k per point per day
-type LandPoint = { lon: number; lat: number; region: number; last: number };
+const PRODUCTS = [
+  { name: "Monitoring", need: 10, period: DAY, every: "daily", fee: 0.8 },
+  { name: "Mapping", need: 3, period: 7 * DAY, every: "weekly", fee: 1.3 },
+]; // need in meters per pixel; fee in $k per point per period
+type LandPoint = { lon: number; lat: number; region: number; last: number[] }; // last scene, per product
 const POINTS: LandPoint[] = [];
 for (let lat = -52.5; lat <= 70; lat += 5) {
   const step = 5 / Math.cos(lat * DEG);
@@ -416,17 +420,18 @@ for (let lat = -52.5; lat <= 70; lat += 5) {
     REGIONS.forEach((r, i) => {
       if (angleBetween(lon, lat, r.lon, r.lat) < angleBetween(lon, lat, REGIONS[region].lon, REGIONS[region].lat)) region = i;
     });
-    POINTS.push({ lon, lat, region, last: -Infinity });
+    POINTS.push({ lon, lat, region, last: PRODUCTS.map(() => -Infinity) });
   }
 }
-const pointsOf = (region: number) => POINTS.filter((q) => q.region === region);
-/** Share of a region's land with a scene less than a day old. */
-const coverage = (region: number) => {
+const pointsOf = (region: number | null) => (region === null ? POINTS : POINTS.filter((q) => q.region === region));
+/** Share of a region's land (or of all land) with a scene of this product within its period. */
+const coverage = (region: number | null, product: number) => {
   const all = pointsOf(region);
-  return all.filter((q) => simTime - q.last < DAY).length / Math.max(1, all.length);
+  return all.filter((q) => simTime - q.last[product] < PRODUCTS[product].period).length / Math.max(1, all.length);
 };
-/** What a region's subscriptions pay per day when all of it is imaged daily. */
-const subscriptionWorth = (region: number) => pointsOf(region).length * POINT_FEE[NEED[region]];
+/** What a product pays per day in a region (or everywhere) when all land is imaged every period. */
+const subscriptionWorth = (region: number | null, product: number) =>
+  (pointsOf(region).length * PRODUCTS[product].fee * DAY) / PRODUCTS[product].period;
 
 const totalDemand = () => REGIONS.reduce((sum, r) => sum + r.demand, 0);
 
@@ -898,7 +903,7 @@ function tick(dt: number) {
       books: Object.fromEntries(Object.entries(ledger[Math.floor(simTime / DAY) - 1] ?? {}).map(([k, v]) => [k, Math.round(v)])),
       sats: sats.map((x) => ({ name: x.name, altitude: x.altitude, inclination: x.inclination, sensor: x.sensor, earning: Math.round(earning(x)) })),
       demand: REGIONS.map((r) => Number(r.demand.toFixed(2))),
-      coverage: REGIONS.map((_, i) => Number(coverage(i).toFixed(2))),
+      coverage: PRODUCTS.map((_, k) => REGIONS.map((_, i) => Number(coverage(i, k).toFixed(2)))),
       open: requests.length, offers: contracts.filter((c) => c.acceptedAt === null).length,
       contracts: contracts.filter((c) => c.acceptedAt !== null).length,
     });
@@ -967,7 +972,7 @@ function tick(dt: number) {
       const res = scanResolution(sat.altitude);
       for (let k = 0; k < POINTS.length && sat.buffer.length < SCAN_STORAGE; k++) {
         const q = POINTS[k];
-        if (Math.abs(q.lat - lat) * DEG > half || res > NEED[q.region]) continue;
+        if (Math.abs(q.lat - lat) * DEG > half || res > PRODUCTS[0].need) continue;
         if (simTime - (sat.scanned.get(k) ?? -Infinity) < 3000) continue;
         if (angleBetween(lon, lat, q.lon, q.lat) > half || !daylit(q.lon, q.lat, 0)) continue;
         sat.scanned.set(k, simTime);
@@ -990,11 +995,17 @@ function tick(dt: number) {
         sat.downlinkTimer -= SCAN_DOWNLINK;
         const [k, t] = sat.buffer.shift()!;
         const q = POINTS[k];
-        const fee = POINT_FEE[NEED[q.region]];
-        const news = Math.max(0, Math.min(1, (t - q.last) / DAY));
-        const late = Math.max(0, 1 - (simTime - t) / DAY);
-        const pay = fee * news * late;
-        q.last = Math.max(q.last, t);
+        const res = scanResolution(sat.shift ? sat.shift.backTo : sat.altitude);
+        let pay = 0;
+        let fee = 0;
+        PRODUCTS.forEach((product, i) => {
+          if (res > product.need) return;
+          const news = Math.max(0, Math.min(1, (t - q.last[i]) / product.period));
+          const late = Math.max(0, 1 - (simTime - t) / product.period);
+          pay += product.fee * news * late;
+          fee += product.fee;
+          q.last[i] = Math.max(q.last[i], t);
+        });
         money += pay;
         books().scans += pay;
         const st = sat.stats;
@@ -1493,7 +1504,6 @@ function draw() {
   // Land points for the subscriptions: bright where the latest scene is fresh, fading over a
   // day. Shown once there is a scanner, or while one is being planned.
   if (sats.some((sat) => sat.sensor === "scanner") || (planning && plan.sensor === "scanner")) {
-    const planRes = planning && plan.sensor === "scanner" ? scanResolution(plan.altitude) : 0;
     const onBoard = new Set(sats.flatMap((sat) => sat.buffer.map(([k]) => k)));
     for (const [k, q] of POINTS.entries()) {
       const [qx, qy] = px(q.lon, q.lat);
@@ -1501,18 +1511,17 @@ function draw() {
         // Imaged, waiting on a satellite for a ground station.
         ctx.strokeStyle = "#6fb6ff";
         ctx.lineWidth = 1.5;
-        ctx.strokeRect(qx - 3.5, qy - 3.5, 7, 7);
+        ctx.strokeRect(qx - 4.5, qy - 4.5, 9, 9);
       }
-      const fresh = Math.max(0, 1 - (simTime - q.last) / DAY);
-      if (planRes > NEED[q.region]) {
-        // Too coarse for this region at the planned altitude.
-        ctx.strokeStyle = "rgba(255, 122, 107, 0.5)";
-        ctx.lineWidth = 1;
-        ctx.strokeRect(qx - 1.5, qy - 1.5, 3, 3);
-        continue;
-      }
-      ctx.fillStyle = fresh > 0 ? `rgba(89, 224, 194, ${0.25 + 0.75 * fresh})` : "rgba(140, 160, 185, 0.3)";
+      // The fill is monitoring (fades over a day), the frame is mapping (fades over a week).
+      const fresh = PRODUCTS.map((product, i) => Math.max(0, 1 - (simTime - q.last[i]) / product.period));
+      ctx.fillStyle = fresh[0] > 0 ? `rgba(89, 224, 194, ${0.25 + 0.75 * fresh[0]})` : "rgba(140, 160, 185, 0.3)";
       ctx.fillRect(qx - 2, qy - 2, 4, 4);
+      if (fresh[1] > 0) {
+        ctx.strokeStyle = `rgba(255, 200, 90, ${0.25 + 0.75 * fresh[1]})`;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(qx - 3, qy - 3, 6, 6);
+      }
     }
   }
 
@@ -1675,9 +1684,9 @@ function draw() {
     ctx.globalAlpha = 1 - age;
     ctx.strokeStyle = e.color;
     ctx.fillStyle = e.color;
-    ctx.lineWidth = 3;
+    ctx.lineWidth = e.text ? 3 : 1.5;
     ctx.beginPath();
-    ctx.arc(ex, ey, 6 + 40 * age, 0, 2 * Math.PI);
+    ctx.arc(ex, ey, e.text ? 6 + 40 * age : 3 + 7 * age, 0, 2 * Math.PI);
     ctx.stroke();
     ctx.fillText(e.text, ex, ey - 14 - 24 * age);
   }
@@ -1970,7 +1979,7 @@ function regionTip(region: Region) {
     ${region.delivered} delivered, ${region.missed} missed<br>
     ${requests.filter((r) => r.region === i).length} open requests,
     ${contracts.filter((c) => c.region === i && c.acceptedAt !== null).length} contracts<br>
-    Subscriptions need ${NEED[i]} m or better and pay up to ${dollars(subscriptionWorth(i))} per day; ${percent(coverage(i))} of the land has a scene from the last day`;
+    ${PRODUCTS.map((product, k) => `${product.name}: ${percent(coverage(i, k))} covered ${product.every}, pays up to ${dollars(subscriptionWorth(i, k))} per day`).join("<br>")}`;
 }
 
 /** What a satellite earned per day over the last ten days, before its running cost. */
@@ -2298,7 +2307,7 @@ function updateText() {
       ...((plan.sensor === "scanner"
         ? [
             ["Sensor", "scanner, images all land under it in daylight for subscriptions"],
-            ["Resolution", `${scanResolution(alt).toFixed(1)} m, good enough for ${NEED.filter((need) => scanResolution(alt) <= need).length} of ${REGIONS.length} regions`],
+            ["Resolution", `${scanResolution(alt).toFixed(1)} m: ${PRODUCTS.filter((product) => scanResolution(alt) <= product.need).map((product) => `${product.name.toLowerCase()} (${product.need} m)`).join(" and ") || "too coarse for any subscription"}`],
             ["Strip imaged", `${km(2 * swathAngle(alt) * RE)} wide`],
             ["Storage", `${SCAN_STORAGE} scenes, sent down at ${60 / SCAN_DOWNLINK} per minute of contact`],
           ]
@@ -2684,16 +2693,18 @@ function updateCompany() {
         sum.list ? percent(sum.earned / sum.list) : "none",
         regionTip("Paid, of price", (r) => per(r.earned, r.list), percent, 1, factors, true),
       ) +
-      stat(
-        "Cover",
-        percent(POINTS.filter((q) => simTime - q.last < DAY).length / POINTS.length),
-        `<table class="grid"><tr><td>Region</td><td>Needs</td><td>Pays up to</td><td>Covered</td></tr>` +
-          REGIONS.map((r, i) => `<tr><td>${r.name}</td><td>${NEED[i]} m</td><td>${dollars(subscriptionWorth(i))}/d</td><td>${percent(coverage(i))}</td></tr>`).join("") +
-          `<tr class="sum"><td>All regions</td><td></td><td>${dollars(REGIONS.reduce((sum, _, i) => sum + subscriptionWorth(i), 0))}/d</td><td>${percent(POINTS.filter((q) => simTime - q.last < DAY).length / POINTS.length)}</td></tr></table>
-          Subscriptions pay for scenes of a region's land from scanner satellites, at the resolution the region needs or better.
-          A scene pays in full if its place was last imaged a day or more before, less if sooner, and less the longer it waited on board.
-          Covered is the share of land with a scene from the last day.`,
-      ),
+      PRODUCTS.map((product, k) =>
+        stat(
+          product.name === "Monitoring" ? "Monitor" : "Map",
+          percent(coverage(null, k)),
+          `<table class="grid"><tr><td>Region</td><td>Covered ${product.every}</td><td>Pays up to</td></tr>` +
+            REGIONS.map((r, i) => `<tr><td>${r.name}</td><td>${percent(coverage(i, k))}</td><td>${dollars(subscriptionWorth(i, k))}/d</td></tr>`).join("") +
+            `<tr class="sum"><td>All regions</td><td>${percent(coverage(null, k))}</td><td>${dollars(subscriptionWorth(null, k))}/d</td></tr></table>
+            ${product.name} subscribers want all of a region's land imaged ${product.every} at ${product.need} m or better, by scanner satellites.
+            A scene pays in full if this product's last scene of the place is ${product.period === DAY ? "a day" : "a week"} old or more, less if newer, and less the longer it waited on board.
+            On the map, ${k === 0 ? "the fill of a square" : "the frame around a square"} shows it.`,
+        ),
+      ).join(""),
   );
 }
 
@@ -2879,8 +2890,9 @@ function loadGame() {
   fill(ledger, d.ledger);
   fill(regionLedger, d.regionLedger);
   for (const day of ledger) if (day) day.scans ??= 0;
-  (d.points ?? []).forEach((last: number | null, k: number) => {
-    if (POINTS[k]) POINTS[k].last = last ?? -Infinity;
+  // Earlier saves kept one time per point, for what is now monitoring.
+  (d.points ?? []).forEach((last: number | null | (number | null)[], k: number) => {
+    if (POINTS[k]) POINTS[k].last = PRODUCTS.map((_, i) => (Array.isArray(last) ? last[i] : i === 0 ? last : null) ?? -Infinity);
   });
   fill(messages, d.messages);
   fill(retired, d.retired);
