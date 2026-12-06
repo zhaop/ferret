@@ -158,8 +158,21 @@ const sats: Sat[] = [];
 let satCount = 0;
 let selected: Sat | null = null;
 const stations = [{ lon: -3.7, lat: 40.4 }];
-const STATION_BASE_PRICE = 300;
-const stationPrice = () => STATION_BASE_PRICE * 2 ** (stations.length - 1);
+const STATION_PRICE = 400; // thousands of dollars to build
+const STATION_UPKEEP = 10; // thousands of dollars per day to run, each
+const stationPrice = () => STATION_PRICE;
+
+// Money over time, for the chart. `capex` is the total spent on launches and stations.
+let capex = 0;
+const history = [{ t: 0, money, capex }];
+let lastSample = 0;
+
+type Retired = { name: string; altitude: number; inclination: number; lived: number; cost: number; stats: Stats };
+const retired: Retired[] = [];
+
+let autoAccept = false;
+/** The place under the pointer in a list or card, ringed on the map. */
+let hovered: { lon: number; lat: number } | null = null;
 let placing = false;
 
 // The launch being planned.
@@ -266,6 +279,15 @@ function updateContracts() {
   }
 }
 
+/** What an offer nets at list price, given how many images the fleet is forecast to take. */
+const outcomeOf = (c: Contract) => c.fleetCan * c.price - (c.images - c.fleetCan) * c.penalty;
+
+function accept(c: Contract) {
+  c.acceptedAt = simTime;
+  say(`Accepted ${c.customer}: ${c.images} images of ${c.city}`);
+  flash(c.lon, c.lat, c.customer, "#fff");
+}
+
 /** The images of a contract still to be requested, as [start, end] seconds from now. */
 function windowsOf(c: Contract): [number, number][] {
   const base = c.acceptedAt ?? simTime;
@@ -303,6 +325,9 @@ function refreshContractForecasts() {
     c.fleetCan = fleetHits[i].filter(Boolean).length;
     c.planCan = planning ? fleetHits[i].filter((hit, k) => hit || planHits[i][k]).length : null;
   });
+  if (autoAccept) {
+    for (const c of contracts) if (c.acceptedAt === null && outcomeOf(c) > 0) accept(c);
+  }
 }
 let lastContractForecast = -Infinity;
 
@@ -352,6 +377,7 @@ function launch() {
   const cost = launchCost(plan.altitude, plan.inclination);
   if (money < cost) return;
   money -= cost;
+  capex += cost;
   const sat: Sat = {
     ...planOrbit(),
     name: `Sat ${++satCount}`,
@@ -376,6 +402,11 @@ function launch() {
 function tick(dt: number) {
   earthAngle += EARTH_RATE * dt;
   simTime += dt;
+  money -= (stations.length * STATION_UPKEEP * dt) / DAY;
+  if (simTime - lastSample >= DAY / 4) {
+    history.push({ t: simTime, money, capex });
+    lastSample = simTime;
+  }
 
   if (simTime >= nextSpawn) {
     if (requests.filter((r) => !r.contract).length < MAX_REQUESTS) spawnRequest();
@@ -443,6 +474,7 @@ function tick(dt: number) {
 
     if (simTime - sat.launchedAt >= lifeOf(sat.altitude)) {
       sats.splice(sats.indexOf(sat), 1);
+      retired.push({ ...sat, lived: simTime - sat.launchedAt });
       for (const r of requests) if (r.sat === sat) r.sat = null;
       if (selected === sat) selected = sats[sats.length - 1] ?? null;
       say(`${sat.name} reached the end of its life`);
@@ -819,6 +851,23 @@ function draw() {
     ctx.fill();
   }
 
+  if (hovered) {
+    const [hx, hy] = px(hovered.lon, hovered.lat);
+    ctx.strokeStyle = "#fff";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(hx, hy, 14, 0, 2 * Math.PI);
+    ctx.stroke();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.25)";
+    ctx.beginPath();
+    ctx.moveTo(view.x, hy);
+    ctx.lineTo(view.x + view.w, hy);
+    ctx.moveTo(hx, view.y);
+    ctx.lineTo(hx, view.y + view.h);
+    ctx.stroke();
+  }
+
   const nowMs = performance.now();
   ctx.font = "bold 14px system-ui, sans-serif";
   ctx.textAlign = "center";
@@ -888,7 +937,6 @@ const moneyEl = $("money");
 const planLaunch = $<HTMLButtonElement>("plan-launch");
 const launchGo = $<HTMLButtonElement>("launch-go");
 const launchCancel = $<HTMLButtonElement>("launch-cancel");
-const skipButton = $<HTMLButtonElement>("skip");
 const buyButton = $<HTMLButtonElement>("buy");
 const fleetList = $("fleet-list");
 
@@ -919,8 +967,7 @@ $("contract-cards").addEventListener("pointerdown", (e) => {
   const c = contracts[Number(button.dataset.i)];
   if (!c) return;
   if (button.dataset.act === "accept") {
-    c.acceptedAt = simTime;
-    say(`Accepted ${c.customer}: ${c.images} images of ${c.city}`);
+    accept(c);
   } else {
     contracts.splice(contracts.indexOf(c), 1);
   }
@@ -948,6 +995,7 @@ canvas.addEventListener("click", (e) => {
   const lat = 90 - ((e.clientY - view.y) / view.h) * 180;
   if (!placing || Math.abs(lon) > 180 || Math.abs(lat) > 90) return;
   money -= stationPrice();
+  capex += stationPrice();
   stations.push({ lon, lat });
   say("Built a ground station");
   flash(lon, lat, "Station built", CONTACT_COLOR);
@@ -955,11 +1003,15 @@ canvas.addEventListener("click", (e) => {
   lastForecast = -Infinity;
 });
 
-let nextContactIn: number | null = null;
-function skipToContact() {
-  if (nextContactIn) simulate(nextContactIn + PASS_STEP);
-}
-skipButton.onclick = skipToContact;
+$<HTMLInputElement>("auto-accept").onchange = (e) => {
+  autoAccept = (e.target as HTMLInputElement).checked;
+  lastContractForecast = -Infinity;
+};
+
+document.addEventListener("pointermove", (e) => {
+  const el = (e.target as HTMLElement).closest<HTMLElement>("[data-lon]");
+  hovered = el ? { lon: Number(el.dataset.lon), lat: Number(el.dataset.lat) } : null;
+});
 
 window.addEventListener("keydown", (e) => {
   if (e.code === "Space") {
@@ -968,7 +1020,6 @@ window.addEventListener("keydown", (e) => {
   }
   const n = Number(e.key);
   if (n >= 1 && n <= SPEEDS.length) setSpeed(SPEEDS[n - 1]);
-  if (e.key === "n") skipToContact();
   if (e.key === "Escape") {
     if (placing) setPlacing(false);
     else selected = null;
@@ -1038,7 +1089,7 @@ function updateText() {
             ? `<span class="plan"><em>Plan: ${describeFlyover(r, planForecast.get(r))}</em></span>`
             : "";
         const who = r.contract ? `<span><em>For ${r.contract.customer}</em></span>` : "";
-        return `<li class="${r.sat ? "taken" : ok ? "" : "miss"}">
+        return `<li data-lon="${r.lon}" data-lat="${r.lat}" class="${r.sat ? "taken" : ok ? "" : "miss"}">
           <span><b>${r.name}</b><b>${dollars(valueNow(r))}</b></span>${who}
           <span><em>${status}</em><em>due in ${formatDuration(r.deadline - simTime)}</em></span>${planLine}</li>`;
       })
@@ -1056,18 +1107,13 @@ function updateText() {
           .map((c, i) => {
             const every = c.interval === DAY ? "one a day" : "one every 2 days";
             const left = c.images - c.issued;
-            const planLine =
-              c.planCan === null
-                ? ""
-                : `<span class="plan">With the planned launch: ${c.planCan} of ${left}</span>`;
             if (c.acceptedAt === null) {
-              const outcome = c.fleetCan * c.price - (c.images - c.fleetCan) * c.penalty;
-              return `<div class="card offer">
+              const outcome = outcomeOf(c);
+              return `<div class="card offer" data-lon="${c.lon}" data-lat="${c.lat}">
                 <b>${c.customer}</b>
                 <span>${c.city}: ${c.images} images, ${every}</span>
                 <span>${dollars(c.price)} each, ${dollars(c.penalty)} penalty per miss</span>
                 <span class="${grade(c.fleetCan, left)}">Your fleet can take ${c.fleetCan} of ${left}</span>
-                ${planLine}
                 <span><em>As things stand: ${outcome >= 0 ? "+" : "-"}${dollars(Math.abs(outcome))} at list price</em></span>
                 <span><em>Offer ends in ${formatDuration(c.offeredUntil - simTime)}</em></span>
                 <div><button data-act="accept" data-i="${i}">Accept</button><button data-act="decline" data-i="${i}">Decline</button></div>
@@ -1075,12 +1121,11 @@ function updateText() {
             }
             const net = c.earned - c.missed * c.penalty;
             const open = requests.find((r) => r.contract === c);
-            return `<div class="card">
+            return `<div class="card" data-lon="${c.lon}" data-lat="${c.lat}">
               <b>${c.customer}</b>
               <span>${c.city}: ${c.delivered} delivered, ${c.missed} missed, ${c.images - c.delivered - c.missed} to go</span>
               <span>${net >= 0 ? "+" : "-"}${dollars(Math.abs(net))} so far</span>
               ${left > 0 ? `<span class="${grade(c.fleetCan, left)}">Your fleet can take ${c.fleetCan} of the ${left} still to come</span>` : ""}
-              ${left > 0 ? planLine : ""}
               <span><em>${open ? `Current image due in ${formatDuration(open.deadline - simTime)}` : "Waiting for the next image"}</em></span>
             </div>`;
           })
@@ -1113,6 +1158,24 @@ function updateText() {
             </li>`;
           })
           .join(""),
+  );
+
+  $("retired-box").style.display = retired.length ? "" : "none";
+  setHTML(
+    $("retired"),
+    `<tr><td>Satellite</td><td>Lived</td><td>Earned</td><td>Per day</td><td>Net</td><td>Of list</td></tr>` +
+      retired
+        .map((r) => {
+          const net = r.stats.earned - r.cost;
+          return `<tr><td>${r.name}<br>${km(r.altitude)}, ${r.inclination}°</td>
+            <td>${Math.round(r.lived / DAY)} d</td>
+            <td>${dollars(r.stats.earned)}</td>
+            <td>${dollars(r.stats.earned / (r.lived / DAY))}</td>
+            <td class="${net >= 0 ? "good" : "bad"}">${net >= 0 ? "+" : "-"}${dollars(Math.abs(net))}</td>
+            <td>${r.stats.list ? percent(r.stats.earned / r.stats.list) : "none"}</td></tr>`;
+        })
+        .reverse()
+        .join(""),
   );
 
   // Launch plan
@@ -1151,8 +1214,6 @@ function updateText() {
   // Ground stations, for the selected satellite
   const now = passes.length > 0 && passes[0][0] === 0;
   const next = passes.find(([start]) => start > 0);
-  nextContactIn = now ? null : (next?.[0] ?? null);
-  skipButton.disabled = nextContactIn === null;
   const contactEl = $("contact");
   contactEl.className = now ? "on" : "";
   contactEl.textContent = !selected
@@ -1179,11 +1240,106 @@ function updateText() {
   buyButton.disabled = money < stationPrice();
   buyButton.textContent = placing
     ? "Click the map to place it (Esc cancels)"
-    : `Buy a ground station (${dollars(stationPrice())})`;
+    : `Build a ground station (${dollars(stationPrice())})`;
   buyButton.classList.toggle("active", placing);
 
   const broke = sats.length === 0 && money < launchCost(ALT_MIN, 0);
   $("gameover").classList.toggle("on", broke);
+}
+
+// ---------- Money chart ----------
+
+const chart = $<HTMLCanvasElement>("chart");
+const cg = chart.getContext("2d")!;
+const CW = 330;
+const CH = 112;
+{
+  const dpr = window.devicePixelRatio || 1;
+  chart.width = CW * dpr;
+  chart.height = CH * dpr;
+  chart.style.width = `${CW}px`;
+  chart.style.height = `${CH}px`;
+  cg.scale(dpr, dpr);
+}
+
+/** Thousands of dollars per day over the last five days, leaving out launches and building. */
+function operatingRate() {
+  const past = [...history].reverse().find((h) => simTime - h.t >= 5 * DAY) ?? history[0];
+  const span = simTime - past.t;
+  return span > 0 ? ((money + capex - past.money - past.capex) / span) * DAY : 0;
+}
+
+function drawChart() {
+  const t0 = Math.max(0, simTime - 30 * DAY);
+  const t1 = simTime + 10 * DAY;
+  const past = history.filter((h) => h.t >= t0).map((h) => [h.t, h.money]);
+  past.push([simTime, money]);
+
+  // The next ten days if nothing changes: each satellite's income stops when it wears out.
+  const ends = sats
+    .map((s) => ({
+      t: s.launchedAt + lifeOf(s.altitude),
+      rate: s.stats.earned / Math.max((simTime - s.launchedAt) / DAY, 0.5),
+    }))
+    .filter((e) => e.t < t1)
+    .sort((a, b) => a.t - b.t);
+  const future = [[simTime, money]];
+  let rate = operatingRate();
+  let t = simTime;
+  let m = money;
+  for (const e of ends) {
+    m += (rate * (e.t - t)) / DAY;
+    t = e.t;
+    future.push([t, m]);
+    rate = Math.max(rate - e.rate, -stations.length * STATION_UPKEEP);
+  }
+  future.push([t1, m + (rate * (t1 - t)) / DAY]);
+
+  const values = [...past, ...future].map((p) => p[1]);
+  const lo = Math.min(0, ...values);
+  const hi = Math.max(100, ...values);
+  const x = (time: number) => ((time - t0) / (t1 - t0)) * CW;
+  const y = (v: number) => CH - 14 - ((v - lo) / (hi - lo)) * (CH - 28);
+  const line = (points: number[][]) => {
+    cg.beginPath();
+    points.forEach(([pt, pv], i) => (i ? cg.lineTo(x(pt), y(pv)) : cg.moveTo(x(pt), y(pv))));
+    cg.stroke();
+  };
+
+  cg.clearRect(0, 0, CW, CH);
+  cg.lineWidth = 1;
+  cg.strokeStyle = "#2a3547";
+  line([[t0, 0], [t1, 0]]);
+  line([[simTime, lo], [simTime, hi]]);
+  cg.strokeStyle = "#ff7a6b";
+  for (const e of ends) {
+    cg.beginPath();
+    cg.moveTo(x(e.t), CH - 14);
+    cg.lineTo(x(e.t), CH - 4);
+    cg.stroke();
+  }
+  cg.lineWidth = 1.5;
+  cg.strokeStyle = "#5fe08a";
+  line(past);
+  cg.setLineDash([4, 4]);
+  line(future);
+  cg.setLineDash([]);
+
+  cg.font = "10px system-ui, sans-serif";
+  cg.fillStyle = "#8a99ad";
+  cg.fillText(dollars(hi), 2, 10);
+  cg.fillText(`day ${Math.floor(t0 / DAY) + 1}`, 2, CH - 2);
+  cg.textAlign = "right";
+  cg.fillText(`day ${Math.floor(t1 / DAY) + 1}`, CW - 2, CH - 2);
+  cg.fillText(dollars(future[future.length - 1][1]), CW - 2, 10);
+  cg.textAlign = "center";
+  cg.fillText("now", x(simTime), CH - 2);
+  cg.textAlign = "start";
+
+  const r = operatingRate();
+  $("chart-caption").textContent =
+    `Last 5 days: ${r >= 0 ? "+" : "-"}${dollars(Math.abs(r))} per day before launches and building. ` +
+    `Dashed: the next 10 days if nothing changes. Red marks: a satellite wears out.`;
 }
 
 // ---------- Main loop ----------
@@ -1203,6 +1359,7 @@ function frame(now: number) {
   }
   passes = selected ? upcomingPasses(selected) : [];
   draw();
+  drawChart();
   updateText();
   requestAnimationFrame(frame);
 }

@@ -56,15 +56,31 @@
         <p id="contact"></p>
         <div id="timeline"></div>
         <p class="hint" id="pass-summary"></p>
-        <button id="skip" class="wide">Skip to next pass (N)</button>
         <button id="buy" class="wide"></button>
-        <p class="hint">Space pauses. Keys 1 to 5 set the time warp.</p>
+        <p class="hint">
+          Each station costs $10k per day to run. Space pauses. Keys 1 to 5 set the time warp.
+        </p>
+      </section>
+
+      <section id="retired-box">
+        <h2>Retired satellites</h2>
+        <table id="retired"></table>
       </section>
     </div>
 
     <div id="contracts">
-      <h2>Contracts</h2>
-      <div id="contract-cards"></div>
+      <div id="money-box">
+        <h2>Money</h2>
+        <canvas id="chart"></canvas>
+        <p class="hint" id="chart-caption"></p>
+      </div>
+      <div id="contract-box">
+        <h2>
+          Contracts
+          <label><input type="checkbox" id="auto-accept" /> Accept automatically when the forecast outcome is positive</label>
+        </h2>
+        <div id="contract-cards"></div>
+      </div>
     </div>
 
     <div id="gameover">

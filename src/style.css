@@ -356,3 +356,57 @@ li em {
 .card .plan {
   color: #c9a0ff;
 }
+
+#contracts {
+  display: flex;
+  gap: 16px;
+  height: 200px;
+}
+
+#money-box {
+  flex: 0 0 330px;
+}
+
+#money-box .hint {
+  margin-top: 4px;
+  font-size: 11px;
+}
+
+#contract-box {
+  flex: 1;
+  min-width: 0;
+}
+
+#contract-box h2 label {
+  margin-left: 12px;
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: normal;
+  font-size: 12px;
+}
+
+#contract-cards {
+  height: 168px;
+}
+
+#retired {
+  font-size: 11px;
+}
+
+#retired td {
+  padding: 3px 2px;
+  text-align: right;
+  border-top: 1px solid #1c2433;
+}
+
+#retired td:first-child {
+  text-align: left;
+}
+
+#retired td.good {
+  color: #5fe08a;
+}
+
+#retired td.bad {
+  color: #ff7a6b;
+}
