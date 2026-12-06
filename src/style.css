@@ -443,7 +443,9 @@ li em {
 }
 
 .bar i.add {
-  background: #7fe3ff;
+  background: #ff6ad5;
+  top: -2px;
+  bottom: -2px;
 }
 
 /* ---------- Declutter pass ---------- */

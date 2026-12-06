@@ -119,6 +119,10 @@ type Sat = Orbit & {
   trail: number[][];
   lastTrail: number;
   stats: Stats;
+  // Forecasts, refreshed one satellite at a time to keep frames short.
+  fly: Map<Request, number>; // sim time its camera next reaches each open request
+  takes: Map<Contract, Set<number>>; // which images of each contract it can take in time
+  bar: PassBar;
 };
 type Request = {
   name: string;
@@ -155,6 +159,7 @@ type Contract = {
   fleetCan: number; // images still to come that the fleet is forecast to take
   hits: boolean[]; // the same forecast, one entry per image still to come
   planCan: number | null; // the same with the planned launch added
+  checkedAt: number; // real time by which every satellite has looked at it
 };
 
 // Thousands of dollars. For testing, `?money=5000` in the address sets the starting amount.
@@ -203,14 +208,14 @@ type Region = {
 };
 const REGIONS: Region[] = (
   [
-    ["North America", -62, 33],
-    ["South America", -100, -25],
-    ["Europe", -28, 48],
-    ["Africa", -8, -14],
-    ["South and West Asia", 62, 6],
-    ["East Asia", 152, 27],
-    ["Southeast Asia", 86, -10],
-    ["Oceania", 163, -18],
+    ["North America", -100, 47],
+    ["South America", -58, -13],
+    ["Europe", 18, 47],
+    ["Africa", 21, 12],
+    ["South and West Asia", 62, 30],
+    ["East Asia", 112, 38],
+    ["Southeast Asia", 112, 5],
+    ["Oceania", 134, -25],
   ] as [string, number, number][]
 ).map(([name, lon, lat]) => ({ name, lon, lat, demand: 1, delivered: 0, missed: 0, trend: 0, trendAt: 0 }));
 const DEMAND_MIN = 0.3;
@@ -303,6 +308,7 @@ function offerContract() {
     missed: 0,
     earned: 0,
     fleetCan: 0,
+    checkedAt: performance.now() + 2200,
     hits: [],
     planCan: null,
   });
@@ -366,36 +372,63 @@ function windowsOf(c: Contract): [number, number][] {
   return windows;
 }
 
-/** For each contract, count the coming images some satellite can take in time. */
-function refreshContractForecasts() {
+/** The images of each contract, by number, that this orbit's camera can take in time. */
+function scanContracts(o: Orbit, life: number) {
   const windows = contracts.map(windowsOf);
-  const horizon = Math.max(0, ...windows.flat().map((w) => w[1]));
-  const fleetHits = windows.map((ws) => ws.map(() => false));
-  const planHits = windows.map((ws) => ws.map(() => false));
-  const scan = (o: Orbit, life: number, hits: boolean[][]) => {
-    const reach = reachAngle(o.altitude);
-    for (let t = gridStart(); t <= Math.min(horizon, life); t += FORECAST_STEP) {
-      const [lon, lat] = groundPoint(o, t);
-      contracts.forEach((c, i) => {
-        if (Math.abs(lat - c.lat) * DEG > reach) return;
-        if (angleBetween(lon, lat, c.lon, c.lat) > reach) return;
-        const k = windows[i].findIndex(([a, b]) => t >= a && t <= b);
-        if (k >= 0) hits[i][k] = true;
-      });
+  const horizon = Math.min(life, Math.max(0, ...windows.flat().map((w) => w[1])));
+  const result = new Map<Contract, Set<number>>(contracts.map((c) => [c, new Set()]));
+  const reach = reachAngle(o.altitude);
+  for (let t = gridStart(); t <= horizon; t += FORECAST_STEP) {
+    const [lon, lat] = groundPoint(o, t);
+    contracts.forEach((c, i) => {
+      if (Math.abs(lat - c.lat) * DEG > reach) return;
+      if (angleBetween(lon, lat, c.lon, c.lat) > reach) return;
+      const k = windows[i].findIndex(([a, b]) => t >= a && t <= b);
+      if (k >= 0) result.get(c)!.add(c.issued + k);
+    });
+  }
+  return result;
+}
+
+const lifeLeft = (sat: Sat) => lifeOf(sat.altitude) - (simTime - sat.launchedAt);
+let planTakes = new Map<Contract, Set<number>>();
+let lastContractForecast = -Infinity;
+let lastSatScan = -Infinity;
+let scanTurn = 0;
+
+/** For each contract, count the coming images some satellite can take in time. */
+function refreshContractForecasts(now: number) {
+  let changed = false;
+  if (sats.length > 0 && now - lastSatScan >= 2000 / sats.length) {
+    scanTurn = (scanTurn + 1) % sats.length;
+    const sat = sats[scanTurn];
+    sat.takes = scanContracts(sat, lifeLeft(sat));
+    lastSatScan = now;
+    changed = true;
+  }
+  if (now - lastContractForecast > 2000) {
+    if (planning) planTakes = scanContracts(planOrbit(), lifeOf(plan.altitude));
+    lastContractForecast = now;
+    changed = true;
+  }
+  if (!changed) return;
+  for (const c of contracts) {
+    const hits: boolean[] = [];
+    const withPlan: boolean[] = [];
+    for (let k = c.issued; k < c.images; k++) {
+      hits.push(sats.some((sat) => sat.takes.get(c)?.has(k)));
+      withPlan.push(hits[hits.length - 1] || !!planTakes.get(c)?.has(k));
     }
-  };
-  for (const sat of sats) scan(sat, lifeOf(sat.altitude) - (simTime - sat.launchedAt), fleetHits);
-  if (planning) scan(planOrbit(), lifeOf(plan.altitude), planHits);
-  contracts.forEach((c, i) => {
-    c.fleetCan = fleetHits[i].filter(Boolean).length;
-    c.hits = fleetHits[i];
-    c.planCan = planning ? fleetHits[i].filter((hit, k) => hit || planHits[i][k]).length : null;
-  });
+    c.hits = hits;
+    c.fleetCan = hits.filter(Boolean).length;
+    c.planCan = planning ? withPlan.filter(Boolean).length : null;
+  }
   if (autoAccept) {
-    for (const c of contracts) if (c.acceptedAt === null && c.fleetCan >= c.images) accept(c);
+    for (const c of contracts) {
+      if (c.acceptedAt === null && now >= c.checkedAt && c.fleetCan >= c.images) accept(c);
+    }
   }
 }
-let lastContractForecast = -Infinity;
 
 /** Add a line to the event log: money in, money or capability lost, or a decision taken. */
 function say(text: string, kind: Kind = "info") {
@@ -459,7 +492,12 @@ function launch() {
     trail: [],
     lastTrail: -Infinity,
     stats: { images: 0, earned: 0, list: 0, sharp: 0, angle: 0, fresh: 0 },
+    fly: new Map(),
+    takes: new Map(),
+    bar: { sat: null!, now: [], added: [] },
   };
+  sat.takes = scanContracts(sat, lifeOf(sat.altitude));
+  refreshSat(sat);
   sats.push(sat);
   selected = sat;
   planning = false;
@@ -629,7 +667,8 @@ function flyovers(o: Orbit): Map<Request, number> {
   for (let t = gridStart(); t <= FORECAST_SPAN && result.size < open.length; t += FORECAST_STEP) {
     const [lon, lat] = groundPoint(o, t);
     for (const r of open) {
-      if (!result.has(r) && angleBetween(lon, lat, r.lon, r.lat) <= reach) result.set(r, t);
+      if (result.has(r) || Math.abs(lat - r.lat) * DEG > reach) continue;
+      if (angleBetween(lon, lat, r.lon, r.lat) <= reach) result.set(r, t);
     }
   }
   return result;
@@ -642,34 +681,49 @@ let planPasses: [number, number][] = [];
 let passes: [number, number][] = [];
 let lastForecast = -Infinity;
 
-function refreshForecasts() {
+let lastSatForecast = -Infinity;
+let forecastTurn = 0;
+
+function refreshSat(sat: Sat) {
+  sat.fly = new Map([...flyovers(sat)].map(([r, t]) => [r, simTime + t]));
+  const g = ghost;
+  const va = viewAngle(sat.altitude);
+  const seen = (lon: number, lat: number) =>
+    stations.some((st) => angleBetween(lon, lat, st.lon, st.lat) <= va);
+  sat.bar = {
+    sat,
+    now: windowsWhere(sat, seen),
+    added: g
+      ? windowsWhere(sat, (lon, lat) => angleBetween(lon, lat, g.lon, g.lat) <= va && !seen(lon, lat))
+      : [],
+  };
+}
+
+function refreshForecasts(now: number) {
+  // One satellite at a time, each about five times a second.
+  if (sats.length > 0 && now - lastSatForecast >= 200 / sats.length) {
+    forecastTurn = (forecastTurn + 1) % sats.length;
+    refreshSat(sats[forecastTurn]);
+    lastSatForecast = now;
+  }
   fleetForecast = new Map();
   for (const sat of sats) {
-    for (const [r, t] of flyovers(sat)) {
+    for (const [r, at] of sat.fly) {
+      if (at < simTime - 300) continue;
+      const t = Math.max(0, at - simTime);
       const best = fleetForecast.get(r);
       if (!best || t < best.t) fleetForecast.set(r, { t, sat });
     }
   }
-  if (planning) {
-    planForecast = flyovers(planOrbit());
-    planPasses = upcomingPasses(planOrbit());
+  bars = sats.map((sat) => sat.bar);
+  if (now - lastForecast > 200) {
+    if (planning) {
+      planForecast = flyovers(planOrbit());
+      planPasses = upcomingPasses(planOrbit());
+    }
+    passes = selected ? upcomingPasses(selected) : [];
+    lastForecast = now;
   }
-  const g = ghost;
-  bars = sats.map((sat) => {
-    const va = viewAngle(sat.altitude);
-    const seen = (lon: number, lat: number) =>
-      stations.some((st) => angleBetween(lon, lat, st.lon, st.lat) <= va);
-    return {
-      sat,
-      now: windowsWhere(sat, seen),
-      added: g
-        ? windowsWhere(
-            sat,
-            (lon, lat) => angleBetween(lon, lat, g.lon, g.lat) <= va && !seen(lon, lat),
-          )
-        : [],
-    };
-  });
 }
 
 /** Stretches of the next 24 hours where the sub-satellite point passes a test, to the minute. */
@@ -808,7 +862,7 @@ function flash(lon: number, lat: number, text: string, color: string) {
 
 const CONTACT_COLOR = "#5fe08a";
 const PLAN_COLOR = "#c9a0ff";
-const GHOST_COLOR = "#7fe3ff";
+const GHOST_COLOR = "#ff6ad5";
 const TRACK_COLOR = "rgba(255, 200, 90, 0.8)";
 
 function drawPlan() {
@@ -854,7 +908,7 @@ function drawSat(sat: Sat) {
 
   ctx.lineWidth = 1.5;
   ctx.strokeStyle = "rgba(255, 200, 90, 0.25)";
-  strokeLine(sat.trail);
+  strokeLine(isSel ? sat.trail : sat.trail.slice(-120));
   ctx.strokeStyle = isSel ? TRACK_COLOR : "rgba(255, 200, 90, 0.35)";
   const ahead = (isSel ? 3 : 0.25) * period;
   strokeLine(track(sat, 0, ahead, period / 240));
@@ -1354,11 +1408,15 @@ function updateText() {
       : offers
           .map(({ c, i }) => {
             const outcome = outcomeOf(c);
+            const forecast =
+              performance.now() < c.checkedAt
+                ? `<span><em>Checking your fleet...</em></span>`
+                : `<span class="${grade(c.fleetCan, c.images)}">Can take ${c.fleetCan} of ${c.images}, expect ${outcome >= 0 ? "+" : "-"}${dollars(Math.abs(outcome))}</span>`;
             return `<div class="card offer" data-c="${i}" data-lon="${c.lon}" data-lat="${c.lat}">
               <b>□ ${c.customer}</b>
               <span>${c.city}, ${c.images} images, ${c.interval === DAY ? "daily" : "every 2 days"}</span>
               <span>${dollars(c.price)} each, ${dollars(c.penalty)} per miss</span>
-              <span class="${grade(c.fleetCan, c.images)}">Can take ${c.fleetCan} of ${c.images}, expect ${outcome >= 0 ? "+" : "-"}${dollars(Math.abs(outcome))}</span>
+              ${forecast}
               <span><em>${formatDuration(c.offeredUntil - simTime)} to decide</em></span>
               <div><button data-act="accept" data-i="${i}">Accept</button><button data-act="decline" data-i="${i}">Decline</button></div>
             </div>`;
@@ -1667,22 +1725,20 @@ function drawChart() {
 // ---------- Main loop ----------
 
 let last = performance.now();
+let lastText = -Infinity;
 function frame(now: number) {
   const dt = Math.min((now - last) / 1000, 0.1);
   last = now;
   if (!paused) simulate(dt * speed);
-  if (now - lastForecast > 200) {
-    refreshForecasts();
-    lastForecast = now;
-  }
-  if (now - lastContractForecast > 2000) {
-    refreshContractForecasts();
-    lastContractForecast = now;
-  }
-  passes = selected ? upcomingPasses(selected) : [];
+  refreshForecasts(now);
+  refreshContractForecasts(now);
   draw();
-  drawChart();
-  updateText();
+  // The page's text changes all the time at high warp; ten times a second is plenty.
+  if (now - lastText > 100) {
+    drawChart();
+    updateText();
+    lastText = now;
+  }
   updateTip();
   requestAnimationFrame(frame);
 }
