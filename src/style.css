@@ -410,3 +410,38 @@ li em {
 #retired td.bad {
   color: #ff7a6b;
 }
+
+#pass-bars li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 3px;
+}
+
+#pass-bars em {
+  flex: 0 0 42px;
+}
+
+#pass-bars li.sel em {
+  color: #fff;
+}
+
+.bar {
+  position: relative;
+  flex: 1;
+  height: 8px;
+  background: #141b28;
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.bar i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: #5fe08a;
+}
+
+.bar i.add {
+  background: #7fe3ff;
+}

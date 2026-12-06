@@ -126,6 +126,7 @@ type Request = {
   lat: number;
   payout: number; // list price, thousands of dollars
   deadline: number; // sim time
+  issuedAt: number;
   sat: Sat | null; // the satellite holding the image, once taken
   capturedAt: number;
   sharp: number;
@@ -150,10 +151,12 @@ type Contract = {
   missed: number;
   earned: number;
   fleetCan: number; // images still to come that the fleet is forecast to take
+  hits: boolean[]; // the same forecast, one entry per image still to come
   planCan: number | null; // the same with the planned launch added
 };
 
-let money = 700; // thousands of dollars
+// Thousands of dollars. For testing, `?money=5000` in the address sets the starting amount.
+let money = Number(new URLSearchParams(location.search).get("money") ?? 700);
 const sats: Sat[] = [];
 let satCount = 0;
 let selected: Sat | null = null;
@@ -164,7 +167,8 @@ const stationPrice = () => STATION_PRICE;
 
 // Money over time, for the chart. `capex` is the total spent on launches and stations.
 let capex = 0;
-const history = [{ t: 0, money, capex }];
+let contractNet = 0; // contract payments less penalties so far
+const history = [{ t: 0, money, capex, contractNet }];
 let lastSample = 0;
 
 type Retired = { name: string; altitude: number; inclination: number; lived: number; cost: number; stats: Stats };
@@ -173,6 +177,9 @@ const retired: Retired[] = [];
 let autoAccept = false;
 /** The place under the pointer in a list or card, ringed on the map. */
 let hovered: { lon: number; lat: number } | null = null;
+let hoveredOffer: Contract | null = null;
+/** Where a new station would go, while one is being placed. */
+let ghost: { lon: number; lat: number } | null = null;
 let placing = false;
 
 // The launch being planned.
@@ -242,6 +249,7 @@ function offerContract() {
     missed: 0,
     earned: 0,
     fleetCan: 0,
+    hits: [],
     planCan: null,
   });
   lastContractForecast = -Infinity;
@@ -265,6 +273,7 @@ function updateContracts() {
         lat: c.lat,
         payout: c.price,
         deadline: c.acceptedAt + c.issued * c.interval,
+        issuedAt: simTime,
         sat: null,
         capturedAt: 0,
         sharp: 1,
@@ -323,6 +332,7 @@ function refreshContractForecasts() {
   if (planning) scan(planOrbit(), lifeOf(plan.altitude), planHits);
   contracts.forEach((c, i) => {
     c.fleetCan = fleetHits[i].filter(Boolean).length;
+    c.hits = fleetHits[i];
     c.planCan = planning ? fleetHits[i].filter((hit, k) => hit || planHits[i][k]).length : null;
   });
   if (autoAccept) {
@@ -345,6 +355,7 @@ function spawnRequest() {
     lat,
     payout: 20 + 5 * Math.floor(Math.random() * 9),
     deadline: simTime + (2 + 2 * Math.random()) * DAY,
+    issuedAt: simTime,
     sat: null,
     capturedAt: 0,
     sharp: 1,
@@ -358,14 +369,14 @@ function removeRequest(r: Request) {
   for (const s of sats) s.lastDist.delete(r);
 }
 
-/** Share of its value an image keeps: it loses 5% per hour on board, down to 30%. */
+/** Share of its value a request keeps: it loses 1% per hour from the moment it is made, down to 30%. */
 function freshness(r: Request) {
-  return Math.max(0.3, 1 - (0.05 * (simTime - r.capturedAt)) / 3600);
+  return Math.max(0.3, 1 - (0.01 * (simTime - r.issuedAt)) / 3600);
 }
 
-/** What a request pays if delivered right now. */
+/** What a request pays if delivered right now. An image not yet taken is valued as a perfect one. */
 function valueNow(r: Request) {
-  return r.sat ? Math.round(r.payout * r.sharp * r.angle * freshness(r)) : r.payout;
+  return Math.round(r.payout * freshness(r) * (r.sat ? r.sharp * r.angle : 1));
 }
 
 function inContact(o: Orbit, ahead: number) {
@@ -404,7 +415,7 @@ function tick(dt: number) {
   simTime += dt;
   money -= (stations.length * STATION_UPKEEP * dt) / DAY;
   if (simTime - lastSample >= DAY / 4) {
-    history.push({ t: simTime, money, capex });
+    history.push({ t: simTime, money, capex, contractNet });
     lastSample = simTime;
   }
 
@@ -452,6 +463,7 @@ function tick(dt: number) {
         if (r.contract) {
           r.contract.delivered++;
           r.contract.earned += pay;
+          contractNet += pay;
         }
         const st = sat.stats;
         st.images++;
@@ -487,6 +499,7 @@ function tick(dt: number) {
       if (r.contract) {
         r.contract.missed++;
         money -= r.contract.penalty;
+        contractNet -= r.contract.penalty;
         say(`Missed ${r.name} for ${r.contract.customer}, -${dollars(r.contract.penalty)}`);
         flash(r.lon, r.lat, `-${dollars(r.contract.penalty)}`, "#ff7a6b");
       } else {
@@ -574,7 +587,42 @@ function refreshForecasts() {
     planForecast = flyovers(planOrbit());
     planPasses = upcomingPasses(planOrbit());
   }
+  const g = ghost;
+  bars = sats.map((sat) => {
+    const va = viewAngle(sat.altitude);
+    const seen = (lon: number, lat: number) =>
+      stations.some((st) => angleBetween(lon, lat, st.lon, st.lat) <= va);
+    return {
+      sat,
+      now: windowsWhere(sat, seen),
+      added: g
+        ? windowsWhere(
+            sat,
+            (lon, lat) => angleBetween(lon, lat, g.lon, g.lat) <= va && !seen(lon, lat),
+          )
+        : [],
+    };
+  });
 }
+
+/** Stretches of the next 24 hours where the sub-satellite point passes a test, to the minute. */
+function windowsWhere(o: Orbit, test: (lon: number, lat: number) => boolean) {
+  const windows: [number, number][] = [];
+  let start: number | null = null;
+  for (let t = 0; t <= DAY; t += 60) {
+    const ok = test(...groundPoint(o, t));
+    if (ok && start === null) start = t;
+    if (!ok && start !== null) {
+      windows.push([start, t]);
+      start = null;
+    }
+  }
+  if (start !== null) windows.push([start, DAY]);
+  return windows;
+}
+
+type PassBar = { sat: Sat; now: [number, number][]; added: [number, number][] };
+let bars: PassBar[] = [];
 
 // ---------- Map ----------
 
@@ -693,6 +741,7 @@ function flash(lon: number, lat: number, text: string, color: string) {
 
 const CONTACT_COLOR = "#5fe08a";
 const PLAN_COLOR = "#c9a0ff";
+const GHOST_COLOR = "#7fe3ff";
 const TRACK_COLOR = "rgba(255, 200, 90, 0.8)";
 
 function drawPlan() {
@@ -824,6 +873,18 @@ function draw() {
     ctx.stroke();
     if (r.sat) ctx.fill();
     ctx.fillText(r.name, rx + 9, ry + 4);
+  }
+
+  if (ghost) {
+    const [gx, gy] = px(ghost.lon, ghost.lat);
+    ctx.strokeStyle = GHOST_COLOR;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(gx, gy - 7);
+    ctx.lineTo(gx + 6, gy + 5);
+    ctx.lineTo(gx - 6, gy + 5);
+    ctx.closePath();
+    ctx.stroke();
   }
 
   // Cities under contract or on offer, when no request for them is open right now.
@@ -987,6 +1048,7 @@ fleetList.addEventListener("pointerdown", (e) => {
 
 function setPlacing(p: boolean) {
   placing = p;
+  if (!p) ghost = null;
   canvas.style.cursor = p ? "crosshair" : "";
 }
 buyButton.onclick = () => setPlacing(!placing);
@@ -1011,6 +1073,13 @@ $<HTMLInputElement>("auto-accept").onchange = (e) => {
 document.addEventListener("pointermove", (e) => {
   const el = (e.target as HTMLElement).closest<HTMLElement>("[data-lon]");
   hovered = el ? { lon: Number(el.dataset.lon), lat: Number(el.dataset.lat) } : null;
+  hoveredOffer = el?.dataset.c ? (contracts[Number(el.dataset.c)] ?? null) : null;
+  ghost = null;
+  if (placing && e.target === canvas) {
+    const lon = ((e.clientX - view.x) / view.w) * 360 - 180;
+    const lat = 90 - ((e.clientY - view.y) / view.h) * 180;
+    if (Math.abs(lon) <= 180 && Math.abs(lat) <= 90) ghost = { lon, lat };
+  }
 });
 
 window.addEventListener("keydown", (e) => {
@@ -1078,7 +1147,7 @@ function updateText() {
         const next = fleetForecast.get(r);
         const ok = next !== undefined && simTime + next.t <= r.deadline;
         const status = r.sat
-          ? `On ${r.sat.name}, losing value`
+          ? `On ${r.sat.name}, waiting for a station`
           : sats.length === 0
             ? "No satellite yet"
             : next
@@ -1109,7 +1178,7 @@ function updateText() {
             const left = c.images - c.issued;
             if (c.acceptedAt === null) {
               const outcome = outcomeOf(c);
-              return `<div class="card offer" data-lon="${c.lon}" data-lat="${c.lat}">
+              return `<div class="card offer" data-c="${i}" data-lon="${c.lon}" data-lat="${c.lat}">
                 <b>${c.customer}</b>
                 <span>${c.city}: ${c.images} images, ${every}</span>
                 <span>${dollars(c.price)} each, ${dollars(c.penalty)} penalty per miss</span>
@@ -1148,7 +1217,7 @@ function updateText() {
               st.images === 0
                 ? "<span><em>No images delivered yet</em></span>"
                 : `<span><em>${st.images} images, ${dollars(st.earned)}</em><em>${dollars(st.earned / Math.max(age / DAY, 0.5))} per day</em></span>
-                   <span><em>Its images sold for ${percent(st.earned / st.list)} of list price on average. That is sharpness ${percent(st.sharp / st.images)} x viewing angle ${percent(st.angle / st.images)} x time on board ${percent(st.fresh / st.images)}.</em></span>`;
+                   <span><em>Its images sold for ${percent(st.earned / st.list)} of list price on average. That is sharpness ${percent(st.sharp / st.images)} x viewing angle ${percent(st.angle / st.images)} x speed of delivery ${percent(st.fresh / st.images)}.</em></span>`;
             return `<li data-i="${i}" class="${sat === selected ? "sel" : ""}">
               <span><b>${sat.name}</b><b>${km(sat.altitude)}, ${sat.inclination}°</b></span>
               <div class="life"><i class="${left < 0.2 * life ? "low" : ""}" style="width:${(100 * left) / life}%"></i></div>
@@ -1223,15 +1292,27 @@ function updateText() {
       : next
         ? `${selected.name}: next pass in ${formatDuration(next[0])}`
         : `${selected.name}: no contact in the next 24 hours`;
-  $("pass-summary").textContent = selected
-    ? `${passSummary(passes)} of contact in the next 24 h`
-    : "";
-  setHTML(
-    $("timeline"),
-    passes
+  const segments = (list: [number, number][], cls: string) =>
+    list
       .map(
         ([a, b]) =>
-          `<i style="left:${(a / DAY) * 100}%;width:${Math.max(((b - a) / DAY) * 100, 0.6)}%"></i>`,
+          `<i class="${cls}" style="left:${(a / DAY) * 100}%;width:${Math.max(((b - a) / DAY) * 100, 0.6)}%"></i>`,
+      )
+      .join("");
+  const total = (key: "now" | "added") =>
+    bars.reduce((sum, bar) => sum + bar[key].reduce((x, [a, b]) => x + b - a, 0), 0);
+  $("pass-summary").textContent =
+    sats.length === 0
+      ? ""
+      : `Fleet contact in the next 24 h: ${formatDuration(total("now"))}` +
+        (ghost ? `, and ${formatDuration(total("added"))} more with a station here` : "") +
+        (placing && !ghost ? ". Move over the map to see what a new station adds" : "");
+  setHTML(
+    $("pass-bars"),
+    bars
+      .map(
+        (bar) =>
+          `<li class="${bar.sat === selected ? "sel" : ""}"><em>${bar.sat.name}</em><div class="bar">${segments(bar.now, "")}${segments(bar.added, "add")}</div></li>`,
       )
       .join(""),
   );
@@ -1262,11 +1343,67 @@ const CH = 112;
   cg.scale(dpr, dpr);
 }
 
-/** Thousands of dollars per day over the last five days, leaving out launches and building. */
-function operatingRate() {
+/** Thousands of dollars per day over the last five days from one-off requests, less upkeep. */
+function baseRate() {
   const past = [...history].reverse().find((h) => simTime - h.t >= 5 * DAY) ?? history[0];
   const span = simTime - past.t;
-  return span > 0 ? ((money + capex - past.money - past.capex) / span) * DAY : 0;
+  if (span <= 0) return 0;
+  const now = money + capex - contractNet;
+  return ((now - (past.money + past.capex - past.contractNet)) / span) * DAY;
+}
+
+/** The share of list price the fleet has been paid on average. */
+function paidShare() {
+  let earned = 0;
+  let list = 0;
+  for (const s of [...sats, ...retired]) {
+    earned += s.stats.earned;
+    list += s.stats.list;
+  }
+  return list ? earned / list : 0.6;
+}
+
+/** Forecast payments and penalties of a contract, as [seconds from now, amount]. */
+function contractEvents(c: Contract): [number, number][] {
+  const pay = c.price * paidShare();
+  const events: [number, number][] = [];
+  const open = requests.find((r) => r.contract === c);
+  if (open) {
+    const next = fleetForecast.get(open);
+    const ok = open.sat !== null || (next !== undefined && simTime + next.t <= open.deadline);
+    events.push([open.deadline - simTime, ok ? pay : -c.penalty]);
+  }
+  windowsOf(c).forEach(([, end], k) => events.push([end + SAFETY, c.hits[k] ? pay : -c.penalty]));
+  return events;
+}
+
+/** Money over the next ten days if nothing changes, with accepted contracts and `extra`. */
+function projection(extra: Contract | null) {
+  const t1 = simTime + 10 * DAY;
+  const events: { t: number; add: number; drop: number }[] = [];
+  for (const c of contracts) {
+    if (c.acceptedAt === null && c !== extra) continue;
+    for (const [dt, add] of contractEvents(c)) events.push({ t: simTime + dt, add, drop: 0 });
+  }
+  // One-off income is split evenly between satellites, and stops for each as it wears out.
+  let rate = baseRate();
+  const perSat = sats.length ? Math.max(0, rate + stations.length * STATION_UPKEEP) / sats.length : 0;
+  for (const s of sats) events.push({ t: s.launchedAt + lifeOf(s.altitude), add: 0, drop: perSat });
+  events.sort((a, b) => a.t - b.t);
+
+  const points = [[simTime, money]];
+  let t = simTime;
+  let m = money;
+  for (const e of events) {
+    if (e.t > t1) break;
+    m += (rate * (e.t - t)) / DAY;
+    points.push([e.t, m]);
+    if (e.add) points.push([e.t, (m += e.add)]);
+    rate -= e.drop;
+    t = e.t;
+  }
+  points.push([t1, m + (rate * (t1 - t)) / DAY]);
+  return points;
 }
 
 function drawChart() {
@@ -1274,28 +1411,10 @@ function drawChart() {
   const t1 = simTime + 10 * DAY;
   const past = history.filter((h) => h.t >= t0).map((h) => [h.t, h.money]);
   past.push([simTime, money]);
+  const future = projection(null);
+  const withOffer = hoveredOffer && hoveredOffer.acceptedAt === null ? projection(hoveredOffer) : null;
 
-  // The next ten days if nothing changes: each satellite's income stops when it wears out.
-  const ends = sats
-    .map((s) => ({
-      t: s.launchedAt + lifeOf(s.altitude),
-      rate: s.stats.earned / Math.max((simTime - s.launchedAt) / DAY, 0.5),
-    }))
-    .filter((e) => e.t < t1)
-    .sort((a, b) => a.t - b.t);
-  const future = [[simTime, money]];
-  let rate = operatingRate();
-  let t = simTime;
-  let m = money;
-  for (const e of ends) {
-    m += (rate * (e.t - t)) / DAY;
-    t = e.t;
-    future.push([t, m]);
-    rate = Math.max(rate - e.rate, -stations.length * STATION_UPKEEP);
-  }
-  future.push([t1, m + (rate * (t1 - t)) / DAY]);
-
-  const values = [...past, ...future].map((p) => p[1]);
+  const values = [...past, ...future, ...(withOffer ?? [])].map((p) => p[1]);
   const lo = Math.min(0, ...values);
   const hi = Math.max(100, ...values);
   const x = (time: number) => ((time - t0) / (t1 - t0)) * CW;
@@ -1312,10 +1431,12 @@ function drawChart() {
   line([[t0, 0], [t1, 0]]);
   line([[simTime, lo], [simTime, hi]]);
   cg.strokeStyle = "#ff7a6b";
-  for (const e of ends) {
+  for (const sat of sats) {
+    const end = sat.launchedAt + lifeOf(sat.altitude);
+    if (end > t1) continue;
     cg.beginPath();
-    cg.moveTo(x(e.t), CH - 14);
-    cg.lineTo(x(e.t), CH - 4);
+    cg.moveTo(x(end), CH - 14);
+    cg.lineTo(x(end), CH - 4);
     cg.stroke();
   }
   cg.lineWidth = 1.5;
@@ -1323,23 +1444,31 @@ function drawChart() {
   line(past);
   cg.setLineDash([4, 4]);
   line(future);
+  if (withOffer) {
+    cg.strokeStyle = "#fff";
+    line(withOffer);
+  }
   cg.setLineDash([]);
 
+  const end = (withOffer ?? future).at(-1)![1];
   cg.font = "10px system-ui, sans-serif";
   cg.fillStyle = "#8a99ad";
   cg.fillText(dollars(hi), 2, 10);
   cg.fillText(`day ${Math.floor(t0 / DAY) + 1}`, 2, CH - 2);
   cg.textAlign = "right";
   cg.fillText(`day ${Math.floor(t1 / DAY) + 1}`, CW - 2, CH - 2);
-  cg.fillText(dollars(future[future.length - 1][1]), CW - 2, 10);
+  cg.fillStyle = withOffer ? "#fff" : "#8a99ad";
+  cg.fillText(dollars(end), CW - 2, 10);
   cg.textAlign = "center";
+  cg.fillStyle = "#8a99ad";
   cg.fillText("now", x(simTime), CH - 2);
   cg.textAlign = "start";
 
-  const r = operatingRate();
+  const r = baseRate();
   $("chart-caption").textContent =
-    `Last 5 days: ${r >= 0 ? "+" : "-"}${dollars(Math.abs(r))} per day before launches and building. ` +
-    `Dashed: the next 10 days if nothing changes. Red marks: a satellite wears out.`;
+    `One-off requests less upkeep: ${r >= 0 ? "+" : "-"}${dollars(Math.abs(r))} per day. ` +
+    `Dashed: the next 10 days, with contract payments and penalties as forecast. ` +
+    `Red marks: a satellite wears out. Point at an offer to see it added in white.`;
 }
 
 // ---------- Main loop ----------
