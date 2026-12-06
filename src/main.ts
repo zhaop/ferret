@@ -295,6 +295,13 @@ const ledger: Books[] = [];
 const books = () =>
   (ledger[Math.floor(simTime / DAY)] ??= { income: 0, penalties: 0, upkeep: 0, operations: 0, wear: 0, launches: 0, stations: 0 });
 
+// Deliveries by day and region, for the trends in the top bar's tables.
+type Sums = { delivered: number; missed: number; wait: number; board: number; earned: number; list: number };
+const noSums = (): Sums => ({ delivered: 0, missed: 0, wait: 0, board: 0, earned: 0, list: 0 });
+const regionLedger: Sums[][] = [];
+const regionBooks = (region: number) =>
+  (regionLedger[Math.floor(simTime / DAY)] ??= REGIONS.map(noSums))[region];
+
 type Retired = { sensor: Sensor; name: string; altitude: number; inclination: number; lived: number; cost: number; stats: Stats };
 const retired: Retired[] = [];
 
@@ -813,6 +820,12 @@ function tick(dt: number) {
         region.board += simTime - r.capturedAt;
         region.earned += pay;
         region.list += r.payout;
+        const inDay = regionBooks(r.region);
+        inDay.delivered++;
+        inDay.wait += r.capturedAt - r.issuedAt;
+        inDay.board += simTime - r.capturedAt;
+        inDay.earned += pay;
+        inDay.list += r.payout;
         grow(r.region, 0.025 * freshness(r));
         record("delivered", {
           name: r.name, wants: r.wants, event: r.event, contract: !!r.contract, sat: sat.name, pay, price: r.payout,
@@ -858,6 +871,7 @@ function tick(dt: number) {
         if (sats.some((sat) => sat.sensor === r.wants)) grow(r.region, -0.02);
       }
       REGIONS[r.region].missed++;
+      regionBooks(r.region).missed++;
       removeRequest(r);
     }
   }
@@ -2136,17 +2150,47 @@ function figures() {
 const operating = (b: Books) => b.income - b.penalties - b.upkeep - b.operations;
 const profit = (b: Books) => operating(b) - b.wear;
 
+/** A small line chart of one value per day; days without a value are skipped. */
+function sparkline(values: (number | null)[], withZero = false) {
+  const W = 56;
+  const H = 13;
+  const known = values.filter((v): v is number => v !== null);
+  if (known.length < 2) return `<svg width="${W}" height="${H}"></svg>`;
+  const lo = Math.min(...known, ...(withZero ? [0] : []));
+  const hi = Math.max(...known, ...(withZero ? [0] : []));
+  const y = (v: number) => (hi === lo ? H / 2 : H - 1.5 - ((v - lo) / (hi - lo)) * (H - 3));
+  const points = values
+    .map((v, k) => (v === null ? null : `${((k / (values.length - 1)) * (W - 2) + 1).toFixed(1)},${y(v).toFixed(1)}`))
+    .filter(Boolean)
+    .join(" ");
+  const zero = withZero && lo < 0 ? `<line x1="0" x2="${W}" y1="${y(0)}" y2="${y(0)}" stroke="#3a4a63"/>` : "";
+  return `<svg width="${W}" height="${H}">${zero}<polyline points="${points}" fill="none" stroke="#9fb0c8" stroke-width="1.2"/></svg>`;
+}
+
+/** The last ten complete days, as day numbers. */
+function recentDays() {
+  const today = Math.floor(simTime / DAY);
+  const first = Math.max(Math.ceil(START / DAY), today - RECENT_DAYS);
+  return Array.from({ length: Math.max(0, today - first) }, (_, k) => first + k);
+}
+
+/** From red for the worst region to green for the best. */
+const scaleColor = (t: number) => `hsl(${Math.round(5 + 130 * t)}, 70%, 68%)`;
+
 function updateCompany() {
   const { recent, all } = figures();
   const days = Math.max(simTime - START, 3600) / DAY;
   const daily = { ...all };
   for (const key of Object.keys(daily) as (keyof Books)[]) daily[key] /= days;
+  const dayList = recentDays();
+  const trendNote = `The small charts show each of the last ${RECENT_DAYS} full days.`;
 
   const moneyTip = (heads: string[], cols: Books[]) => {
     const row = (label: string, pick: (b: Books) => number, cls = "") =>
-      `<tr class="${cls}"><td>${label}</td>${cols.map((b) => `<td>${signed(pick(b))}</td>`).join("")}</tr>`;
+      `<tr class="${cls}"><td>${label}</td>${cols.map((b) => `<td>${signed(pick(b))}</td>`).join("")}
+        <td>${sparkline(dayList.map((d) => (ledger[d] ? pick(ledger[d]) : null)), true)}</td></tr>`;
     return (
-      `<table class="grid"><tr><td></td>${heads.map((h) => `<td>${h}</td>`).join("")}</tr>` +
+      `<table class="grid"><tr><td></td>${heads.map((h) => `<td>${h}</td>`).join("")}<td></td></tr>` +
       row("Image income", (b) => b.income) +
       row("Contract penalties", (b) => -b.penalties) +
       row("Running the ground stations", (b) => -b.upkeep) +
@@ -2157,25 +2201,50 @@ function updateCompany() {
       row("Spent on launches", (b) => -b.launches, "aside") +
       row("Spent on building stations", (b) => -b.stations, "aside") +
       `</table>Satellite wear is each launch's cost spread over the satellite's lifetime.
-       Building stations is not counted in profit.`
+       Building stations is not counted in profit. ${trendNote}`
     );
   };
 
-  type Sums = { delivered: number; missed: number; wait: number; board: number; earned: number; list: number };
-  const sum: Sums = { delivered: 0, missed: 0, wait: 0, board: 0, earned: 0, list: 0 };
+  const sum = noSums();
   for (const r of REGIONS) for (const k of Object.keys(sum) as (keyof Sums)[]) sum[k] += r[k];
-  const regionTip = (heads: string[], cells: (r: Sums) => string[], note: string) => {
-    const line = (name: string, r: Sums, cls = "") =>
-      `<tr class="${cls}"><td>${name}</td>${cells(r).map((c) => `<td>${c}</td>`).join("")}</tr>`;
+  /** A table by region of one measure. `better` is +1 if a high value is good, -1 if a low one is. */
+  const regionTip = (
+    head: string,
+    measure: (r: Sums) => number | null,
+    show: (v: number) => string,
+    better: 1 | -1,
+    note: string,
+    withMissed = false,
+  ) => {
+    // Regions with at least three deliveries are colored against each other.
+    const judged = REGIONS.filter((r) => r.delivered >= 3).map((r) => measure(r)!);
+    const lo = Math.min(...judged);
+    const hi = Math.max(...judged);
+    const line = (name: string, r: Sums, trend: (number | null)[], cls = "") => {
+      const v = measure(r);
+      const color =
+        cls || v === null || r.delivered < 3 || judged.length < 2 || hi === lo
+          ? ""
+          : `style="color:${scaleColor(better > 0 ? (v - lo) / (hi - lo) : (hi - v) / (hi - lo))}"`;
+      return `<tr class="${cls}"><td>${name}</td><td>${r.delivered}</td>${withMissed ? `<td>${r.missed}</td>` : ""}
+        <td ${color}>${v === null ? "" : show(v)}</td><td>${sparkline(trend)}</td></tr>`;
+    };
+    const trendOf = (pick: (day: Sums[]) => Sums) =>
+      dayList.map((d) => (regionLedger[d] ? measure(pick(regionLedger[d])) : null));
+    const total = (day: Sums[]) => {
+      const t = noSums();
+      for (const r of day) for (const k of Object.keys(t) as (keyof Sums)[]) t[k] += r[k];
+      return t;
+    };
     return (
-      `<table class="grid"><tr><td>Region</td>${heads.map((h) => `<td>${h}</td>`).join("")}</tr>` +
-      REGIONS.map((r) => line(r.name, r)).join("") +
-      line("All regions", sum, "sum") +
-      `</table>${note}`
+      `<table class="grid"><tr><td>Region</td><td>Delivered</td>${withMissed ? "<td>Missed</td>" : ""}<td>${head}</td><td></td></tr>` +
+      REGIONS.map((r, k) => line(r.name, r, trendOf((day) => day[k]))).join("") +
+      line("All regions", sum, trendOf(total), "sum") +
+      `</table>${note} Colors compare regions with at least 3 deliveries. ${trendNote}`
     );
   };
+  const per = (total: number, n: number) => (n ? total / n : null);
   const avg = (total: number, n: number) => (n ? formatDuration(total / n) : "");
-  const share = (r: Sums) => (r.list ? percent(r.earned / r.list) : "");
 
   const st = { images: 0, sharp: 0, angle: 0, fresh: 0 };
   for (const x of [...sats, ...retired]) {
@@ -2196,19 +2265,19 @@ function updateCompany() {
       stat(
         "Wait",
         avg(sum.wait, sum.delivered) || "none",
-        regionTip(["Delivered", "Request to image"], (r) => [String(r.delivered), avg(r.wait, r.delivered)],
+        regionTip("Request to image", (r) => per(r.wait, r.delivered), formatDuration, -1,
           "How long a delivered request waited for a satellite to fly over."),
       ) +
       stat(
         "Downlink",
         avg(sum.board, sum.delivered) || "none",
-        regionTip(["Delivered", "Image to delivery"], (r) => [String(r.delivered), avg(r.board, r.delivered)],
+        regionTip("Image to delivery", (r) => per(r.board, r.delivered), formatDuration, -1,
           "How long an image waited on board for a ground station."),
       ) +
       stat(
         "Paid",
-        share(sum) || "none",
-        regionTip(["Delivered", "Missed", "Paid, of price"], (r) => [String(r.delivered), String(r.missed), share(r)], factors),
+        sum.list ? percent(sum.earned / sum.list) : "none",
+        regionTip("Paid, of price", (r) => per(r.earned, r.list), percent, 1, factors, true),
       ),
   );
 }
