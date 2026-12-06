@@ -14,12 +14,14 @@
       <b id="money"></b>
       <span id="stats"></span>
       <span id="speeds"></span>
+      <span id="timer" data-tip="How long this page has been open, in hours and minutes."></span>
       <button id="help-button">How it works</button>
     </div>
 
     <div id="sidebar">
       <section>
         <h2>Satellites</h2>
+        <canvas id="planes"></canvas>
         <ul id="fleet-list"></ul>
         <button id="plan-launch" class="wide">Plan a launch</button>
         <div id="launch">
@@ -44,7 +46,6 @@
       <section>
         <h2>Ground stations</h2>
         <p id="contact"></p>
-        <ul id="pass-bars"></ul>
         <p class="hint" id="pass-summary"></p>
         <button id="buy" class="wide"></button>
       </section>
@@ -71,10 +72,6 @@
       <div id="money-box">
         <h2>Money <em id="chart-caption"></em></h2>
         <canvas id="chart"></canvas>
-      </div>
-      <div id="planes-box">
-        <h2>Orbit planes</h2>
-        <canvas id="planes"></canvas>
       </div>
       <div id="contract-box">
         <h2>
@@ -129,14 +126,15 @@
           is in the dark.
         </p>
         <p>
-          <b>Orbit planes.</b> The diagram shows each satellite by its inclination and by how
+          <b>Orbit planes.</b> The diagram above the satellite list shows each satellite by its inclination and by how
           long until the launch site passes under its orbit's plane. Launch at that moment to
           put a satellite in the same plane, or between two dots to fill the gap. Planes drift
           at different rates, depending on altitude and inclination.
         </p>
         <p>
-          <b>Ground stations.</b> They can be built anywhere on land. Each costs $400k to build and $10k per day to run. The bars
-          show each satellite's passes over the next 24 hours. While placing a station, the
+          <b>Ground stations.</b> They can be built anywhere on land. Each costs $400k to build and $10k per day to run. The bar
+          on each satellite in the list shows its passes over the next 24 hours, on the same
+          scale as the orbit planes diagram above the list. While placing a station, the
           passes it would add are shown in pink.
         </p>
         <p>

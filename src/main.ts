@@ -52,11 +52,13 @@ type Orbit = {
 let earthAngle = Math.PI; // rad. The game starts at midnight in Greenwich, at the March equinox.
 let simTime = 0; // s
 {
-  // For testing, `?day=60` in the address starts the game that many days into the year.
-  const day = Number(new URLSearchParams(location.search).get("day") ?? 0);
+  // The game starts at 12:30 in Greenwich, which is 9 in the morning at the launch site.
+  // For testing, `?day=60` in the address starts that many days into the year.
+  const day = Number(new URLSearchParams(location.search).get("day") ?? 12.5 / 24);
   simTime = day * DAY;
   earthAngle += EARTH_RATE * simTime;
 }
+const START = simTime;
 
 function meanMotion(alt: number) {
   const a = RE + alt;
@@ -283,8 +285,8 @@ const stationPrice = () => STATION_PRICE;
 // Money over time, for the chart. `capex` is the total spent on launches and stations.
 let capex = 0;
 let contractNet = 0; // contract payments less penalties so far
-const history = [{ t: 0, money, capex, contractNet }];
-let lastSample = 0;
+const history = [{ t: START, money, capex, contractNet }];
+let lastSample = START;
 
 // The books, one entry per day, in thousands of dollars. `wear` spreads each launch's cost
 // over the satellite's lifetime, so profit can be compared between days with and without launches.
@@ -1516,6 +1518,15 @@ function setPlacing(p: boolean) {
 }
 buyButton.onclick = () => setPlacing(!placing);
 canvas.addEventListener("click", (e) => {
+  if (!placing) {
+    // A click on a satellite selects it; a click on empty map deselects.
+    selected =
+      sats.find((sat) => {
+        const [x, y] = px(...groundPoint(sat, 0));
+        return Math.hypot(x - e.clientX, y - e.clientY) <= 10;
+      }) ?? null;
+    return;
+  }
   const lon = ((e.clientX - view.x) / view.w) * 360 - 180;
   const lat = 90 - ((e.clientY - view.y) / view.h) * 180;
   if (!placing || Math.abs(lon) > 180 || Math.abs(lat) > 90 || !isLand(lon, lat)) return;
@@ -1644,6 +1655,16 @@ function earning(sat: Sat) {
   return sum / Math.max((simTime - since) / DAY, 0.5);
 }
 
+/** Stretches of a 24-hour bar, as page elements. */
+function segments(list: [number, number][], cls: string) {
+  return list
+    .map(
+      ([a, b]) =>
+        `<i class="${cls}" style="left:${(a / DAY) * 100}%;width:${Math.max(((b - a) / DAY) * 100, 0.6)}%"></i>`,
+    )
+    .join("");
+}
+
 function satTip(sat: Sat) {
   const age = simTime - sat.launchedAt;
   return `<b>${sat.name}</b> ${km(sat.altitude)}, ${sat.inclination}°${sat.sensor === "radar" ? ", radar" : ""}<br>
@@ -1717,6 +1738,8 @@ function updateText() {
   const rest = new Date((simTime % DAY) * 1000).toISOString().slice(11, 19);
   $("clock").textContent = `Day ${days + 1}, ${rest}`;
   moneyEl.textContent = dollars(money);
+  const played = Math.floor(performance.now() / 60000);
+  $("timer").textContent = `${Math.floor(played / 60)}:${String(played % 60).padStart(2, "0")}`;
 
   // Requests
   setHTML(
@@ -1802,10 +1825,21 @@ function updateText() {
     sats.length === 0
       ? `<li class="empty">Nothing in orbit. Choose an orbit and launch.</li>`
       : sats
-          .map((sat, i) => {
-            const life = lifeOf(sat.altitude);
-            const age = simTime - sat.launchedAt;
-            const left = life - age;
+          .map((sat, i) => ({ sat, i }))
+          .sort((a, b) =>
+            a.sat.sensor === b.sat.sensor
+              ? lifeLeft(a.sat) - lifeLeft(b.sat)
+              : a.sat.sensor === "camera" ? -1 : 1,
+          )
+          .map(({ sat, i }, k, all) => {
+            const left = lifeLeft(sat);
+            const mixed = all[0].sat.sensor !== all[all.length - 1].sat.sensor;
+            const heading =
+              mixed && (k === 0 || all[k - 1].sat.sensor !== sat.sensor)
+                ? `<li class="group">${sat.sensor === "radar" ? "Radar" : "Cameras"}</li>`
+                : "";
+            const lifeNote =
+              left < 60 * DAY ? `, <i class="${left < 15 * DAY ? "low" : ""}">${formatDuration(left)} left</i>` : "";
             const st = sat.stats;
             const stored = requests.filter((r) => r.sat === sat).length;
             const net = earning(sat) - SAT_UPKEEP;
@@ -1820,9 +1854,9 @@ function updateText() {
                   `<span><em>Cost ${dollars(sat.cost)}</em><em>${st.earned >= sat.cost ? "paid back" : `${dollars(sat.cost - st.earned)} to pay back`}</em></span>
                   <span><em>Earns ${dollars(earning(sat))}/day, costs ${dollars(SAT_UPKEEP)}/day to operate</em></span>
                   <button data-act="deorbit" ${tipAttr("Bring the satellite down now. It stops earning and stops costing money to operate.")}>${deorbiting === sat ? "Press again to deorbit" : "Deorbit"}</button>`;
-            return `<li data-i="${i}" class="${sat === selected ? "sel" : ""}">
-              <span><b>${sat.name}</b><em>${km(sat.altitude)}, ${sat.inclination}°${sat.sensor === "radar" ? ", radar" : ""}</em><b class="${net >= 0 ? "" : "bad"}" ${tipAttr("Earnings per day over the last 10 days, less the cost of operating the satellite.")}>${signed(net)}/day</b></span>
-              <div class="life"><i class="${left < 0.2 * life ? "low" : ""}" style="width:${(100 * left) / life}%"></i></div>
+            return `${heading}<li data-i="${i}" class="${sat === selected ? "sel" : ""}">
+              <span><b>${sat.name}</b><em>${km(sat.altitude)}, ${sat.inclination}°${lifeNote}</em><b class="${net >= 0 ? "" : "bad"}" ${tipAttr("Earnings per day over the last 10 days, less the cost of operating the satellite.")}>${signed(net)}/day</b></span>
+              <div class="bar" ${tipAttr("Passes over your ground stations in the next 24 hours, on the same scale as the orbit planes above.")}>${segments(sat.bar.now, "")}${segments(sat.bar.added, "add")}</div>
               ${detail}
             </li>`;
           })
@@ -1898,13 +1932,6 @@ function updateText() {
       : next
         ? `${selected.name}: next pass in ${formatDuration(next[0])}`
         : `${selected.name}: no contact in the next 24 hours`;
-  const segments = (list: [number, number][], cls: string) =>
-    list
-      .map(
-        ([a, b]) =>
-          `<i class="${cls}" style="left:${(a / DAY) * 100}%;width:${Math.max(((b - a) / DAY) * 100, 0.6)}%"></i>`,
-      )
-      .join("");
   const total = (key: "now" | "added") =>
     bars.reduce((sum, bar) => sum + bar[key].reduce((x, [a, b]) => x + b - a, 0), 0);
   $("pass-summary").textContent =
@@ -1912,16 +1939,6 @@ function updateText() {
       ? ""
       : `Contact per day: ${formatDuration(total("now"))}` +
         (ghost ? `, +${formatDuration(total("added"))} with a station here` : "");
-  setHTML(
-    $("pass-bars"),
-    bars
-      .map(
-        (bar) =>
-          `<li class="${bar.sat === selected ? "sel" : ""}"><em>${bar.sat.name}</em><div class="bar">${segments(bar.now, "")}${segments(bar.added, "add")}</div></li>`,
-      )
-      .join(""),
-  );
-
   if (placing && money < stationPrice()) setPlacing(false);
   buyButton.disabled = money < stationPrice();
   buyButton.textContent = placing
@@ -1938,7 +1955,7 @@ function updateText() {
 
 const chart = $<HTMLCanvasElement>("chart");
 const cg = chart.getContext("2d")!;
-const CW = 330;
+const CW = 230;
 const CH = 112;
 {
   const dpr = window.devicePixelRatio || 1;
@@ -2020,7 +2037,7 @@ function projection(extra: Contract | null, cost = 0, upkeep = 0) {
 }
 
 function drawChart() {
-  const t0 = Math.max(0, simTime - 30 * DAY);
+  const t0 = Math.max(START, simTime - 30 * DAY);
   const t1 = simTime + 10 * DAY;
   const past = history.filter((h) => h.t >= t0).map((h) => [h.t, h.money]);
   past.push([simTime, money]);
@@ -2091,7 +2108,7 @@ function drawChart() {
       ? "White: after building this station"
       : planning
         ? "White: after this launch"
-        : `${r >= 0 ? "+" : "-"}${dollars(Math.abs(r))} per day before contracts`;
+        : `${r >= 0 ? "+" : "-"}${dollars(Math.abs(r))}/d before contracts`;
 }
 
 // ---------- Company figures ----------
@@ -2104,7 +2121,7 @@ const signed = (k: number) =>
 function figures() {
   const today = Math.floor(simTime / DAY);
   const first = Math.max(0, today - RECENT_DAYS + 1);
-  const span = Math.max(simTime - first * DAY, 3600) / DAY;
+  const span = Math.max(simTime - Math.max(first * DAY, START), 3600) / DAY;
   const zero = (): Books => ({ income: 0, penalties: 0, upkeep: 0, operations: 0, wear: 0, launches: 0, stations: 0 });
   const recent = zero();
   const all = zero();
@@ -2121,7 +2138,7 @@ const profit = (b: Books) => operating(b) - b.wear;
 
 function updateCompany() {
   const { recent, all } = figures();
-  const days = Math.max(simTime, 3600) / DAY;
+  const days = Math.max(simTime - START, 3600) / DAY;
   const daily = { ...all };
   for (const key of Object.keys(daily) as (keyof Books)[]) daily[key] /= days;
 
@@ -2174,23 +2191,23 @@ function updateCompany() {
   const pAll = profit(daily);
   setHTML(
     $("stats"),
-    stat("Profit, 10 days", `${signed(p10)}/day`, moneyTip(["Per day, last 10 days"], [recent]), p10 >= 0 ? "good" : "bad") +
-      stat("whole game", `${signed(pAll)}/day`, moneyTip(["Per day", "Total"], [daily, all]), pAll >= 0 ? "good" : "bad") +
+    stat("Profit 10 d", `${signed(p10)}/d`, moneyTip(["Per day, last 10 days"], [recent]), p10 >= 0 ? "good" : "bad") +
+      stat("all", `${signed(pAll)}/d`, moneyTip(["Per day", "Total"], [daily, all]), pAll >= 0 ? "good" : "bad") +
       stat(
-        "Request to image",
-        avg(sum.wait, sum.delivered) || "none yet",
+        "Wait",
+        avg(sum.wait, sum.delivered) || "none",
         regionTip(["Delivered", "Request to image"], (r) => [String(r.delivered), avg(r.wait, r.delivered)],
           "How long a delivered request waited for a satellite to fly over."),
       ) +
       stat(
-        "Image to delivery",
-        avg(sum.board, sum.delivered) || "none yet",
+        "Downlink",
+        avg(sum.board, sum.delivered) || "none",
         regionTip(["Delivered", "Image to delivery"], (r) => [String(r.delivered), avg(r.board, r.delivered)],
           "How long an image waited on board for a ground station."),
       ) +
       stat(
         "Paid",
-        share(sum) ? `${share(sum)} of price` : "none yet",
+        share(sum) || "none",
         regionTip(["Delivered", "Missed", "Paid, of price"], (r) => [String(r.delivered), String(r.missed), share(r)], factors),
       ),
   );
@@ -2202,8 +2219,8 @@ function updateCompany() {
 
 const planesCanvas = $<HTMLCanvasElement>("planes");
 const pg = planesCanvas.getContext("2d")!;
-const PW = 250;
-const PH = 112;
+const PW = 285;
+const PH = 96;
 {
   const dpr = window.devicePixelRatio || 1;
   planesCanvas.width = PW * dpr;
@@ -2230,8 +2247,8 @@ function drawPlanes() {
   if (incs.length === 0) incs.push(45);
   const lo = Math.max(0, Math.floor((Math.min(...incs) - 8) / 10) * 10);
   const hi = Math.min(180, Math.ceil((Math.max(...incs) + 8) / 10) * 10);
-  const x = (share: number) => 30 + share * (PW - 40);
-  const y = (inc: number) => PH - 20 - ((inc - lo) / (hi - lo)) * (PH - 32);
+  const x = (share: number) => 9 + share * (PW - 18); // lines up with the pass bars below
+  const y = (inc: number) => PH - 18 - ((inc - lo) / (hi - lo)) * (PH - 34);
 
   pg.clearRect(0, 0, PW, PH);
   pg.font = "10px system-ui, sans-serif";
@@ -2244,16 +2261,17 @@ function drawPlanes() {
     pg.moveTo(x(h / 24), y(hi) - 6);
     pg.lineTo(x(h / 24), y(lo) + 6);
     pg.stroke();
-    pg.fillText(h === 0 ? "now" : `${h} h`, x(h / 24), PH - 2);
+    pg.textAlign = h === 0 ? "left" : h === 24 ? "right" : "center";
+    pg.fillText(h === 0 ? "now" : `${h} h`, x(h / 24) + (h === 0 ? -8 : h === 24 ? 8 : 0), PH - 2);
   }
-  pg.textAlign = "right";
+  pg.textAlign = "left";
   for (let inc = lo; inc <= hi; inc += 10) {
     if ((hi - lo) / 10 > 5 && (inc / 10) % 2 === 1) continue;
     pg.beginPath();
     pg.moveTo(x(0), y(inc));
     pg.lineTo(x(1), y(inc));
     pg.stroke();
-    pg.fillText(`${inc}°`, 24, y(inc) + 3);
+    pg.fillText(`${inc}°`, x(0) + 3, y(inc) - 2);
   }
 
   // Planes that cross the equator at local noon and at midnight.
@@ -2266,7 +2284,7 @@ function drawPlanes() {
     pg.moveTo(x(share), y(hi) - 2);
     pg.lineTo(x(share), y(lo) + 6);
     pg.stroke();
-    pg.fillText(label, Math.min(Math.max(x(share), 44), PW - 22), 8);
+    pg.fillText(label, Math.min(Math.max(x(share), 22), PW - 22), 8);
   }
 
   if (planning) {

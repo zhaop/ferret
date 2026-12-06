@@ -723,3 +723,62 @@ h2 em {
 #fleet-list b.bad {
   color: #ff7a6b;
 }
+
+/* ---------- Satellites list with passes, planes diagram above it ---------- */
+
+#planes {
+  display: block;
+  margin-bottom: 4px;
+}
+
+#fleet-list .bar {
+  flex: none;
+  height: 6px;
+  margin: 3px 0 2px;
+}
+
+#fleet-list li.group {
+  padding: 2px 0 0;
+  margin-bottom: 3px;
+  border: 0;
+  cursor: default;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #6f7f96;
+}
+
+#fleet-list em i {
+  font-style: normal;
+}
+
+#fleet-list em i.low {
+  color: #ff7a6b;
+}
+
+#money-box {
+  flex: 0 0 230px;
+}
+
+#stats {
+  gap: 12px;
+}
+
+#timer {
+  font-size: 11px;
+  color: #56647a;
+  font-variant-numeric: tabular-nums;
+}
+
+#request-list li b:first-child {
+  white-space: nowrap;
+}
+
+#money-box h2 {
+  white-space: nowrap;
+}
+
+#money-box h2 em {
+  margin-left: 6px;
+  font-size: 11px;
+}

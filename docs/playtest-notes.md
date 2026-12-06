@@ -335,3 +335,17 @@ The reboost story was "one sample out of a distribution", so the lead reacted to
 - "Deciding on a launch and then basically nothing (besides the occasional auto-accepted
   contract) isn't much game." Wants the start paced better without making the later game too
   fast.
+
+### Build `b50ed45`: paced start
+
+- "Seeing numba go up so quickly is quite satisfying. Fighting for that 3rd sat (and all the
+  subsequent ones) feels right." Started a radar-first game now that the starting money allows.
+- New ground stations feel oddly cheap and easy next to a launch, "in an almost unrealistic
+  way".
+- Wants to change satellites' orbits after launch: reposition within a plane, or lower an early
+  high satellite for sharpness once the fleet has grown. Agreed: every satellite starts with a
+  fixed propellant tank, shifts along the orbit take time, and holding a low orbit against drag
+  is a later step ("decay will need some thinking anyway").
+- Wants to see what a new satellite did to the company's numbers: 10-day sparklines on the top
+  bar figures, and regions colored by how well they are doing.
+- The game starting with the launch site in deep night forces a warp before the first launch.
