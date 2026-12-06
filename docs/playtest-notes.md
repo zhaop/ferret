@@ -418,3 +418,11 @@ stations. Monitoring 94% and mapping 100% covered; subscriptions paid about $400
   model: like city requests, "random revenue, except much more predictable and
   self-contained".
 - "I'm still looking for a problem to introduce such that designing sats would make sense."
+
+### Build 9726d18: storage and radio chosen at launch (2026-12-06)
+
+- The launch panel "looks like a very familiar looking online shopping cart".
+- As a new player the lead is "at a loss as to how to pick": nothing says how much data a
+  satellite will need.
+- Expects that once rich they "would just max out all the specs" (not played out yet). A
+  choice paid for only in money stops being a choice.

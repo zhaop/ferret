@@ -1009,3 +1009,16 @@ h2 em {
 #fleet-list .bar.store.full i {
   background: #ff7a6b;
 }
+
+#bus button b {
+  font-weight: normal;
+  color: #e8c66a;
+}
+
+#bus button b.good {
+  color: #7be08a;
+}
+
+#bus button b.bad {
+  color: #ff7a6b;
+}

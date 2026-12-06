@@ -1068,6 +1068,52 @@ function refreshForecasts(now: number) {
   }
 }
 
+// What the planned scanner would want to image over the next day, minute by minute, and when
+// it could send. From this the planner says how much of it each storage and radio would keep.
+let planData = { key: "", want: [] as number[], contact: [] as boolean[], gb: 0, total: 0 };
+function forecastData() {
+  const o = planOrbit();
+  const key = [plan.altitude, plan.inclination, stations.length, Math.floor(simTime / 1800)].join();
+  if (key === planData.key) return;
+  const gb = sceneGb(plan.altitude);
+  const half = swathAngle(plan.altitude);
+  const seen = new Map<LandPoint, number>();
+  const want: number[] = [];
+  const contact: boolean[] = [];
+  let total = 0;
+  for (let i = 0; i < 1440; i++) {
+    const t = i * 60;
+    const [lon, lat] = groundPoint(o, t);
+    let n = 0;
+    for (const q of POINTS) {
+      if (Math.abs(q.lat - lat) * DEG > half) continue;
+      if (t - (seen.get(q) ?? -Infinity) < 3600) continue;
+      if (angleBetween(lon, lat, q.lon, q.lat) > half || !daylit(q.lon, q.lat, t)) continue;
+      seen.set(q, t);
+      n++;
+    }
+    want.push(n);
+    total += n * gb;
+    contact.push(stations.some((st) => angleBetween(lon, lat, st.lon, st.lat) <= viewAngle(o.altitude)));
+  }
+  planData = { key, want, contact, gb, total };
+}
+/** Share of the planned scanner's day of imaging that a storage and radio would get to the ground. */
+function dataKept(store: number, rate: number) {
+  const { want, contact, gb, total } = planData;
+  let level = 0;
+  let kept = 0;
+  for (let i = 0; i < want.length; i++) {
+    if (contact[i]) level = Math.max(0, level - rate);
+    for (let k = 0; k < want[i]; k++) {
+      if (level + gb > store) break;
+      level += gb;
+      kept += gb;
+    }
+  }
+  return total > 0 ? kept / total : 1;
+}
+
 /** Stretches of the next 24 hours where the sub-satellite point passes a test, to the minute. */
 function windowsWhere(o: Orbit, test: (lon: number, lat: number) => boolean) {
   const windows: [number, number][] = [];
@@ -2215,8 +2261,20 @@ function updateText() {
     }
     for (const button of document.querySelectorAll<HTMLButtonElement>("#bus button")) {
       const tier = Number(button.dataset.tier);
-      button.classList.toggle("active", plan[button.dataset.part as "store" | "radio"] === tier);
+      const part = button.dataset.part as "store" | "radio";
+      button.classList.toggle("active", plan[part] === tier);
+      const spec = part === "store" ? STORE_TIERS[tier] : RADIO_TIERS[tier];
+      let html = `${"gb" in spec ? `${spec.gb} GB` : `${spec.rate} GB/min`}<br><em>${spec.cost ? `+${dollars(spec.cost)}` : "included"}</em>`;
+      if (plan.sensor === "scanner") {
+        forecastData();
+        const share = part === "store"
+          ? dataKept(STORE_TIERS[tier].gb, RADIO_TIERS[plan.radio].rate)
+          : dataKept(STORE_TIERS[plan.store].gb, RADIO_TIERS[tier].rate);
+        html += `<br><b class="${share > 0.9 ? "good" : share < 0.5 ? "bad" : ""}">keeps ${percent(share)}</b>`;
+      }
+      setHTML(button, html);
     }
+    const keptNow = plan.sensor === "scanner" ? dataKept(STORE_TIERS[plan.store].gb, RADIO_TIERS[plan.radio].rate) : 1;
     $("alt-value").textContent = km(alt);
     $("inc-value").textContent = `${inc}°`;
     const rows: [string, string][] = [
@@ -2228,6 +2286,7 @@ function updateText() {
             ["Resolution", `${scanResolution(alt).toFixed(1)} m: ${PRODUCTS.filter((product) => scanResolution(alt) <= product.need).map((product) => `${product.name.toLowerCase()} (${product.need} m)`).join(" and ") || "too coarse for any subscription"}`],
             ["Strip imaged", `${km(2 * swathAngle(alt) * RE)} wide`],
             ["Scene size", `${sceneGb(alt).toFixed(1)} GB: ${Math.floor(STORE_TIERS[plan.store].gb / sceneGb(alt))} fit on board, ${(RADIO_TIERS[plan.radio].rate / sceneGb(alt)).toFixed(1)} sent per minute of contact`],
+            ["Data per day", `${Math.round(planData.total).toLocaleString("en-US")} GB of land in daylight passes under it. With this storage, this radio and today's stations, ${percent(keptNow)} of it reaches the ground${keptNow < 0.995 ? ` and the rest is skipped. ${dataKept(1e9, RADIO_TIERS[plan.radio].rate) - keptNow > dataKept(STORE_TIERS[plan.store].gb, 1e9) - keptNow ? "Storage" : "The radio"} holds it back most` : ""}`],
           ]
         : [
             ["Sensor", plan.sensor === "radar" ? "radar, takes radar requests day and night" : "camera, takes camera requests in daylight"],
