@@ -178,7 +178,7 @@ const sharpness = (alt: number) => Math.min(1.5, 500 / alt);
  */
 const lifeOf = (alt: number) => Math.min(HARDWARE_LIFE, 30 * 2 ** ((alt - 250) / 50)) * DAY;
 const HARDWARE_LIFE = 5 * 365; // days
-const SAT_UPKEEP = 15; // thousands of dollars per day to operate each satellite
+const SAT_UPKEEP = 12; // thousands of dollars per day to operate each satellite
 
 /** Thousands of dollars. Higher and more inclined orbits need a bigger rocket. */
 const launchCost = (alt: number, inc: number, sensor: Sensor = "camera") =>
