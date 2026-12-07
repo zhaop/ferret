@@ -97,6 +97,8 @@ type Fl = {
   inTree: boolean;
   stills: Still[];
 };
+/** A flight as it is kept afterwards: what was seen, and what was brought back if it was found. */
+type Past = Fl & { snap: Rocket; day: number; n: number; found: boolean };
 type Hunt = {
   me: number[];
   searched: number[][];
@@ -123,6 +125,7 @@ type State = {
   reveals: number[][];
   pins: { x: number; y: number; color: string; name: string }[];
   wall: Still[];
+  flights: Past[];
   firsts: string[];
   best: number;
   draft: Draft;
@@ -152,6 +155,7 @@ function freshState(): State {
     reveals: [[0, 0, 750]],
     pins: [],
     wall: [],
+    flights: [],
     firsts: [],
     best: 0,
     draft: freshDraft(),
@@ -581,7 +585,7 @@ function endFlight() {
   const rays: Hunt["rays"] = [];
   if (f.lastSeen) rays.push({ x: WATCH[0], y: WATCH[1], az: f.lastSeen.az, label: `last seen, ${f.lastSeen.note}`, color: "#c7482b" });
   if (f.beacon !== null) rays.push({ x: -14, y: 16, az: f.beacon, label: "last beacon bearing at the antenna", color: "#2f6fb0" });
-  state.hunt = { me: [0, 0], searched: [], rays, target: null, note: "" };
+  state.hunt = { me: [...WATCH], searched: [], rays, target: null, note: "" };
   state.phase = "hunt";
   render();
 }
@@ -618,6 +622,24 @@ function search() {
   if (dark()) h.note += " It is getting too dark to search.";
 }
 
+/** Files the current flight with the others, keeping a thinned copy of its record. */
+function file(found: boolean) {
+  const f = state.fl!;
+  const r = rocketOf(f.rocket);
+  const step = Math.ceil(f.samples.length / 200);
+  state.flights.push({
+    ...f,
+    samples: f.samples.filter((_, i) => i % step === 0 || i === f.samples.length - 1),
+    trail: [],
+    snap: { ...r, parts: f.parts ?? r.parts },
+    day: dayOf(state.clock),
+    n: state.flights.length + 1,
+    found,
+    altData: found && f.altData,
+    film: found && f.film,
+  });
+}
+
 function found() {
   const f = state.fl!;
   const r = rocketOf(f.rocket);
@@ -630,9 +652,10 @@ function goHome(giveUp: boolean) {
   const h = state.hunt!;
   const f = state.fl!;
   advance(Math.hypot(h.me[0], h.me[1]) / WALK);
-  h.me = [0, 0];
+  h.me = [...WATCH];
   h.target = null;
   if (giveUp) {
+    file(false);
     rocketOf(f.rocket).where = "lost";
     state.fl = null;
     state.hunt = null;
@@ -659,6 +682,7 @@ function carryHome() {
   const r = rocketOf(f.rocket);
   advance(Math.hypot(f.land!.x, f.land!.y) / WALK);
   r.parts = f.parts!;
+  file(true);
   r.flights++;
   r.where = r.parts.body === "crushed" ? "scrap" : "shelf";
   const day = `Day ${dayOf(state.clock)}`;
@@ -729,6 +753,13 @@ function drawMap() {
 
   ctx.font = "12px system-ui";
   ctx.textAlign = "left";
+  if (view.s > 0.9) {
+    ctx.fillStyle = "#2b2a26";
+    for (const [label, x, y] of [["workshop", -32, 12], ["antenna", -11, 20], ["launch pad", 3, 3], ["track to the road", -150, -105]] as const) {
+      ctx.fillText(label, sx(x) + 4, sy(y) - 4);
+    }
+    if (state.phase === "pad" || state.phase === "flight") ctx.fillText("you watch from here", sx(WATCH[0]) + 6, sy(WATCH[1]) + 14);
+  }
   for (const pin of state.pins) {
     ctx.fillStyle = pin.color;
     ctx.strokeStyle = "#fff";
@@ -787,6 +818,14 @@ function drawMap() {
       ctx.beginPath();
       ctx.arc(sx(h.target[0]), sy(h.target[1]), SEARCH_RADIUS[knownAt(h.target[0], h.target[1]) ? kindAt(h.target[0], h.target[1]) : MEADOW] * view.s, 0, 7);
       ctx.stroke();
+      ctx.fillStyle = "#2b2a26";
+      ctx.beginPath();
+      ctx.arc(sx(h.target[0]), sy(h.target[1]), 3, 0, 7);
+      ctx.fill();
+      if (state.phase === "hunt" && !dark()) {
+        const far = Math.hypot(h.target[0] - h.me[0], h.target[1] - h.me[1]);
+        ctx.fillText(`click again to walk here and search (${duration(far / WALK + 20)})`, sx(h.target[0]) + 10, sy(h.target[1]) + 4);
+      }
     }
     ctx.fillStyle = "#2b2a26";
     ctx.beginPath();
@@ -1165,6 +1204,7 @@ function panelHTML(): string {
         ${testRow("fins", "Pull on the fins", true)}
         ${testRow("elec", "Switch everything on", CARGO_KEYS.some((k) => r[k]))}
       </ul>
+      ${(Object.keys(t) as (keyof State["tests"])[]).filter((k) => !t[k]).length > 1 ? `<button class="wide" data-act="tests">Run all of them</button>` : ""}
       <h3>Launch rail</h3>
       <div class="row"><span>Lean toward</span><div><input type="range" id="rail-az" min="0" max="355" step="5" value="${state.rail.az}"></div></div>
       <div class="row"><span>Lean</span><div><input type="range" id="rail-tilt" min="0" max="15" step="1" value="${state.rail.tilt}"></div></div>
@@ -1208,24 +1248,36 @@ function historyHTML() {
     r.where === "lost" ? `<span class="bad">never found</span>` : r.where === "scrap" ? `wreck, kept: ${condition(r, r.parts)}` : condition(r, r.parts);
   return `
     ${shelf.length ? `<h3>On the shelf</h3><ul>${shelf.map((r) => `<li><span class="dot" style="background:${r.color}"></span><b>${r.name}</b>, ${r.flights} flight${r.flights === 1 ? "" : "s"}: ${status(r)}</li>`).join("")}</ul>` : ""}
+    ${state.flights.length ? `<h3>Flights</h3><ul>${state.flights.map((f, i) => {
+      const top = f.altData ? `, ${meters(Math.max(...f.samples.map((q) => q[3])))} high` : "";
+      const where = f.found ? `found ${meters(Math.hypot(f.land!.x, f.land!.y))} to the ${compass(bearing(f.land!.x, f.land!.y))}` : `<span class="bad">never found</span>`;
+      return `<li><button data-act="open" data-v="${i}">${f.n}</button> <span class="dot" style="background:${f.snap.color}"></span><b>${f.snap.name}</b>, day ${f.day}${top}, ${where}${f.film && f.found ? ", film" : ""}</li>`;
+    }).reverse().join("")}</ul>` : ""}
     ${state.firsts.length ? `<h3>Logbook</h3><ul>${state.firsts.map((line) => `<li>${line}</li>`).join("")}</ul>` : ""}
     ${state.wall.length ? `<h3>On the wall</h3><div class="wall">${state.wall.map((s, i) => `<figure><canvas width="150" height="150" data-wall="${i}"></canvas>${s.label}, ${meters(s.z)} up</figure>`).join("")}</div>` : ""}
     <button class="wide" data-act="new" style="margin-top:18px">${confirmNew ? "Really throw this game away?" : "Start over"}</button>`;
 }
 
-function reportHTML() {
-  const f = state.fl!;
-  const r = rocketOf(f.rocket);
+function reportHTML(f: Fl | Past) {
+  const past = "snap" in f ? f : null;
+  const r = past ? past.snap : rocketOf(f.rocket);
+  const saw = `<h3>What was seen from the ground</h3><ul>${f.said.map((line) => `<li>${line}</li>`).join("")}</ul>`;
+  if (past && !past.found) {
+    return `<h1>Flight ${past.n}: ${r.name}, never found</h1>
+      <p>Day ${past.day}, on a ${MOTORS[f.motor].name.toLowerCase()} motor.</p>${saw}
+      <button class="go" data-act="close">Close</button>`;
+  }
   const p = f.parts!;
   const { x, y, kind, speed } = f.land!;
   const top = f.samples.reduce((best, s) => (s[3] > best[3] ? s : best));
   const partLine = (label: string, value: string, bad: boolean) => `<li>${label}: <span class="${bad ? "bad" : "good"}">${value}</span></li>`;
   return `
-    <h1>Found ${r.name}</h1>
-    <p>${meters(Math.hypot(x, y))} from the pad toward ${bearingText(bearing(x, y))}, ${f.inTree ? "hanging from a tree by its parachute" : kind === WATER ? "floating at the edge of the lake" : `lying in ${KIND_NAMES[kind]}`}.</p>
+    <h1>${past ? `Flight ${past.n}: ${r.name}` : `Found ${r.name}`}</h1>
+    <p>${past ? `Day ${past.day}, on a ${MOTORS[f.motor].name.toLowerCase()} motor. Found ` : ""}${meters(Math.hypot(x, y))} from the pad toward ${bearingText(bearing(x, y))}, ${f.inTree ? "hanging from a tree by its parachute" : kind === WATER ? "floating at the edge of the lake" : `lying in ${KIND_NAMES[kind]}`}.</p>
     <div class="cols">
       <div>
         <canvas class="diagram" id="wreck" width="300" height="330"></canvas>
+        ${saw}
       </div>
       <div>
         <h3>What is left of it</h3>
@@ -1247,10 +1299,11 @@ function reportHTML() {
       ? `<div class="film">${f.stills.map((s, i) => `<figure><canvas width="220" height="220" data-still="${i}"></canvas>${Math.round(s.t)} s, ${meters(s.z)} up<br><button data-act="keep" data-v="${i}" ${state.wall.some((k) => k.t === s.t && k.label === s.label) ? "disabled" : ""}>Pin to the wall</button></figure>`).join("")}</div>
          <p class="dim">The land in these pictures is now on your map.</p>`
       : `<p class="dim">${r.cam ? "The camera gave up nothing." : "There was no camera on board."}</p>`}
-    <button class="go" data-act="carry">Carry it home: ${duration(Math.hypot(x, y) / WALK)}</button>`;
+    ${past ? `<button class="go" data-act="close">Close</button>` : `<button class="go" data-act="carry">Carry it home: ${duration(Math.hypot(x, y) / WALK)}</button>`}`;
 }
 
 let confirmNew = false;
+let viewing: number | null = null; // a past flight whose report is open
 function render() {
   const w = windAt(state.clock);
   setHTML($("head"), `<b>Day ${dayOf(state.clock)}, ${clockText(state.clock)}</b><span>$${Math.round(state.money)}</span><span>Wind ${w.speed.toFixed(0)} m/s from the ${compass(w.dir)}</span>`);
@@ -1260,21 +1313,23 @@ function render() {
   setHTML($("history"), state.phase === "flight" ? "" : historyHTML());
   for (const c of document.querySelectorAll<HTMLCanvasElement>("canvas[data-wall]")) drawStill(c, state.wall[Number(c.dataset.wall)]);
   const report = $("report");
-  report.style.display = state.phase === "report" ? "flex" : "none";
-  if (state.phase === "report") {
-    const f = state.fl!;
+  const f = state.phase === "report" ? state.fl! : viewing !== null ? state.flights[viewing] : null;
+  report.style.display = f ? "flex" : "none";
+  if (f) {
     const body = $("report-body");
     const before = body.dataset.html;
-    setHTML(body, reportHTML());
-    if (before !== body.dataset.html) {
-      drawWreck($<HTMLCanvasElement>("wreck"), rocketOf(f.rocket), f.parts!);
+    setHTML(body, reportHTML(f));
+    const wreck = document.getElementById("wreck") as HTMLCanvasElement | null;
+    if (before !== body.dataset.html && wreck) {
+      report.scrollTop = 0;
+      drawWreck(wreck, (f as Past).snap ?? rocketOf(f.rocket), f.parts!);
       if (f.altData) drawTrace($<HTMLCanvasElement>("trace"), f);
       for (const c of body.querySelectorAll<HTMLCanvasElement>("canvas[data-still]")) drawStill(c, f.stills[Number(c.dataset.still)]);
     }
   }
   const rail = document.getElementById("rail-text");
   if (rail) rail.textContent = state.rail.tilt ? `Leaning ${state.rail.tilt}° toward the ${compass(state.rail.az)}.` : "Standing straight up.";
-  $("hint").textContent = state.phase === "hunt" ? "Click the map to choose where to look. Drag to move it, scroll to zoom." : "Drag to move the map, scroll to zoom.";
+  $("hint").textContent = state.phase === "hunt" ? "Click the map to choose where to look, and click the same spot again to go. Drag to move the map, scroll to zoom." : "Drag to move the map, scroll to zoom.";
   save();
 }
 
@@ -1309,7 +1364,12 @@ document.addEventListener("click", (e) => {
   else if (act === "search") search();
   else if (act === "home") goHome(false);
   else if (act === "giveup") goHome(true);
-  else if (act === "keep") state.wall.push(state.fl!.stills[Number(v)]);
+  else if (act === "keep") state.wall.push((viewing !== null ? state.flights[viewing] : state.fl!).stills[Number(v)]);
+  else if (act === "open") viewing = Number(v);
+  else if (act === "close") viewing = null;
+  else if (act === "tests") {
+    for (const b of document.querySelectorAll<HTMLElement>('[data-act="test"]')) test(b.dataset.v as keyof State["tests"]);
+  }
   else if (act === "carry") carryHome();
   else if (act === "new") {
     if (confirmNew) {
@@ -1351,10 +1411,10 @@ map.addEventListener("pointerup", (e) => {
   if (drag && drag.moved <= 4 && state.phase === "hunt" && state.hunt) {
     const x = view.cx + (e.clientX - 340 - W / 2) / view.s;
     const y = view.cy - (e.clientY - H / 2) / view.s;
-    if (Math.abs(x) < WORLD / 2 && Math.abs(y) < WORLD / 2) {
-      state.hunt.target = [x, y];
-      render();
-    }
+    const t = state.hunt.target;
+    if (t && Math.hypot(x - t[0], y - t[1]) * view.s < 16) search();
+    else if (Math.abs(x) < WORLD / 2 && Math.abs(y) < WORLD / 2) state.hunt.target = [x, y];
+    render();
   }
   drag = null;
 });

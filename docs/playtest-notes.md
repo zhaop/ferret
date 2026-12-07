@@ -515,3 +515,27 @@ Brainstorm on a rocket as the first project (still 2026-12-07, nothing built):
 - Flying things for other people is not quite the human proxy the lead meant.
 - Open concern: scope. Some of this is art work, some technical. "We'd need to play to our
   strengths, you and me."
+
+## Rocket field
+
+### Build 274f316: first slice (2026-12-07, played to day 29, lead very sleepy)
+
+- Lost the first rocket after walking far and forgetting to search near home. Finding a
+  rocket for the first time "felt unexpectedly good", and it was reflown several times.
+- Photographing and showing more of the world "felt really nice", even with no use for the
+  terrain itself. A lake landing soaking the electronics: "a little sad", not mad.
+- The launch messages ("lost sight", "there it is under its parachute") "made the world feel
+  more alive".
+- The wall "is really neat": a picture "represents a past achievement". Wants to keep all of
+  them and reopen past flight reports: "they're part of my story!"
+- Searching was "a bit frustrating": moving between the map and the side button is tedious.
+  The beacon became a must-have. Every launch is now fully loaded, with small fins.
+- Ground tests "basically just cost time and I had an infinite amount": wants one button.
+- "On the whole the play feels a bit too scripted, like I can't do much else than follow the
+  exact launch sequence, like I'm going through a story rather than be in a world with things
+  I can interact with." It is coherent and never confusing, though.
+- By day 29: thinking of using lean and wind to draw paths and uncover terrain, "but I'm also
+  a bit bored now".
+- Unclear at first: what the things on the plot are, where "you" stand, why large fins tear
+  off. Noticed small fins survive ("nice detail") and that nose weight raises speed.
+- Terrain is coarse and blurry; passes as a first iteration.
