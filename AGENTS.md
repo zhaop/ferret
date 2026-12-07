@@ -45,8 +45,10 @@ The repository holds two separate games. Neither imports from the other.
   the release workflow builds and uploads.
 - **Rocket field**, started 2026-12-07 after the lead found that Ferret's loop was only about
   profit (see the end of [docs/playtest-notes.md](docs/playtest-notes.md)): `rocket.html`,
-  `src/rocket.ts`, `src/rocket.css`. You own one plot, build a small rocket, fly it, and have to
-  go and find it to get the wreck, the altimeter's record and the film. On the dev server it is
+  `src/rocket.ts`, `src/rocket.css`. You are a person on a map of your plot and the land around
+  it. You build small rockets at the workshop, carry them to the pad, fly them, and walk out to
+  find them; the record and the film are read back at the workshop. Rockets, antennas and
+  flags are objects that stay where they are left. On the dev server it is
   at `/rocket.html` (http://127.0.0.1:23350/rocket.html on the lead's Mac); `?new` starts a
   fresh game. It is not part of the itch.io build and records no telemetry.
 

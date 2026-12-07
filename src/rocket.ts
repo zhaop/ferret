@@ -48,7 +48,11 @@ const KIT_COST = 25;
 const COLORS = ["#c7482b", "#2f6fb0", "#e0a526", "#3d8a55", "#7b4fa3", "#2b2a26"];
 const NAMES = ["Sparrow", "Thistle", "Lark", "Bramble", "Kestrel", "Juniper", "Wren", "Ember", "Heron", "Sorrel"];
 
+
 type Parts = { body: string; fins: string; chute: string; cam: string; alt: string; bea: string };
+/** A line on the map toward where a rocket was last seen or heard. */
+type Clue = { kind: "seen" | "beacon"; x: number; y: number; az: number; label: string };
+type Tests = { swing: string; eject: string; elec: string; fins: string };
 type Rocket = {
   id: number;
   name: string;
@@ -61,11 +65,24 @@ type Rocket = {
   ballast: number; // grams in the nose
   flights: number;
   parts: Parts;
-  where: "shelf" | "pad" | "out" | "lost" | "scrap";
+  where: "shelf" | "carried" | "pad" | "air" | "ground";
+  x: number; // where it lies, when on the ground
+  y: number;
+  known: boolean; // whether you know where it lies
+  inTree: boolean;
+  ready: boolean; // packed and fit to fly since its last flight
+  motor: number;
+  defects: { eject: boolean; fin: boolean; elec: CargoKey | null };
+  tests: Tests;
+  fl: Fl | null; // its flight in progress, or its last one until it is opened up at the workshop
+  clues: Clue[];
+  homing: number[] | null; // [x, y, bearing]: where you last heard its beacon while walking
 };
 type Draft = Pick<Rocket, "name" | "color" | "fins" | "chute" | "cam" | "alt" | "bea" | "ballast"> & { base: number | null };
-type Still = { x: number; y: number; z: number; t: number; label: string };
+type Speck = { x: number; y: number; color: string; big: boolean };
+type Still = { x: number; y: number; z: number; t: number; label: string; specks?: Speck[] };
 type Fl = {
+  n: number;
   rocket: number;
   motor: number;
   t: number;
@@ -82,14 +99,13 @@ type Fl = {
   finsLost: boolean;
   tumbling: boolean;
   apogee: boolean;
-  defects: { eject: boolean; fin: boolean; elec: CargoKey | null };
+  defects: Rocket["defects"];
   samples: number[][]; // [t, x, y, z, speed]
-  trail: number[][]; // [azimuth, elevation, seen]
+  trail: number[][]; // [azimuth, elevation, seen], from wherever you stood
   visible: boolean;
-  lastSeen: { az: number; el: number; note: string } | null;
-  beacon: number | null;
+  beacon: number | null; // bearing from the plot's antenna
+  heard: (number | null)[]; // last bearing at each antenna
   said: string[];
-  landed: number; // real seconds since it came down, or -1
   land: { x: number; y: number; speed: number; kind: number } | null;
   parts: Parts | null;
   altData: boolean;
@@ -98,14 +114,7 @@ type Fl = {
   stills: Still[];
 };
 /** A flight as it is kept afterwards: what was seen, and what was brought back if it was found. */
-type Past = Fl & { snap: Rocket; day: number; n: number; found: boolean };
-type Hunt = {
-  me: number[];
-  searched: number[][];
-  rays: { x: number; y: number; az: number; label: string; color: string }[];
-  target: number[] | null;
-  note: string;
-};
+type Past = Fl & { snap: Rocket; day: number; found: boolean };
 type State = {
   seed: number;
   money: number;
@@ -113,27 +122,30 @@ type State = {
   rockets: Rocket[];
   nextId: number;
   launches: number;
-  phase: "workshop" | "pad" | "flight" | "hunt" | "report";
-  onPad: number | null;
-  defects: Fl["defects"];
-  tests: { swing: string; eject: string; elec: string; fins: string };
+  you: { x: number; y: number; to: number[] | null; masts: number; flags: number };
+  masts: number[][]; // antennas: the one on the plot first, then any you have set up
+  flags: { x: number; y: number; label: string }[];
   rail: { az: number; tilt: number };
-  motor: number;
   warp: number;
-  fl: Fl | null;
-  hunt: Hunt | null;
   reveals: number[][];
   pins: { x: number; y: number; color: string; name: string }[];
   wall: Still[];
   flights: Past[];
   firsts: string[];
+  notes: string[];
   best: number;
   draft: Draft;
 };
 
-const SAVE_KEY = "rocket-field-1";
+const SAVE_KEY = "rocket-field-2";
+const HUT = [-26.5, 6];
 const freshDraft = (): Draft => ({
   base: null, name: pick(NAMES), color: pick(COLORS), fins: 1, chute: 2, cam: false, alt: true, bea: false, ballast: 0,
+});
+const blankRocket = () => ({
+  x: 0, y: 0, known: false, inTree: false, ready: false, motor: 0,
+  defects: { eject: false, fin: false, elec: null }, tests: { swing: "", eject: "", elec: "", fins: "" },
+  fl: null, clues: [], homing: null,
 });
 function freshState(): State {
   return {
@@ -143,35 +155,57 @@ function freshState(): State {
     rockets: [],
     nextId: 1,
     launches: 0,
-    phase: "workshop",
-    onPad: null,
-    defects: { eject: false, fin: false, elec: null },
-    tests: { swing: "", eject: "", elec: "", fins: "" },
+    you: { x: -24, y: 0, to: null, masts: 0, flags: 0 },
+    masts: [[-14, 16]],
+    flags: [],
     rail: { az: 0, tilt: 0 },
-    motor: 0,
     warp: 1,
-    fl: null,
-    hunt: null,
     reveals: [[0, 0, 750]],
     pins: [],
     wall: [],
     flights: [],
     firsts: [],
+    notes: [],
     best: 0,
     draft: freshDraft(),
   };
 }
+/** Carries a game from the first version of this prototype into the world version. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function migrate(old: any): State {
+  const s = freshState();
+  for (const k of ["seed", "money", "clock", "nextId", "launches", "reveals", "pins", "wall", "firsts", "best"] as const) {
+    if (old[k] !== undefined) (s as Record<string, unknown>)[k] = old[k];
+  }
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const flights: any[] = old.flights ?? [];
+  s.flights = flights.map((f) => ({ ...f, n: f.n ?? 0, heard: [], snap: { ...f.snap, ...blankRocket(), where: "shelf" } }));
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  s.rockets = (old.rockets ?? []).flatMap((r: any) => {
+    const base = { ...r, ...blankRocket() };
+    if (r.where !== "lost") return [{ ...base, where: "shelf" }];
+    // A rocket given up for lost is still lying where it came down.
+    const last = flights.find((f) => !f.found && f.rocket === r.id && f.land);
+    return last ? [{ ...base, where: "ground", x: last.land.x, y: last.land.y, parts: last.parts ?? r.parts, inTree: !!last.inTree }] : [];
+  });
+  return s;
+}
 let state: State = freshState();
 try {
+  const fresh = new URLSearchParams(location.search).has("new");
   const saved = localStorage.getItem(SAVE_KEY);
-  if (saved && !new URLSearchParams(location.search).has("new")) state = { ...state, ...(JSON.parse(saved) as State) };
+  const old = localStorage.getItem("rocket-field-1");
+  if (saved && !fresh) state = { ...state, ...(JSON.parse(saved) as State) };
+  else if (old && !fresh) state = migrate(JSON.parse(old));
 } catch {
   // A broken save starts a new game.
 }
-const save = () => {
-  if (state.phase !== "flight") localStorage.setItem(SAVE_KEY, JSON.stringify(state));
-};
+const save = () => localStorage.setItem(SAVE_KEY, JSON.stringify(state));
 const rocketOf = (id: number | null) => state.rockets.find((r) => r.id === id)!;
+function say(text: string) {
+  state.notes.unshift(`${clockText(state.clock)} ${text}`);
+  state.notes.length = Math.min(state.notes.length, 6);
+}
 
 // ---------- Time, money, wind ----------
 
@@ -183,10 +217,27 @@ const duration = (mins: number) =>
   mins < 60 ? `${Math.round(mins)} min` : `${Math.floor(mins / 60)} h ${String(Math.round(mins % 60)).padStart(2, "0")}`;
 const dark = () => hourOf(state.clock) >= 20 || hourOf(state.clock) < 6;
 
+
 function advance(mins: number) {
-  const week = Math.floor(state.clock / (7 * 1440));
+  const before = state.clock;
   state.clock += mins;
-  if (Math.floor(state.clock / (7 * 1440)) > week) state.money += 60; // club dues come in weekly
+  if (Math.floor(state.clock / (7 * 1440)) > Math.floor(before / (7 * 1440))) {
+    state.money += 60;
+    say("The club's dues came in: $60.");
+  }
+  // Some nights it rains, at three in the morning, on whatever was left lying out.
+  if (Math.floor((state.clock - 180) / 1440) > Math.floor((before - 180) / 1440) && Math.random() < 0.3) {
+    say("It rained in the night.");
+    for (const r of state.rockets) {
+      if (r.where !== "ground") continue;
+      for (const k of CARGO_KEYS) if (r.parts[k] === "ok") r.parts[k] = "soaked";
+      if (r.fl) {
+        r.fl.parts = r.parts;
+        r.fl.altData = false;
+        r.fl.film = false;
+      }
+    }
+  }
 }
 
 /** Wind at the ground: speed in m/s, the compass direction it blows from, and how it turns with height. */
@@ -376,83 +427,238 @@ function build() {
   const cost = draftCost(d);
   if (cost > state.money) return;
   state.money -= cost;
-  advance(draftTime(d));
+  const time = draftTime(d);
   const parts: Parts = {
     body: "ok", fins: "ok", chute: d.chute ? "ok" : "none",
     cam: d.cam ? "ok" : "none", alt: d.alt ? "ok" : "none", bea: d.bea ? "ok" : "none",
   };
+  const spec = { name: d.name.trim() || "Nameless", color: d.color, fins: d.fins, chute: d.chute, cam: d.cam, alt: d.alt, bea: d.bea, ballast: d.ballast, parts };
   let rocket: Rocket;
   if (d.base === null) {
-    rocket = { id: state.nextId++, name: d.name.trim() || "Nameless", color: d.color, fins: d.fins, chute: d.chute, cam: d.cam, alt: d.alt, bea: d.bea, ballast: d.ballast, flights: 0, parts, where: "pad" };
+    rocket = { id: state.nextId++, flights: 0, where: "shelf", ...blankRocket(), ...spec } as Rocket;
     state.rockets.push(rocket);
   } else {
     rocket = rocketOf(d.base);
-    Object.assign(rocket, { name: d.name.trim() || rocket.name, color: d.color, fins: d.fins, chute: d.chute, cam: d.cam, alt: d.alt, bea: d.bea, ballast: d.ballast, parts, where: "pad" });
+    Object.assign(rocket, spec);
   }
-  state.onPad = rocket.id;
-  const carried = CARGO_KEYS.filter((k) => rocket[k]);
-  state.defects = {
+  const cargo = CARGO_KEYS.filter((k) => rocket[k]);
+  rocket.defects = {
     eject: rocket.chute > 0 && Math.random() < 0.22,
     fin: Math.random() < 0.15,
-    elec: carried.length && Math.random() < 0.2 ? pick(carried) : null,
+    elec: cargo.length && Math.random() < 0.2 ? pick(cargo) : null,
   };
-  state.tests = { swing: "", eject: "", elec: "", fins: "" };
-  state.phase = "pad";
+  rocket.tests = { swing: "", eject: "", elec: "", fins: "" };
+  rocket.ready = true;
+  if (rocket.where !== "carried" && carried().length < 2) rocket.where = "carried";
   state.draft = freshDraft();
+  skip(time);
+  say(`${rocket.name} is ready to fly${rocket.where === "carried" ? ", and under your arm" : ", on the shelf"}.`);
 }
 
-function test(which: keyof State["tests"]) {
-  const r = rocketOf(state.onPad);
-  advance(45);
+function test(r: Rocket, which: keyof Tests) {
+  skip(45);
   if (which === "swing") {
-    const m = marginOf(r, state.motor);
-    state.tests.swing = `With the ${MOTORS[state.motor].name.toLowerCase()} motor in, swung on a string it ` +
+    const m = marginOf(r, r.motor);
+    r.tests.swing = `With the ${MOTORS[r.motor].name.toLowerCase()} motor in, swung on a string it ` +
       (m < 0.25 ? "tumbles end over end." : m < 0.45 ? "points forward but wobbles." : "points straight into the air.");
   } else if (which === "eject") {
     state.money -= 2;
-    state.tests.eject = state.defects.eject ? "The charge fizzled and nothing came out. Repacked with a fresh one." : "Popped the nose off cleanly. Repacked.";
-    state.defects.eject = false;
+    r.tests.eject = r.defects.eject ? "The charge fizzled and nothing came out. Repacked with a fresh one." : "Popped the nose off cleanly. Repacked.";
+    r.defects.eject = false;
   } else if (which === "elec") {
-    state.tests.elec = state.defects.elec ? `The ${CARGO[state.defects.elec].name.toLowerCase()} was dead: a loose battery clip. Fixed.` : "Everything powers up.";
-    state.defects.elec = null;
+    r.tests.elec = r.defects.elec ? `The ${CARGO[r.defects.elec].name.toLowerCase()} was dead: a loose battery clip. Fixed.` : "Everything powers up.";
+    r.defects.elec = null;
   } else {
-    state.tests.fins = state.defects.fin ? "One fin came away in the hand. Glued again, properly this time." : "All fins hold.";
-    state.defects.fin = false;
+    r.tests.fins = r.defects.fin ? "One fin came away in the hand. Glued again, properly this time." : "All fins hold.";
+    r.defects.fin = false;
   }
+}
+
+// ---------- You, and the things in the world ----------
+
+const WALK = 83; // meters per minute
+const carried = () => state.rockets.filter((r) => r.where === "carried");
+const flying = () => state.rockets.filter((r) => r.where === "air");
+const onPad = () => state.rockets.find((r) => r.where === "pad");
+const nearYou = (x: number, y: number, r: number) => Math.hypot(state.you.x - x, state.you.y - y) < r;
+const atHut = () => nearYou(HUT[0], HUT[1], 13);
+const atPad = () => nearYou(0, 0, 8);
+const whereText = () => {
+  const { x, y } = state.you;
+  return atHut() ? "at the workshop" : atPad() ? "at the launch pad" : `${meters(Math.hypot(x, y))} ${compass(bearing(x, y))} of the pad`;
+};
+
+/** Lets time pass while you work, wait or sleep. Anything in the air keeps flying. */
+function skip(mins: number) {
+  let left = mins * 60;
+  while (left > 0) {
+    const dt = flying().length ? Math.min(left, 1) : left;
+    tick(dt, false);
+    left -= dt;
+  }
+}
+const sleep = () => skip((hourOf(state.clock) < 8 ? 8 * 60 : 32 * 60) - (state.clock % 1440));
+
+let strolled = 0;
+/** Moves the world on by `dt` seconds. */
+function tick(dt: number, walk: boolean) {
+  advance(dt / 60);
+  for (const r of flying()) {
+    let left = dt;
+    while (left > 1e-6 && r.where === "air") {
+      const h = Math.min(0.01, left);
+      stepFlight(r, r.fl!, h);
+      left -= h;
+    }
+  }
+  const you = state.you;
+  if (walk && you.to) {
+    const d = Math.hypot(you.to[0] - you.x, you.to[1] - you.y);
+    const step = (WALK / 60) * dt;
+    if (d <= step) {
+      you.x = you.to[0];
+      you.y = you.to[1];
+      you.to = null;
+      reveal(you.x, you.y, 140);
+    } else {
+      you.x += ((you.to[0] - you.x) / d) * step;
+      you.y += ((you.to[1] - you.y) / d) * step;
+      strolled += step;
+      if (strolled > 60) {
+        strolled = 0;
+        reveal(you.x, you.y, 120);
+      }
+    }
+    look();
+  }
+}
+
+/** Notices rockets lying near you, and listens for their beacons. */
+function look() {
+  const you = state.you;
+  for (const r of state.rockets) {
+    if (r.where !== "ground" || r.known) continue;
+    const d = Math.hypot(r.x - you.x, r.y - you.y);
+    const kind = kindAt(r.x, r.y);
+    const live = r.bea && r.parts.bea === "ok";
+    if (d < SEARCH_RADIUS[kind] * (r.inTree ? 1.4 : 1) * (dark() ? 0.3 : 1) || (live && d < 150)) {
+      r.known = true;
+      r.clues = [];
+      r.homing = null;
+      you.to = null;
+      reveal(r.x, r.y, 80);
+      say(`You spot ${r.name}, ${r.inTree ? "hanging in a tree" : kind === WATER ? "floating at the edge of the lake" : `lying in ${KIND_NAMES[kind]}`}, ${meters(d)} to the ${compass(bearing(r.x - you.x, r.y - you.y))}.`);
+    } else if (live && d < 900 && (!r.homing || Math.hypot(you.x - r.homing[0], you.y - r.homing[1]) > 80)) {
+      if (!r.homing) say(`You can hear ${r.name}'s beacon.`);
+      r.homing = [you.x, you.y, bearing(r.x - you.x, r.y - you.y) + (Math.random() - 0.5) * 16];
+    }
+  }
+}
+
+function pickUp(r: Rocket) {
+  if (carried().length >= 2) return;
+  if (r.inTree) skip(20);
+  say(`Picked up ${r.name}${r.inTree ? " after a climb" : ""}: ${condition(r, r.parts)}.`);
+  if (r.fl) state.pins.push({ x: Math.round(r.x), y: Math.round(r.y), color: r.color, name: r.name });
+  r.where = "carried";
+  r.inTree = false;
+}
+
+function putDown(r: Rocket) {
+  if (atHut()) r.where = "shelf";
+  else {
+    r.where = "ground";
+    r.x = state.you.x;
+    r.y = state.you.y;
+    r.known = true;
+  }
+}
+
+/** Files a flight with the others, keeping a thinned copy of its record. */
+function file(r: Rocket, f: Fl, found: boolean) {
+  const step = Math.ceil(f.samples.length / 200);
+  const past: Past = {
+    ...f,
+    samples: f.samples.filter((_, i) => i % step === 0 || i === f.samples.length - 1),
+    trail: [],
+    snap: { ...r, fl: null, clues: [], homing: null },
+    day: dayOf(state.clock),
+    found,
+    altData: found && f.altData,
+    film: found && f.film,
+  };
+  const at = state.flights.findIndex((q) => q.n === f.n);
+  if (at >= 0) state.flights[at] = past;
+  else state.flights.push(past);
+  return at >= 0 ? at : state.flights.length - 1;
+}
+
+/** At the workshop: read the altimeter, develop the film, and write the flight up. */
+function openUp(r: Rocket) {
+  const f = r.fl!;
+  skip(30);
+  viewing = file(r, f, true);
+  if (f.film) for (const s of f.stills) if (s.z > 40) reveal(s.x, s.y, s.z * 0.66);
+  const day = `Day ${dayOf(state.clock)}`;
+  const first = (text: string, key: string) => {
+    if (!state.firsts.some((line) => line.includes(key))) state.firsts.push(`${day}: ${text}`);
+  };
+  first(`first rocket brought home, ${r.name}`, "first rocket brought home,");
+  if (r.parts.body === "ok" && r.parts.fins === "ok") first(`first rocket brought home fit to fly again, ${r.name}`, "fit to fly again");
+  if (f.altData) {
+    const top = Math.max(...f.samples.map((s) => s[3]));
+    first(`first measured height, ${meters(top)}`, "first measured height");
+    if (top > state.best * 1.02 && state.best > 0) state.firsts.push(`${day}: highest yet measured, ${meters(top)} by ${r.name}`);
+    state.best = Math.max(state.best, top);
+    if (Math.max(...f.samples.map((s) => s[4])) > 340) first(`first flight measured faster than sound, ${r.name}`, "faster than sound");
+  }
+  if (f.film) {
+    first(`first pictures from the air, ${r.name}`, "first pictures from the air");
+    if (f.stills.some((s) => s.z > 1000)) first(`first picture from more than a kilometer up, ${r.name}`, "more than a kilometer up");
+  }
+  r.fl = null;
+  r.flights++;
+  r.where = "shelf";
+}
+
+function stopLooking(r: Rocket) {
+  r.clues = [];
+  r.homing = null;
+  if (r.fl) file(r, r.fl, false);
+  say(`Stopped looking for ${r.name}. It is still out there somewhere.`);
 }
 
 // ---------- Flight ----------
 
 const len = (v: number[]) => Math.hypot(v[0], v[1], v[2]);
-const WATCH = [-40, -24]; // where you stand during a launch, well back from the pad
 
 function launch() {
-  const r = rocketOf(state.onPad);
-  const m = MOTORS[state.motor];
+  const r = onPad();
+  if (!r) return;
+  const m = MOTORS[r.motor];
   if (state.money < m.cost || dark()) return;
   state.money -= m.cost;
-  advance(30);
   const w = windAt(state.clock);
   const tilt = state.rail.tilt * DEG;
   const az = state.rail.az * DEG;
-  state.fl = {
-    rocket: r.id, motor: state.motor, t: 0, p: [0, 0, 0], v: [0, 0, 0], dist: 0,
-    rail: [Math.sin(tilt) * Math.sin(az), Math.sin(tilt) * Math.cos(az), Math.cos(tilt)],
-    dry: dryMass(r), wind: w.speed, windDir: w.dir, veer: w.veer, margin: marginOf(r, state.motor),
-    chute: r.chute ? "packed" : "none", finsLost: false, tumbling: false, apogee: false,
-    defects: { ...state.defects }, samples: [], trail: [], visible: true, lastSeen: null, beacon: null,
-    said: ["Ignition."], landed: -1, land: null, parts: null, altData: false, film: false, inTree: false, stills: [],
-  };
   state.launches++;
-  r.where = "out";
-  state.phase = "flight";
+  r.fl = {
+    n: state.launches, rocket: r.id, motor: r.motor, t: 0, p: [0, 0, 0], v: [0, 0, 0], dist: 0,
+    rail: [Math.sin(tilt) * Math.sin(az), Math.sin(tilt) * Math.cos(az), Math.cos(tilt)],
+    dry: dryMass(r), wind: w.speed, windDir: w.dir, veer: w.veer, margin: marginOf(r, r.motor),
+    chute: r.chute ? "packed" : "none", finsLost: false, tumbling: false, apogee: false,
+    defects: { ...r.defects }, samples: [], trail: [], visible: true, beacon: null, heard: [],
+    said: ["Ignition."], land: null, parts: null, altData: false, film: false, inTree: false, stills: [],
+  };
+  r.where = "air";
+  r.ready = false;
+  r.clues = [];
+  r.homing = null;
   state.warp = 1;
   if (!state.firsts.length) state.firsts.push(`Day ${dayOf(state.clock)}: first launch, ${r.name}`);
-  render();
 }
 
-function stepFlight(f: Fl, dt: number) {
-  const r = rocketOf(f.rocket);
+function stepFlight(r: Rocket, f: Fl, dt: number) {
   const m = MOTORS[f.motor];
   const z = f.p[2];
   const rho = 1.225 * Math.exp(-z / 8500);
@@ -509,23 +715,23 @@ function stepFlight(f: Fl, dt: number) {
       if (f.visible) f.said.push(f.chute === "open" ? (r.chute === 1 ? "Streamer out." : "Parachute!") : "The parachute opened and tore away.");
     }
   }
-  if (Math.abs(f.p[0]) > WORLD / 2 - 60 || Math.abs(f.p[1]) > WORLD / 2 - 60) {
-    f.p[0] = clamp(f.p[0], -WORLD / 2 + 60, WORLD / 2 - 60);
-    f.p[1] = clamp(f.p[1], -WORLD / 2 + 60, WORLD / 2 - 60);
-  }
+  f.p[0] = clamp(f.p[0], -WORLD / 2 + 60, WORLD / 2 - 60);
+  f.p[1] = clamp(f.p[1], -WORLD / 2 + 60, WORLD / 2 - 60);
 
-  // What is recorded on board, and what you can see and hear from the pad.
+  // What is recorded on board, and what you can see and hear from where you stand.
   if (f.samples.length === 0 || f.t - f.samples[f.samples.length - 1][0] >= 0.2) {
     f.samples.push([f.t, f.p[0], f.p[1], Math.max(0, f.p[2]), len(f.v)]);
-    const ground = Math.hypot(f.p[0] - WATCH[0], f.p[1] - WATCH[1]);
+    const you = state.you;
+    const ground = Math.hypot(f.p[0] - you.x, f.p[1] - you.y);
     const range = Math.hypot(ground, f.p[2]);
     const el = Math.atan2(f.p[2], Math.max(1, ground)) / DEG;
-    const az = bearing(f.p[0] - WATCH[0], f.p[1] - WATCH[1]);
+    const az = bearing(f.p[0] - you.x, f.p[1] - you.y);
     const far = burning ? 7000 : f.chute === "open" ? (r.chute === 1 ? 1800 : 3500) : f.tumbling ? 1600 : 1300;
     const visible = range < 250 || (el > 2 && range < far);
     if (f.visible && !visible) {
       const doing = f.chute === "open" ? (r.chute === 1 ? "falling under its streamer" : "under its parachute") : f.v[2] > 0 ? "still climbing" : "falling";
-      f.lastSeen = { az, el, note: doing };
+      r.clues = r.clues.filter((c) => c.kind !== "seen");
+      r.clues.push({ kind: "seen", x: you.x, y: you.y, az, label: `${r.name} last seen, ${doing}` });
       f.said.push(el <= 2 ? `Gone behind the trees to the ${compass(az)}, ${doing}.` : `Lost sight of it, ${doing}: too small to see.`);
     }
     if (!f.visible && visible) {
@@ -533,24 +739,43 @@ function stepFlight(f: Fl, dt: number) {
     }
     if (f.visible && burning && f.t + 0.2 >= m.burn) f.said.push("Burnout.");
     f.visible = visible;
-    f.trail.push([az, el, visible ? 1 : 0]);
-    if (r.bea && f.defects.elec !== "bea" && (el > 0.5 || range < 1500)) f.beacon = (bearing(f.p[0] + 14, f.p[1] - 16) + (Math.random() - 0.5) * 4 + 360) % 360;
+    if (f.p[2] > 4 || f.trail.length) f.trail.push([az, el, visible ? 1 : 0]);
+    if (r.bea && f.defects.elec !== "bea") {
+      state.masts.forEach(([mx, my], i) => {
+        const flat = Math.hypot(f.p[0] - mx, f.p[1] - my);
+        if (Math.atan2(f.p[2], Math.max(1, flat)) / DEG > 0.5 || flat < 1500) {
+          f.heard[i] = (bearing(f.p[0] - mx, f.p[1] - my) + (Math.random() - 0.5) * 4 + 360) % 360;
+        }
+      });
+      f.beacon = f.heard[0] ?? null;
+    }
   }
 
   if (f.p[2] <= 0 && f.t > 0.3) {
     f.p[2] = 0;
     f.land = { x: f.p[0], y: f.p[1], speed: len(f.v), kind: kindAt(f.p[0], f.p[1]) };
-    f.landed = 0;
+    assess(r, f);
+    r.parts = f.parts!;
+    r.where = "ground";
+    r.x = f.land.x;
+    r.y = f.land.y;
+    r.inTree = f.inTree;
+    r.known = f.visible;
     if (f.visible) {
-      f.lastSeen = { az: bearing(f.p[0] - WATCH[0], f.p[1] - WATCH[1]), el: 0, note: "coming down" };
-      f.said.push(`Down, in plain sight to the ${compass(f.lastSeen.az)}.`);
+      r.clues = [];
+      f.said.push("Down, in plain sight.");
+      say(`${r.name} is down, in plain sight to the ${compass(bearing(r.x - state.you.x, r.y - state.you.y))}.`);
+    } else {
+      f.heard.forEach((az, i) => {
+        if (az !== null && az !== undefined) r.clues.push({ kind: "beacon", x: state.masts[i][0], y: state.masts[i][1], az, label: `${r.name}'s beacon, last heard` });
+      });
+      say(`${r.name} must be down by now.`);
     }
   }
 }
 
 /** What the landing did to each part, and whether the record and the film survived. */
-function assess(f: Fl) {
-  const r = rocketOf(f.rocket);
+function assess(r: Rocket, f: Fl) {
   const { speed, kind } = f.land!;
   f.inTree = kind === FOREST && f.chute === "open" && r.chute > 1;
   const hit = f.inTree ? 0 : speed;
@@ -571,141 +796,17 @@ function assess(f: Fl) {
     const end = f.samples[f.samples.length - 1][0];
     const top = f.samples.reduce((best, s) => (s[3] > best[3] ? s : best));
     const times = [0.6, top[0] * 0.3, top[0] * 0.6, top[0] * 0.85, top[0], top[0] + (end - top[0]) * 0.25, top[0] + (end - top[0]) * 0.6, top[0] + (end - top[0]) * 0.9];
+    // Anything of yours lying in the open shows up on the film as a speck, a parachute as a larger one.
+    const lying = state.rockets.filter((q) => q !== r && q.where === "ground" && (q.inTree || kindAt(q.x, q.y) !== FOREST));
     f.stills = times.map((t) => {
       const s = f.samples.reduce((best, q) => (Math.abs(q[0] - t) < Math.abs(best[0] - t) ? q : best));
-      return { x: s[1], y: s[2], z: s[3], t: s[0], label: `${r.name}, day ${dayOf(state.clock)}` };
+      const half = s[3] * 0.7;
+      const specks = half > 1600 ? [] : lying
+        .filter((q) => Math.hypot(q.x - s[1], q.y - s[2]) < half * 1.4)
+        .map((q) => ({ x: q.x, y: q.y, color: q.color, big: q.chute > 1 && q.parts.chute !== "packed" }));
+      return { x: s[1], y: s[2], z: s[3], t: s[0], label: `${r.name}, day ${dayOf(state.clock)}`, specks };
     });
   }
-}
-
-function endFlight() {
-  const f = state.fl!;
-  advance(Math.ceil(f.t / 60));
-  assess(f);
-  const rays: Hunt["rays"] = [];
-  if (f.lastSeen) rays.push({ x: WATCH[0], y: WATCH[1], az: f.lastSeen.az, label: `last seen, ${f.lastSeen.note}`, color: "#c7482b" });
-  if (f.beacon !== null) rays.push({ x: -14, y: 16, az: f.beacon, label: "last beacon bearing at the antenna", color: "#2f6fb0" });
-  state.hunt = { me: [...WATCH], searched: [], rays, target: null, note: "" };
-  state.phase = "hunt";
-  render();
-}
-
-// ---------- The hunt ----------
-
-const WALK = 83; // meters per minute
-const beaconAlive = () => state.fl!.parts!.bea === "ok";
-
-function search() {
-  const h = state.hunt!;
-  const f = state.fl!;
-  if (!h.target || dark()) return;
-  const [tx, ty] = h.target;
-  const d = Math.hypot(tx - h.me[0], ty - h.me[1]);
-  for (let s = 0; s <= d; s += 80) reveal(h.me[0] + ((tx - h.me[0]) * s) / Math.max(1, d), h.me[1] + ((ty - h.me[1]) * s) / Math.max(1, d), 120);
-  reveal(tx, ty, 260);
-  advance(d / WALK + 20);
-  h.me = [tx, ty];
-  h.target = null;
-  const radius = SEARCH_RADIUS[kindAt(tx, ty)];
-  const off = Math.hypot(f.land!.x - tx, f.land!.y - ty);
-  h.note = `Searched ${KIND_NAMES[kindAt(tx, ty)]}: nothing within ${radius} m.`;
-  if (beaconAlive() && off < 900) {
-    const az = bearing(f.land!.x - tx, f.land!.y - ty) + (Math.random() - 0.5) * 16;
-    h.rays.push({ x: tx, y: ty, az, label: "beacon heard from here", color: "#2f6fb0" });
-    h.note += ` The beacon is beeping somewhere to the ${compass(az)}.`;
-  }
-  if (off < radius || (beaconAlive() && off < 200)) {
-    found();
-    return;
-  }
-  h.searched.push([tx, ty, radius]);
-  if (dark()) h.note += " It is getting too dark to search.";
-}
-
-/** Files the current flight with the others, keeping a thinned copy of its record. */
-function file(found: boolean) {
-  const f = state.fl!;
-  const r = rocketOf(f.rocket);
-  const step = Math.ceil(f.samples.length / 200);
-  state.flights.push({
-    ...f,
-    samples: f.samples.filter((_, i) => i % step === 0 || i === f.samples.length - 1),
-    trail: [],
-    snap: { ...r, parts: f.parts ?? r.parts },
-    day: dayOf(state.clock),
-    n: state.flights.length + 1,
-    found,
-    altData: found && f.altData,
-    film: found && f.film,
-  });
-}
-
-function found() {
-  const f = state.fl!;
-  const r = rocketOf(f.rocket);
-  state.pins.push({ x: Math.round(f.land!.x), y: Math.round(f.land!.y), color: r.color, name: r.name });
-  if (f.film) for (const s of f.stills) if (s.z > 40) reveal(s.x, s.y, s.z * 0.66);
-  state.phase = "report";
-}
-
-function goHome(giveUp: boolean) {
-  const h = state.hunt!;
-  const f = state.fl!;
-  advance(Math.hypot(h.me[0], h.me[1]) / WALK);
-  h.me = [...WATCH];
-  h.target = null;
-  if (giveUp) {
-    file(false);
-    rocketOf(f.rocket).where = "lost";
-    state.fl = null;
-    state.hunt = null;
-    state.onPad = null;
-    state.phase = "workshop";
-    return;
-  }
-  sleep();
-  h.note = "A new day.";
-  if (Math.random() < 0.3) {
-    h.note = "It rained in the night.";
-    for (const k of CARGO_KEYS) if (f.parts![k] === "ok") f.parts![k] = "soaked";
-    f.altData = false;
-    f.film = false;
-  }
-}
-
-function sleep() {
-  advance((hourOf(state.clock) < 8 ? 8 * 60 : 32 * 60) - (state.clock % 1440));
-}
-
-function carryHome() {
-  const f = state.fl!;
-  const r = rocketOf(f.rocket);
-  advance(Math.hypot(f.land!.x, f.land!.y) / WALK);
-  r.parts = f.parts!;
-  file(true);
-  r.flights++;
-  r.where = r.parts.body === "crushed" ? "scrap" : "shelf";
-  const day = `Day ${dayOf(state.clock)}`;
-  const first = (text: string, key: string) => {
-    if (!state.firsts.some((line) => line.includes(key))) state.firsts.push(`${day}: ${text}`);
-  };
-  first(`first rocket brought home, ${r.name}`, "first rocket brought home,");
-  if (r.parts.body === "ok" && r.parts.fins === "ok") first(`first rocket brought home fit to fly again, ${r.name}`, "fit to fly again");
-  if (f.altData) {
-    const top = Math.max(...f.samples.map((s) => s[3]));
-    first(`first measured height, ${meters(top)}`, "first measured height");
-    if (top > state.best * 1.02 && state.best > 0) state.firsts.push(`${day}: highest yet measured, ${meters(top)} by ${r.name}`);
-    state.best = Math.max(state.best, top);
-    if (Math.max(...f.samples.map((s) => s[4])) > 340) first(`first flight measured faster than sound, ${r.name}`, "faster than sound");
-  }
-  if (f.film) {
-    first(`first pictures from the air, ${r.name}`, "first pictures from the air");
-    if (f.stills.some((s) => s.z > 1000)) first(`first picture from more than a kilometer up, ${r.name}`, "more than a kilometer up");
-  }
-  state.fl = null;
-  state.hunt = null;
-  state.onPad = null;
-  state.phase = "workshop";
 }
 
 // ---------- Drawing: the map ----------
@@ -727,10 +828,12 @@ function resize() {
 const sx = (x: number) => W / 2 + (x - view.cx) * view.s;
 const sy = (y: number) => H / 2 - (y - view.cy) * view.s;
 
+
 function drawMap() {
   const dpr = window.devicePixelRatio || 1;
   if (shownStale) refreshShown();
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.setLineDash([]);
   ctx.fillStyle = "#e9e1cc";
   ctx.fillRect(0, 0, W, H);
   // Blank paper with a kilometer grid where nothing is known.
@@ -753,88 +856,128 @@ function drawMap() {
 
   ctx.font = "12px system-ui";
   ctx.textAlign = "left";
+  const ink = "#2b2a26";
   if (view.s > 0.9) {
-    ctx.fillStyle = "#2b2a26";
+    ctx.fillStyle = ink;
     for (const [label, x, y] of [["workshop", -32, 12], ["antenna", -11, 20], ["launch pad", 3, 3], ["track to the road", -150, -105]] as const) {
       ctx.fillText(label, sx(x) + 4, sy(y) - 4);
     }
-    if (state.phase === "pad" || state.phase === "flight") ctx.fillText("you watch from here", sx(WATCH[0]) + 6, sy(WATCH[1]) + 14);
   }
+
+  // Where past flights came down.
   for (const pin of state.pins) {
     ctx.fillStyle = pin.color;
-    ctx.strokeStyle = "#fff";
+    ctx.globalAlpha = 0.55;
+    ctx.beginPath();
+    ctx.arc(sx(pin.x), sy(pin.y), 3, 0, 7);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+
+  // Things you have put out there.
+  state.masts.slice(1).forEach(([x, y]) => {
+    ctx.strokeStyle = ink;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.arc(sx(pin.x), sy(pin.y), 4.5, 0, 7);
-    ctx.fill();
+    ctx.arc(sx(x), sy(y), 5, 0, 7);
+    ctx.moveTo(sx(x) - 8, sy(y));
+    ctx.lineTo(sx(x) + 8, sy(y));
+    ctx.moveTo(sx(x), sy(y) - 8);
+    ctx.lineTo(sx(x), sy(y) + 8);
     ctx.stroke();
-    ctx.fillStyle = "#2b2a26";
-    ctx.fillText(pin.name, sx(pin.x) + 8, sy(pin.y) + 4);
-  }
-
-  if (state.phase === "pad") {
-    const az = state.rail.az * DEG;
-    const reach = 30 + state.rail.tilt * 6;
-    ctx.strokeStyle = "#c7482b";
-    ctx.lineWidth = 2;
+    ctx.fillStyle = ink;
+    ctx.fillText("antenna", sx(x) + 10, sy(y) - 6);
+  });
+  for (const flag of state.flags) {
+    const x = sx(flag.x);
+    const y = sy(flag.y);
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(sx(0), sy(0));
-    ctx.lineTo(sx(0) + Math.sin(az) * reach, sy(0) - Math.cos(az) * reach);
+    ctx.moveTo(x, y);
+    ctx.lineTo(x, y - 14);
     ctx.stroke();
+    ctx.fillStyle = "#c7482b";
+    ctx.beginPath();
+    ctx.moveTo(x, y - 14);
+    ctx.lineTo(x + 9, y - 10.5);
+    ctx.lineTo(x, y - 7);
+    ctx.fill();
+    ctx.fillStyle = ink;
+    ctx.fillText(flag.label, x + 11, y - 6);
   }
 
-  const h = state.hunt;
-  if (h && (state.phase === "hunt" || state.phase === "report")) {
-    for (const [x, y, r] of h.searched) {
-      ctx.fillStyle = "rgba(255, 250, 235, 0.35)";
-      ctx.strokeStyle = "rgba(60, 50, 30, 0.7)";
-      ctx.setLineDash([4, 4]);
+  // Lines toward rockets you have not found, and the rockets you know about.
+  let row = 0;
+  for (const r of state.rockets) {
+    if (r.where === "pad" && state.rail.tilt) {
+      const az = state.rail.az * DEG;
+      const reach = 30 + state.rail.tilt * 6;
+      ctx.strokeStyle = "#c7482b";
+      ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(sx(x), sy(y), r * view.s, 0, 7);
-      ctx.fill();
+      ctx.moveTo(sx(0), sy(0));
+      ctx.lineTo(sx(0) + Math.sin(az) * reach, sy(0) - Math.cos(az) * reach);
       ctx.stroke();
     }
-    h.rays.forEach((ray, i) => {
-      const a = ray.az * DEG;
-      const out = (140 + (i % 3) * 22) / view.s;
-      ctx.strokeStyle = ray.color;
+    if (r.where !== "ground" && r.where !== "air") continue;
+    const lines = r.known ? [] : [...r.clues, ...(r.homing ? [{ kind: "beacon", x: r.homing[0], y: r.homing[1], az: r.homing[2], label: `${r.name}'s beacon, from here` }] : [])];
+    for (const clue of lines) {
+      const a = clue.az * DEG;
+      const out = (120 + (row++ % 4) * 26) / view.s;
+      ctx.strokeStyle = ctx.fillStyle = clue.kind === "seen" ? "#c7482b" : "#2f6fb0";
       ctx.setLineDash([8, 6]);
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.moveTo(sx(ray.x), sy(ray.y));
-      ctx.lineTo(sx(ray.x + Math.sin(a) * 12000), sy(ray.y + Math.cos(a) * 12000));
+      ctx.moveTo(sx(clue.x), sy(clue.y));
+      ctx.lineTo(sx(clue.x + Math.sin(a) * 12000), sy(clue.y + Math.cos(a) * 12000));
       ctx.stroke();
-      ctx.fillStyle = ray.color;
-      ctx.fillText(ray.label, sx(ray.x + Math.sin(a) * out) + 6, sy(ray.y + Math.cos(a) * out) + (i % 3) * 14);
-    });
-    ctx.setLineDash([]);
-    if (h.target) {
-      ctx.strokeStyle = "#2b2a26";
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(sx(h.me[0]), sy(h.me[1]));
-      ctx.lineTo(sx(h.target[0]), sy(h.target[1]));
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(sx(h.target[0]), sy(h.target[1]), SEARCH_RADIUS[knownAt(h.target[0], h.target[1]) ? kindAt(h.target[0], h.target[1]) : MEADOW] * view.s, 0, 7);
-      ctx.stroke();
-      ctx.fillStyle = "#2b2a26";
-      ctx.beginPath();
-      ctx.arc(sx(h.target[0]), sy(h.target[1]), 3, 0, 7);
-      ctx.fill();
-      if (state.phase === "hunt" && !dark()) {
-        const far = Math.hypot(h.target[0] - h.me[0], h.target[1] - h.me[1]);
-        ctx.fillText(`click again to walk here and search (${duration(far / WALK + 20)})`, sx(h.target[0]) + 10, sy(h.target[1]) + 4);
-      }
+      ctx.setLineDash([]);
+      ctx.fillText(clue.label, sx(clue.x + Math.sin(a) * out) + 6, sy(clue.y + Math.cos(a) * out) + 4);
     }
-    ctx.fillStyle = "#2b2a26";
-    ctx.beginPath();
-    ctx.arc(sx(h.me[0]), sy(h.me[1]), 5, 0, 7);
-    ctx.fill();
-    ctx.fillText("you", sx(h.me[0]) + 8, sy(h.me[1]) - 6);
+    if (r.where === "ground" && r.known) {
+      ctx.strokeStyle = "#fff";
+      ctx.fillStyle = r.color;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(sx(r.x), sy(r.y), 5.5, 0, 7);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = ink;
+      ctx.fillText(r.name, sx(r.x) + 9, sy(r.y) + 4);
+    }
   }
 
-  // Wind at the pad, and a scale.
+  // You.
+  const you = state.you;
+  if (you.to) {
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 4]);
+    ctx.beginPath();
+    ctx.moveTo(sx(you.x), sy(you.y));
+    ctx.lineTo(sx(you.to[0]), sy(you.to[1]));
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.arc(sx(you.to[0]), sy(you.to[1]), 3, 0, 7);
+    ctx.stroke();
+  }
+  ctx.fillStyle = ink;
+  ctx.strokeStyle = "#fff";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(sx(you.x), sy(you.y), 5, 0, 7);
+  ctx.fill();
+  ctx.stroke();
+  for (const r of carried()) {
+    ctx.fillStyle = r.color;
+    ctx.fillRect(sx(you.x) + 5 + carried().indexOf(r) * 5, sy(you.y) - 9, 3, 12);
+  }
+  ctx.fillStyle = ink;
+  ctx.fillText("you", sx(you.x) + 8, sy(you.y) - 10);
+
+  // Wind where you are, and a scale.
   const w = windAt(state.clock);
   const cx = W - 54;
   const cy = 54;
@@ -847,7 +990,7 @@ function drawMap() {
   ctx.fillText("N", cx, cy - 27);
   const to = (w.dir + 180) * DEG;
   const size = 8 + w.speed * 2.6;
-  ctx.strokeStyle = "#2b2a26";
+  ctx.strokeStyle = ink;
   ctx.lineWidth = 2.5;
   ctx.beginPath();
   ctx.moveTo(cx - Math.sin(to) * size, cy + Math.cos(to) * size);
@@ -856,16 +999,20 @@ function drawMap() {
   ctx.moveTo(cx + Math.sin(to) * size, cy - Math.cos(to) * size);
   ctx.lineTo(cx + Math.sin(to + 0.5) * (size - 9), cy - Math.cos(to + 0.5) * (size - 9));
   ctx.stroke();
-  ctx.fillStyle = "#2b2a26";
+  ctx.fillStyle = ink;
   ctx.fillText(`wind ${w.speed.toFixed(0)} m/s`, cx, cy + 56);
   const bar = [100, 200, 500, 1000, 2000, 5000].find((m) => m * view.s > 70) ?? 5000;
-  ctx.strokeStyle = "#2b2a26";
+  ctx.strokeStyle = ink;
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.moveTo(W - 20 - bar * view.s, H - 18);
   ctx.lineTo(W - 20, H - 18);
   ctx.stroke();
   ctx.fillText(meters(bar), W - 20 - (bar * view.s) / 2, H - 24);
+  if (dark()) {
+    ctx.fillStyle = "rgba(20, 24, 50, 0.35)";
+    ctx.fillRect(0, 0, W, H);
+  }
 }
 
 // ---------- Drawing: the sky from the pad ----------
@@ -972,6 +1119,16 @@ function drawStill(canvas: HTMLCanvasElement, s: Still) {
   g.drawImage(terrain, -WORLD / 2, -WORLD / 2, WORLD, WORLD);
   g.restore();
   drawPlot(g);
+  for (const speck of s.specks ?? []) {
+    g.fillStyle = speck.big ? "#f4f1e8" : speck.color;
+    g.beginPath();
+    g.arc(speck.x, speck.y, (speck.big ? 3 : 1.6) / k, 0, 7);
+    g.fill();
+    g.fillStyle = speck.color;
+    g.beginPath();
+    g.arc(speck.x, speck.y, 1.2 / k, 0, 7);
+    g.fill();
+  }
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.fillStyle = `rgba(205, 220, 230, ${Math.min(0.5, s.z / 9000)})`;
   g.fillRect(0, 0, size, size);
@@ -1164,107 +1321,129 @@ const condition = (r: Rocket, p: Parts) => {
   return bits.length ? bits.join(", ") : "in good shape";
 };
 
-function panelHTML(): string {
+
+const act = (name: string, v: number | string, label: string, more = "") =>
+  `<button data-act="${name}" data-v="${v}" ${more}>${label}</button>`;
+const dotOf = (r: Rocket) => `<span class="dot" style="background:${r.color}"></span>`;
+
+function workbenchHTML() {
   const d = state.draft;
-  if (state.phase === "workshop") {
-    const fit = state.rockets.filter((r) => r.where === "shelf");
-    const cost = draftCost(d);
-    return `
-      <h2>Workshop</h2>
-      <div class="row"><span>Start from</span><div>
-        ${choice("base", "new", "A new kit", d.base === null, `$${KIT_COST}`)}
-        ${fit.map((r) => choice("base", r.id, r.name, d.base === r.id, "refit")).join("")}
-      </div></div>
-      <div class="row"><span>Name</span><div><input type="text" id="name" maxlength="18" value="${d.name.replace(/"/g, "")}"></div></div>
-      <div class="row"><span>Paint</span><div>
-        ${COLORS.map((c) => `<button class="swatch ${d.color === c ? "on" : ""}" style="background:${c}" data-act="color" data-v="${c}"></button>`).join("")}
-      </div></div>
-      <div class="row"><span>Fins</span><div>${FINS.map((f, i) => choice("fins", i, f.name, d.fins === i, `$${f.cost}`)).join("")}</div></div>
-      <div class="row"><span>Recovery</span><div>${CHUTES.map((c, i) => choice("chute", i, c.name, d.chute === i, c.cost ? `$${c.cost}` : "")).join("")}</div></div>
-      <div class="row"><span>Carries</span><div>${CARGO_KEYS.map((k) => choice("cargo", k, CARGO[k].name, d[k], `$${CARGO[k].cost}`)).join("")}</div></div>
-      <div class="row"><span>Nose weight</span><div>${[0, 100, 200].map((b) => choice("ballast", b, b ? `${b} g` : "None", d.ballast === b)).join("")}</div></div>
-      <p class="dim">Weighs ${Math.round(dryMass(d) * 1000)} g without a motor. Parts still good from a refit cost nothing.</p>
-      <button class="go" data-act="build" ${cost > state.money ? "disabled" : ""}>${d.base === null ? "Build" : "Refit"} it: $${cost}, ${duration(draftTime(d))}</button>
-      <button class="wide" data-act="sleep">Call it a day</button>`;
+  const fit = state.rockets.filter((r) => (r.where === "shelf" || r.where === "carried") && !r.fl && r.parts.body !== "crushed");
+  const cost = draftCost(d);
+  return `
+    <h3>Workbench</h3>
+    <div class="row"><span>Start from</span><div>
+      ${choice("base", "new", "A new kit", d.base === null, `$${KIT_COST}`)}
+      ${fit.map((r) => choice("base", r.id, r.name, d.base === r.id, "refit")).join("")}
+    </div></div>
+    <div class="row"><span>Name</span><div><input type="text" id="name" maxlength="18"></div></div>
+    <div class="row"><span>Paint</span><div>
+      ${COLORS.map((c) => `<button class="swatch ${d.color === c ? "on" : ""}" style="background:${c}" data-act="color" data-v="${c}"></button>`).join("")}
+    </div></div>
+    <div class="row"><span>Fins</span><div>${FINS.map((f, i) => choice("fins", i, f.name, d.fins === i, `$${f.cost}`)).join("")}</div></div>
+    <div class="row"><span>Recovery</span><div>${CHUTES.map((c, i) => choice("chute", i, c.name, d.chute === i, c.cost ? `$${c.cost}` : "")).join("")}</div></div>
+    <div class="row"><span>Carries</span><div>${CARGO_KEYS.map((k) => choice("cargo", k, CARGO[k].name, d[k], `$${CARGO[k].cost}`)).join("")}</div></div>
+    <div class="row"><span>Nose weight</span><div>${[0, 100, 200].map((b) => choice("ballast", b, b ? `${b} g` : "None", d.ballast === b)).join("")}</div></div>
+    <p class="dim">Weighs ${Math.round(dryMass(d) * 1000)} g without a motor. Parts still good from a refit cost nothing.</p>
+    <button class="go" data-act="build" ${cost > state.money ? "disabled" : ""}>${d.base === null ? "Build" : "Refit"} it: $${cost}, ${duration(draftTime(d))}</button>`;
+}
+
+function padHTML(r: Rocket) {
+  const t = r.tests;
+  const testRow = (key: keyof Tests, label: string, show: boolean) =>
+    !show ? "" : `<li>${t[key] ? `<b>${label}.</b> ${t[key]}` : `${act("test", key, label)} <span class="dim">45 min</span>`}</li>`;
+  const m = MOTORS[r.motor];
+  return `
+    <h3>${dotOf(r)}${r.name} is on the pad</h3>
+    <p class="dim">${FINS[r.fins].name} fins, ${CHUTES[r.chute].name.toLowerCase()}, carrying ${CARGO_KEYS.filter((k) => r[k]).map((k) => CARGO[k].name.toLowerCase()).join(", ") || "nothing"}${r.ballast ? `, ${r.ballast} g in the nose` : ""}. ${r.flights ? `Flown ${r.flights} time${r.flights > 1 ? "s" : ""}.` : "Never flown."}</p>
+    <div class="row"><span>Motor</span><div>${MOTORS.map((x, i) => choice("motor", i, x.name, r.motor === i, `$${x.cost}`)).join("")}</div></div>
+    <ul>
+      ${testRow("swing", "Swing it on a string", true)}
+      ${testRow("eject", "Fire the ejection charge", r.chute > 0)}
+      ${testRow("fins", "Pull on the fins", true)}
+      ${testRow("elec", "Switch everything on", CARGO_KEYS.some((k) => r[k]))}
+    </ul>
+    ${(Object.keys(t) as (keyof Tests)[]).filter((k) => !t[k]).length > 1 ? `<button class="wide" data-act="tests">Run all the ground tests</button>` : ""}
+    <div class="row"><span>Lean toward</span><div><input type="range" id="rail-az" min="0" max="355" step="5"></div></div>
+    <div class="row"><span>Lean</span><div><input type="range" id="rail-tilt" min="0" max="15" step="1"></div></div>
+    <p id="rail-text"></p>
+    <button class="go" data-act="launch" ${state.money < m.cost || dark() ? "disabled" : ""}>${dark() ? "Too dark to launch" : `Launch: $${m.cost} for the motor`}</button>
+    ${act("unpad", r.id, "Take it off the pad", carried().length >= 2 ? "disabled" : "")}`;
+}
+
+function panelHTML(): string {
+  const you = state.you;
+  const hands = carried();
+  const full = hands.length >= 2;
+  let html = `<div class="row"><span>Walk to</span><div>
+      ${act("walk", "hut", "The workshop", atHut() ? "disabled" : "")}${act("walk", "pad", "The pad", atPad() ? "disabled" : "")}
+    </div></div>`;
+
+  if (hands.length || you.masts || you.flags) {
+    html += `<h3>You are carrying</h3><ul>
+      ${hands.map((r) => `<li>${dotOf(r)}<b>${r.name}</b>: ${r.fl ? "not opened since its flight" : r.ready ? "ready to fly" : condition(r, r.parts)} ${act("drop", r.id, atHut() ? "Shelve" : "Put down")}</li>`).join("")}
+      ${you.masts ? `<li>${you.masts} antenna mast${you.masts > 1 ? "s" : ""} ${act("mast", 0, "Set one up here")}</li>` : ""}
+      ${you.flags ? `<li>${you.flags} flag${you.flags > 1 ? "s" : ""} ${act("flag", 0, "Plant one here")}</li>` : ""}
+    </ul>`;
   }
-  if (state.phase === "pad") {
-    const r = rocketOf(state.onPad);
-    const t = state.tests;
-    const testRow = (key: keyof State["tests"], label: string, show: boolean) =>
-      !show ? "" : `<li>${t[key] ? `<b>${label}.</b> ${t[key]}` : `<button data-act="test" data-v="${key}">${label}</button> <span class="dim">45 min</span>`}</li>`;
-    const m = MOTORS[state.motor];
-    return `
-      <h2><span class="dot" style="background:${r.color}"></span>${r.name} on the pad</h2>
-      <p class="dim">${FINS[r.fins].name} fins, ${CHUTES[r.chute].name.toLowerCase()}, carrying ${CARGO_KEYS.filter((k) => r[k]).map((k) => CARGO[k].name.toLowerCase()).join(", ") || "nothing"}${r.ballast ? `, ${r.ballast} g in the nose` : ""}. ${r.flights ? `Flown ${r.flights} time${r.flights > 1 ? "s" : ""}.` : "Never flown."}</p>
-      <div class="row"><span>Motor</span><div>${MOTORS.map((x, i) => choice("motor", i, x.name, state.motor === i, `$${x.cost}`)).join("")}</div></div>
-      <h3>Ground tests</h3>
-      <ul>
-        ${testRow("swing", "Swing it on a string", true)}
-        ${testRow("eject", "Fire the ejection charge", r.chute > 0)}
-        ${testRow("fins", "Pull on the fins", true)}
-        ${testRow("elec", "Switch everything on", CARGO_KEYS.some((k) => r[k]))}
-      </ul>
-      ${(Object.keys(t) as (keyof State["tests"])[]).filter((k) => !t[k]).length > 1 ? `<button class="wide" data-act="tests">Run all of them</button>` : ""}
-      <h3>Launch rail</h3>
-      <div class="row"><span>Lean toward</span><div><input type="range" id="rail-az" min="0" max="355" step="5" value="${state.rail.az}"></div></div>
-      <div class="row"><span>Lean</span><div><input type="range" id="rail-tilt" min="0" max="15" step="1" value="${state.rail.tilt}"></div></div>
-      <p id="rail-text"></p>
-      <button class="go" data-act="launch" ${state.money < m.cost || dark() ? "disabled" : ""}>${dark() ? "Too dark to launch" : `Launch: $${m.cost} for the motor`}</button>
-      <button class="wide" data-act="sleep">Wait for tomorrow</button>`;
+
+  const lying = state.rockets.filter((r) => r.where === "ground" && r.known && nearYou(r.x, r.y, 14));
+  if (lying.length) {
+    html += `<h3>At your feet</h3><ul>${lying.map((r) => `<li>${dotOf(r)}<b>${r.name}</b>${r.inTree ? ", up in a tree" : ""}: ${condition(r, r.parts)} ${act("pickup", r.id, r.inTree ? "Climb for it (20 min)" : "Pick up", full ? "disabled" : "")}</li>`).join("")}</ul>`;
   }
-  if (state.phase === "flight") {
-    return `<h2>${rocketOf(state.fl!.rocket).name} is flying</h2>
-      <div class="row"><span>Watch at</span><div>${[1, 4, 16].map((w) => choice("warp", w, `${w}x`, state.warp === w)).join("")}</div></div>
-      <p class="dim">The sky from the pad, north at the top, straight up in the middle.</p>`;
-  }
-  if (state.phase === "hunt" || state.phase === "report") {
-    const h = state.hunt!;
-    const f = state.fl!;
-    const r = rocketOf(f.rocket);
-    let pickText = `<p class="dim">Click the map to choose where to look.</p>`;
-    if (h.target) {
-      const d2 = Math.hypot(h.target[0] - h.me[0], h.target[1] - h.me[1]);
-      const seen = knownAt(h.target[0], h.target[1]);
-      pickText = `<p>${meters(d2)} away, ${seen ? KIND_NAMES[kindAt(h.target[0], h.target[1])] : "land you have not seen"}.</p>
-        <button class="go" data-act="search" ${dark() ? "disabled" : ""}>Walk there and search: ${duration(d2 / WALK + 20)}</button>`;
+
+  if (atPad()) {
+    const r = onPad();
+    if (r) html += padHTML(r);
+    else {
+      html += `<h3>The launch pad</h3>` + (hands.length
+        ? `<ul>${hands.map((q) => `<li>${q.ready ? act("set", q.id, `Set ${q.name} on the pad`) : `${q.name} has to go back to the workbench before it can fly${q.fl ? " again" : ""}.`}</li>`).join("")}</ul>`
+        : `<p class="dim">Empty. Bring a rocket from the workshop.</p>`);
     }
-    return `
-      <h2>Find ${r.name}</h2>
-      <h3>What you have to go on</h3>
-      <ul>${f.said.map((line) => `<li>${line}</li>`).join("")}
-      ${f.beacon !== null ? `<li>The antenna last heard the beacon toward ${bearingText(f.beacon)}.</li>` : ""}
-      ${!f.lastSeen && f.beacon === null ? "<li>Nobody saw where it went.</li>" : ""}</ul>
-      ${h.note ? `<p>${h.note}</p>` : ""}
-      ${dark() ? `<p class="bad">It is too dark to search.</p>` : pickText}
-      <button class="wide" data-act="home">Go home, look again tomorrow</button>
-      <button class="wide" data-act="giveup">Give ${r.name} up for lost</button>`;
   }
-  return "";
+
+  if (atHut()) {
+    const shelf = state.rockets.filter((r) => r.where === "shelf");
+    const unopened = state.rockets.filter((r) => (r.where === "shelf" || r.where === "carried") && r.fl);
+    html += unopened.map((r) => `<button class="go" data-act="open" data-v="${r.id}">Open ${r.name} up: read the altimeter, develop the film (30 min)</button>`).join("");
+    if (shelf.length) {
+      html += `<h3>On the shelf</h3><ul>${shelf.map((r) => `<li>${dotOf(r)}<b>${r.name}</b>, ${r.flights} flight${r.flights === 1 ? "" : "s"}: ${r.parts.body === "crushed" ? "a wreck, kept" : r.ready ? "ready to fly" : condition(r, r.parts)} ${act("take", r.id, "Take", full ? "disabled" : "")}</li>`).join("")}</ul>`;
+    }
+    html += workbenchHTML();
+    html += `<h3>Stores</h3><div class="row"><span>Buy</span><div>
+        ${act("buy", "mast", "Antenna mast<em>$60</em>", state.money < 60 ? "disabled" : "")}${act("buy", "flag", "Flag<em>$2</em>", state.money < 2 ? "disabled" : "")}
+      </div></div>
+      <button class="wide" data-act="sleep">Sleep until morning</button>`;
+  }
+
+  const out = state.rockets.filter((r) => r.where === "ground" && !nearYou(r.x, r.y, 14) && (r.known || r.clues.length || r.homing));
+  if (out.length) {
+    html += `<h3>Out there</h3><ul>${out.map((r) => `<li>${dotOf(r)}<b>${r.name}</b>: ${r.known ? `lying ${meters(Math.round(Math.hypot(r.x - you.x, r.y - you.y) / 50) * 50)} to the ${compass(bearing(r.x - you.x, r.y - you.y))} ${act("goto", r.id, "Walk there")}` : `not found ${act("stop", r.id, "Stop looking")}`}</li>`).join("")}</ul>`;
+  }
+  html += `<button class="wide" data-act="wait">Wait an hour</button>`;
+  if (state.notes.length) html += `<h3>Lately</h3><ul>${state.notes.map((line) => `<li>${line}</li>`).join("")}</ul>`;
+  return html;
 }
 
 function historyHTML() {
-  const shelf = state.rockets.filter((r) => r.where !== "pad" && r.where !== "out");
-  const status = (r: Rocket) =>
-    r.where === "lost" ? `<span class="bad">never found</span>` : r.where === "scrap" ? `wreck, kept: ${condition(r, r.parts)}` : condition(r, r.parts);
   return `
-    ${shelf.length ? `<h3>On the shelf</h3><ul>${shelf.map((r) => `<li><span class="dot" style="background:${r.color}"></span><b>${r.name}</b>, ${r.flights} flight${r.flights === 1 ? "" : "s"}: ${status(r)}</li>`).join("")}</ul>` : ""}
     ${state.flights.length ? `<h3>Flights</h3><ul>${state.flights.map((f, i) => {
       const top = f.altData ? `, ${meters(Math.max(...f.samples.map((q) => q[3])))} high` : "";
       const where = f.found ? `found ${meters(Math.hypot(f.land!.x, f.land!.y))} to the ${compass(bearing(f.land!.x, f.land!.y))}` : `<span class="bad">never found</span>`;
-      return `<li><button data-act="open" data-v="${i}">${f.n}</button> <span class="dot" style="background:${f.snap.color}"></span><b>${f.snap.name}</b>, day ${f.day}${top}, ${where}${f.film && f.found ? ", film" : ""}</li>`;
+      return `<li><button data-act="view" data-v="${i}">${f.n || i + 1}</button> ${dotOf(f.snap)}<b>${f.snap.name}</b>, day ${f.day}${top}, ${where}${f.film && f.found ? ", film" : ""}</li>`;
     }).reverse().join("")}</ul>` : ""}
     ${state.firsts.length ? `<h3>Logbook</h3><ul>${state.firsts.map((line) => `<li>${line}</li>`).join("")}</ul>` : ""}
     ${state.wall.length ? `<h3>On the wall</h3><div class="wall">${state.wall.map((s, i) => `<figure><canvas width="150" height="150" data-wall="${i}"></canvas>${s.label}, ${meters(s.z)} up</figure>`).join("")}</div>` : ""}
     <button class="wide" data-act="new" style="margin-top:18px">${confirmNew ? "Really throw this game away?" : "Start over"}</button>`;
 }
 
-function reportHTML(f: Fl | Past) {
-  const past = "snap" in f ? f : null;
-  const r = past ? past.snap : rocketOf(f.rocket);
+function reportHTML(f: Past) {
+  const r = f.snap;
   const saw = `<h3>What was seen from the ground</h3><ul>${f.said.map((line) => `<li>${line}</li>`).join("")}</ul>`;
-  if (past && !past.found) {
-    return `<h1>Flight ${past.n}: ${r.name}, never found</h1>
-      <p>Day ${past.day}, on a ${MOTORS[f.motor].name.toLowerCase()} motor.</p>${saw}
+  const title = `Flight ${f.n || ""}: ${r.name}`;
+  if (!f.found) {
+    return `<h1>${title}, never found</h1>
+      <p>Day ${f.day}, on a ${MOTORS[f.motor].name.toLowerCase()} motor.</p>${saw}
       <button class="go" data-act="close">Close</button>`;
   }
   const p = f.parts!;
@@ -1272,15 +1451,15 @@ function reportHTML(f: Fl | Past) {
   const top = f.samples.reduce((best, s) => (s[3] > best[3] ? s : best));
   const partLine = (label: string, value: string, bad: boolean) => `<li>${label}: <span class="${bad ? "bad" : "good"}">${value}</span></li>`;
   return `
-    <h1>${past ? `Flight ${past.n}: ${r.name}` : `Found ${r.name}`}</h1>
-    <p>${past ? `Day ${past.day}, on a ${MOTORS[f.motor].name.toLowerCase()} motor. Found ` : ""}${meters(Math.hypot(x, y))} from the pad toward ${bearingText(bearing(x, y))}, ${f.inTree ? "hanging from a tree by its parachute" : kind === WATER ? "floating at the edge of the lake" : `lying in ${KIND_NAMES[kind]}`}.</p>
+    <h1>${title}</h1>
+    <p>Day ${f.day}, on a ${MOTORS[f.motor].name.toLowerCase()} motor. Found ${meters(Math.hypot(x, y))} from the pad toward ${bearingText(bearing(x, y))}, ${f.inTree ? "hanging from a tree by its parachute" : kind === WATER ? "floating at the edge of the lake" : `lying in ${KIND_NAMES[kind]}`}.</p>
     <div class="cols">
       <div>
         <canvas class="diagram" id="wreck" width="300" height="330"></canvas>
         ${saw}
       </div>
       <div>
-        <h3>What is left of it</h3>
+        <h3>What was left of it</h3>
         <ul>
           ${partLine("Body", p.body === "ok" ? "whole" : p.body, p.body !== "ok")}
           ${partLine("Fins", p.fins === "ok" ? "all there" : p.fins === "missing" ? "one missing, torn off at the root" : "cracked", p.fins !== "ok")}
@@ -1297,88 +1476,128 @@ function reportHTML(f: Fl | Past) {
     <h3>The film</h3>
     ${f.film && f.stills.length
       ? `<div class="film">${f.stills.map((s, i) => `<figure><canvas width="220" height="220" data-still="${i}"></canvas>${Math.round(s.t)} s, ${meters(s.z)} up<br><button data-act="keep" data-v="${i}" ${state.wall.some((k) => k.t === s.t && k.label === s.label) ? "disabled" : ""}>Pin to the wall</button></figure>`).join("")}</div>
-         <p class="dim">The land in these pictures is now on your map.</p>`
+         <p class="dim">The land in these pictures is on your map.</p>`
       : `<p class="dim">${r.cam ? "The camera gave up nothing." : "There was no camera on board."}</p>`}
-    ${past ? `<button class="go" data-act="close">Close</button>` : `<button class="go" data-act="carry">Carry it home: ${duration(Math.hypot(x, y) / WALK)}</button>`}`;
+    <button class="go" data-act="close">Close</button>`;
 }
 
 let confirmNew = false;
-let viewing: number | null = null; // a past flight whose report is open
+let viewing: number | null = null; // a flight whose report is open
+function changed(el: HTMLElement, html: string) {
+  const before = el.dataset.html;
+  setHTML(el, html);
+  return before !== html;
+}
 function render() {
   const w = windAt(state.clock);
   setHTML($("head"), `<b>Day ${dayOf(state.clock)}, ${clockText(state.clock)}</b><span>$${Math.round(state.money)}</span><span>Wind ${w.speed.toFixed(0)} m/s from the ${compass(w.dir)}</span>`);
-  setHTML($("panel"), panelHTML());
-  sky.style.display = state.phase === "flight" ? "block" : "none";
-  if (state.phase !== "flight") setHTML($("flight-text"), "");
-  setHTML($("history"), state.phase === "flight" ? "" : historyHTML());
-  for (const c of document.querySelectorAll<HTMLCanvasElement>("canvas[data-wall]")) drawStill(c, state.wall[Number(c.dataset.wall)]);
-  const report = $("report");
-  const f = state.phase === "report" ? state.fl! : viewing !== null ? state.flights[viewing] : null;
-  report.style.display = f ? "flex" : "none";
-  if (f) {
-    const body = $("report-body");
-    const before = body.dataset.html;
-    setHTML(body, reportHTML(f));
-    const wreck = document.getElementById("wreck") as HTMLCanvasElement | null;
-    if (before !== body.dataset.html && wreck) {
-      report.scrollTop = 0;
-      drawWreck(wreck, (f as Past).snap ?? rocketOf(f.rocket), f.parts!);
-      if (f.altData) drawTrace($<HTMLCanvasElement>("trace"), f);
-      for (const c of body.querySelectorAll<HTMLCanvasElement>("canvas[data-still]")) drawStill(c, f.stills[Number(c.dataset.still)]);
+  $("where").textContent = `You are ${whereText()}${state.you.to ? ", walking" : ""}.`;
+  if (changed($("panel"), panelHTML())) {
+    const name = document.getElementById("name") as HTMLInputElement | null;
+    if (name) name.value = state.draft.name;
+    for (const key of ["az", "tilt"] as const) {
+      const slider = document.getElementById(`rail-${key}`) as HTMLInputElement | null;
+      if (slider) slider.value = String(state.rail[key]);
     }
   }
   const rail = document.getElementById("rail-text");
-  if (rail) rail.textContent = state.rail.tilt ? `Leaning ${state.rail.tilt}° toward the ${compass(state.rail.az)}.` : "Standing straight up.";
-  $("hint").textContent = state.phase === "hunt" ? "Click the map to choose where to look, and click the same spot again to go. Drag to move the map, scroll to zoom." : "Drag to move the map, scroll to zoom.";
-  save();
+  if (rail) rail.textContent = state.rail.tilt ? `The rail leans ${state.rail.tilt}° toward the ${compass(state.rail.az)}.` : "The rail stands straight up.";
+
+  const up = flying()[0];
+  sky.style.display = up ? "block" : "none";
+  if (up) {
+    const f = up.fl!;
+    drawSky(f);
+    setHTML($("flight-text"), `<div class="row"><span>${up.name}, ${Math.floor(f.t)} s</span><div>${[1, 4, 16].map((x) => choice("warp", x, `${x}x`, state.warp === x)).join("")}</div></div>
+      <p class="dim">The sky from where you stand, north at the top, straight up in the middle.${f.beacon !== null ? ` The antenna hears the beacon toward ${bearingText(Math.round(f.beacon / 5) * 5)}.` : ""}</p>
+      <ul>${f.said.map((line) => `<li>${line}</li>`).join("")}</ul>`);
+  } else setHTML($("flight-text"), "");
+
+  if (changed($("history"), historyHTML())) {
+    for (const c of document.querySelectorAll<HTMLCanvasElement>("canvas[data-wall]")) drawStill(c, state.wall[Number(c.dataset.wall)]);
+  }
+  const report = $("report");
+  const past = viewing !== null ? state.flights[viewing] : null;
+  report.style.display = past ? "flex" : "none";
+  if (past && changed($("report-body"), reportHTML(past))) {
+    const wreck = document.getElementById("wreck") as HTMLCanvasElement | null;
+    if (wreck) {
+      drawWreck(wreck, past.snap, past.parts!);
+      if (past.altData) drawTrace($<HTMLCanvasElement>("trace"), past);
+      for (const c of report.querySelectorAll<HTMLCanvasElement>("canvas[data-still]")) drawStill(c, past.stills[Number(c.dataset.still)]);
+    }
+  }
 }
 
 // ---------- Input ----------
 
-document.addEventListener("click", (e) => {
+document.addEventListener("pointerdown", (e) => {
   const button = (e.target as HTMLElement).closest<HTMLElement>("[data-act]");
   if (!button || (button as HTMLButtonElement).disabled) return;
-  const act = button.dataset.act!;
+  const name = button.dataset.act!;
   const v = button.dataset.v ?? "";
   const d = state.draft;
-  if (act !== "new") confirmNew = false;
-  if (act === "base") {
+  const you = state.you;
+  const r = rocketOf(Number(v));
+  if (name !== "new") confirmNew = false;
+  if (name === "walk") you.to = v === "hut" ? [-24, 0] : [3, -3];
+  else if (name === "goto") you.to = [r.x, r.y];
+  else if (name === "drop") putDown(r);
+  else if (name === "pickup") pickUp(r);
+  else if (name === "take") r.where = "carried";
+  else if (name === "set") r.where = "pad";
+  else if (name === "unpad") r.where = "carried";
+  else if (name === "open") openUp(r);
+  else if (name === "stop") stopLooking(r);
+  else if (name === "mast") {
+    you.masts--;
+    state.masts.push([you.x, you.y]);
+    say(`Set up an antenna ${whereText()}.`);
+  } else if (name === "flag") {
+    you.flags--;
+    state.flags.push({ x: you.x, y: you.y, label: (window.prompt("What should the flag say?") || "flag").slice(0, 24) });
+  } else if (name === "buy") {
+    state.money -= v === "mast" ? 60 : 2;
+    if (v === "mast") you.masts++;
+    else you.flags++;
+  } else if (name === "base") {
     if (v === "new") state.draft = freshDraft();
-    else {
-      const r = rocketOf(Number(v));
-      state.draft = { base: r.id, name: r.name, color: r.color, fins: r.fins, chute: r.chute, cam: r.cam && r.parts.cam === "ok", alt: r.alt && r.parts.alt === "ok", bea: r.bea && r.parts.bea === "ok", ballast: r.ballast };
+    else state.draft = { base: r.id, name: r.name, color: r.color, fins: r.fins, chute: r.chute, cam: r.cam && r.parts.cam === "ok", alt: r.alt && r.parts.alt === "ok", bea: r.bea && r.parts.bea === "ok", ballast: r.ballast };
+    const input = document.getElementById("name") as HTMLInputElement | null;
+    if (input) input.value = state.draft.name;
+  } else if (name === "color") d.color = v;
+  else if (name === "fins") d.fins = Number(v);
+  else if (name === "chute") d.chute = Number(v);
+  else if (name === "cargo") d[v as CargoKey] = !d[v as CargoKey];
+  else if (name === "ballast") d.ballast = Number(v);
+  else if (name === "build") build();
+  else if (name === "sleep") sleep();
+  else if (name === "wait") skip(60);
+  else if (name === "motor") {
+    onPad()!.motor = Number(v);
+    onPad()!.tests.swing = "";
+  } else if (name === "test") test(onPad()!, v as keyof Tests);
+  else if (name === "tests") {
+    const pad = onPad()!;
+    for (const key of ["swing", "eject", "fins", "elec"] as const) {
+      if (!pad.tests[key] && (key !== "eject" || pad.chute > 0) && (key !== "elec" || CARGO_KEYS.some((k) => pad[k]))) test(pad, key);
     }
-  } else if (act === "color") d.color = v;
-  else if (act === "fins") d.fins = Number(v);
-  else if (act === "chute") d.chute = Number(v);
-  else if (act === "cargo") d[v as CargoKey] = !d[v as CargoKey];
-  else if (act === "ballast") d.ballast = Number(v);
-  else if (act === "build") build();
-  else if (act === "sleep") sleep();
-  else if (act === "motor") {
-    state.motor = Number(v);
-    state.tests.swing = "";
-  } else if (act === "test") test(v as keyof State["tests"]);
-  else if (act === "launch") return launch();
-  else if (act === "warp") state.warp = Number(v);
-  else if (act === "search") search();
-  else if (act === "home") goHome(false);
-  else if (act === "giveup") goHome(true);
-  else if (act === "keep") state.wall.push((viewing !== null ? state.flights[viewing] : state.fl!).stills[Number(v)]);
-  else if (act === "open") viewing = Number(v);
-  else if (act === "close") viewing = null;
-  else if (act === "tests") {
-    for (const b of document.querySelectorAll<HTMLElement>('[data-act="test"]')) test(b.dataset.v as keyof State["tests"]);
-  }
-  else if (act === "carry") carryHome();
-  else if (act === "new") {
+  } else if (name === "launch") launch();
+  else if (name === "warp") state.warp = Number(v);
+  else if (name === "keep") state.wall.push(state.flights[viewing!].stills[Number(v)]);
+  else if (name === "view") viewing = Number(v);
+  else if (name === "close") viewing = null;
+  else if (name === "new") {
     if (confirmNew) {
       localStorage.removeItem(SAVE_KEY);
+      localStorage.removeItem("rocket-field-1");
+      noSave = true;
       location.reload();
       return;
     }
     confirmNew = true;
   }
+  e.preventDefault();
   render();
 });
 document.addEventListener("input", (e) => {
@@ -1386,8 +1605,6 @@ document.addEventListener("input", (e) => {
   if (el.id === "name") state.draft.name = el.value;
   if (el.id === "rail-az") state.rail.az = Number(el.value);
   if (el.id === "rail-tilt") state.rail.tilt = Number(el.value);
-  if (el.id.startsWith("rail")) $("rail-text").textContent = state.rail.tilt ? `Leaning ${state.rail.tilt}° toward the ${compass(state.rail.az)}.` : "Standing straight up.";
-  save();
 });
 
 let drag: { x: number; y: number; moved: number } | null = null;
@@ -1408,13 +1625,11 @@ map.addEventListener("pointermove", (e) => {
   drag.y = e.clientY;
 });
 map.addEventListener("pointerup", (e) => {
-  if (drag && drag.moved <= 4 && state.phase === "hunt" && state.hunt) {
+  if (drag && drag.moved <= 4) {
     const x = view.cx + (e.clientX - 340 - W / 2) / view.s;
     const y = view.cy - (e.clientY - H / 2) / view.s;
-    const t = state.hunt.target;
-    if (t && Math.hypot(x - t[0], y - t[1]) * view.s < 16) search();
-    else if (Math.abs(x) < WORLD / 2 && Math.abs(y) < WORLD / 2) state.hunt.target = [x, y];
-    render();
+    const edge = WORLD / 2 - 50;
+    state.you.to = [clamp(x, -edge, edge), clamp(y, -edge, edge)];
   }
   drag = null;
 });
@@ -1423,41 +1638,34 @@ map.addEventListener("wheel", (e) => {
   view.s = clamp(view.s * Math.exp(-e.deltaY * 0.0015), 0.04, 6);
 }, { passive: false });
 window.addEventListener("resize", resize);
+let noSave = false;
+window.addEventListener("pagehide", () => {
+  if (!noSave) save();
+});
+setInterval(() => {
+  if (!noSave) save();
+}, 2000);
 
 // ---------- Main loop ----------
 
 let lastFrame = performance.now();
-let shownSaid = 0;
 function frame(now: number) {
   const real = Math.min(0.05, (now - lastFrame) / 1000);
   lastFrame = now;
-  const f = state.fl;
-  if (state.phase === "flight" && f) {
-    if (f.landed < 0) {
-      const steps = Math.ceil((real * state.warp) / 0.01);
-      for (let i = 0; i < steps && f.landed < 0; i++) stepFlight(f, 0.01);
-    } else {
-      f.landed += real;
-      if (f.landed > 1.5) endFlight();
-    }
-    if (state.phase === "flight") {
-      drawSky(f);
-      const html = `<p><b>${Math.floor(f.t)} s</b>${f.beacon !== null ? `, beacon toward ${bearingText(f.beacon)}` : ""}</p><ul>${f.said.map((line) => `<li>${line}</li>`).join("")}</ul>${f.landed >= 0 && !f.visible ? "<p>It must be down by now.</p>" : ""}`;
-      if (f.said.length !== shownSaid || Math.floor(f.t) !== Number($("flight-text").dataset.sec)) {
-        shownSaid = f.said.length;
-        $("flight-text").dataset.sec = String(Math.floor(f.t));
-        setHTML($("flight-text"), html);
-      }
-    }
-  }
+  // Time runs at its own pace while something is in the air, fast while you walk, and slowly otherwise.
+  tick(real * (flying().length ? state.warp : state.you.to ? 150 : 1), true);
+  render();
   drawMap();
   requestAnimationFrame(frame);
 }
 
-// For driving the game from a script: the true landing place, which the player never gets.
-(window as unknown as { rocketDebug: () => unknown }).rocketDebug = () => ({ fast: state.fl ? Math.max(0, ...state.fl.samples.map((s) => s[4])) : 0, view, W, H, phase: state.phase, parts: state.fl?.parts, said: state.fl?.said, land: state.fl?.land, t: state.fl?.t, top: state.fl ? Math.max(0, ...state.fl.samples.map((s) => s[3])) : 0 });
+// For driving the game from a script: the true places of things, which the player never gets.
+(window as unknown as { rocketDebug: () => unknown }).rocketDebug = () => ({
+  view, W, H, you: state.you, atHut: atHut(), atPad: atPad(), money: state.money, clock: state.clock,
+  rockets: state.rockets.map((r) => ({ id: r.id, name: r.name, where: r.where, x: r.x, y: r.y, known: r.known, parts: r.parts, top: r.fl ? Math.max(0, ...r.fl.samples.map((s) => s[3])) : 0 })),
+});
 
 makeLand();
 resize();
-render();
+$("hint").textContent = "Click the map to walk there. Drag to move the map, scroll to zoom.";
 requestAnimationFrame(frame);
