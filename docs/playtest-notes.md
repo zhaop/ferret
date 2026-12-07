@@ -488,3 +488,11 @@ Later the same morning, on a new game built on a different basis:
   toward "can I get there", not a replacement.
 - Waiting: take inspiration from reality. "Warp until next event" and "warp until this is
   complete" will be common; a prototype has to find out how fun that is.
+
+- First project: leans toward "something that goes up and comes back down", the natural thing
+  for people starting from the ground. The alternative is designing a satellite and getting
+  it launched and tracked. Low orbit felt like a stretch for a first student project.
+- The open question in either case is "why this?", meaning why a player should care. It joins
+  a second concern: that this is turning into a "linear story" game, or at least prototype.
+- Corrections to my reading: the lead did not name fixed stages (some are probably missing),
+  and "take inspiration from reality" is a general principle, not a rule about time warp.
