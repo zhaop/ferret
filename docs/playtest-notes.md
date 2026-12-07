@@ -426,3 +426,23 @@ stations. Monitoring 94% and mapping 100% covered; subscriptions paid about $400
   satellite will need.
 - Expects that once rich they "would just max out all the specs" (not played out yet). A
   choice paid for only in money stops being a choice.
+
+### After the weekend: the loop is not the feeling (2026-12-07)
+
+Said the morning after, with the builds through 36aa80f played.
+
+- The loop "leans a bit too hard into the make money number go up aspect". Every choice is
+  about expected return: "the only thing guiding my decision on what storage to use is what
+  expected ROI I get". Interesting on its own, but it should not be the only consideration.
+- It is the Simutrans loop, and that is not what the lead is going for. It feels restrictive
+  and is "missing the human aspect": maximizing profit or coverage "is something machines can
+  do as well". Mastery of an optimization satisfies but "can get thin".
+- Wanted instead, as in RimWorld or Kerbal Space Program: "being part of the place and
+  building yourself up in that place". Things that are yours, built "because you needed them
+  as part of being a thing that lives in that place". Then slowly expanding what you can call
+  yours and the places you can reach, discovering and learning about the world out there.
+- Money, services and market demand are part of that world. Money is "a means towards your
+  continued presence and survival", a constraint, an enabler, an objective if the player
+  wants it, but not the conceit the game is built around.
+- The lead notes they steered the prototype this way themselves, and that building it is what
+  showed them this.
