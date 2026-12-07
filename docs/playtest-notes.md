@@ -497,18 +497,21 @@ Later the same morning, on a new game built on a different basis:
 - Corrections to my reading: the lead did not name fixed stages (some are probably missing),
   and "take inspiration from reality" is a general principle, not a rule about time warp.
 
-- Chose the rocket over the satellite for a first prototype: the satellite "seems like a later
-  game thing", and "the game needs to work from the start".
-- The lead's own differences from Kerbal: "the camera stays on the ground" (the embodied
-  player, first person, "you can't go with the rocket"), you mostly do not hand fly it, and
-  you actually see the instrument outputs.
-- A prediction missing by some amount is not compelling "when there isn't much of a reason to
-  really care about the specific numbers". Do not reduce a launch to science plus altitude:
-  "what's the human experience of launching a freaking rocket?"
-- Reactions to a wider brainstorm: likes the launch not being the end ("if you want what's on
-  it you have to go get it, wherever it ended up"), the film seen only after recovery, and
-  testing, prepping and making things, provided they are meaningful and not padding. The site
-  wearing its history is intriguing, to keep in mind. Flying things for other people is not
-  quite the human proxy they meant.
-- Scope is the worry now: some of it is art work, some technical. "We'd need to play to our
+Brainstorm on a rocket as the first project (still 2026-12-07, nothing built):
+
+- Chose the rocket over a satellite on a bought ride: the satellite "seems like a later game
+  thing", and "the game needs to work from the start".
+- What sets it apart from Kerbal's opening, in the lead's words: "the camera stays on the
+  ground, you mostly don't hand fly it, and you actually see the science (the instrument
+  outputs)". The camera on the ground means the embodied player: "the narrative and/or
+  perspective of the UI is with you at a specific location", not a literal camera.
+- "Predicted 2.1 km, reached 1.6, why?" is not compelling when there is no reason to care
+  about the numbers. Reducing the rocket to science plus altitude is "a very limited almost
+  1D strawman"; the question is "what's the human experience of launching a freaking rocket?"
+- Liked: the launch not being the end ("if you want what's on it you have to go get it,
+  wherever it ended up"); the onboard film you only see if you recover it (how much fidelity
+  is needed?); the site wearing its history ("intriguing", unsure how it looks); testing,
+  prepping and making things, provided they are meaningful and not padding.
+- Flying things for other people is not quite the human proxy the lead meant.
+- Open concern: scope. Some of this is art work, some technical. "We'd need to play to our
   strengths, you and me."
