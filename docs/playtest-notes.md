@@ -466,3 +466,25 @@ Follow-up the same morning, answering questions about the feeling:
   unknown ones: a probe dies in a radiation belt you did not know about.
 - Keep: engineering systems, "perfectly optimized contraptions" for purposes the player came
   up with. "The objective is yours. Profit can be one of them, but not the mandatory one."
+
+Later the same morning, on a new game built on a different basis:
+
+- Not attached to the current prototype: "let's make a new game". Start with one place: a
+  launch site, a station, a control room. "You only see what you can see from there."
+  Tracking could be bought as a service, since this is the home planet.
+- Likes a student team framing: little money, trying things out, learning along the way.
+- Discovery: some things the player knows in their head, but "your save doesn't know it, so
+  your planning tools don't know it". You find it out with the game's systems (a probe, an
+  instrument), and then "all of your subsequent planning can make use of the facts".
+- Screen: a site view of what you have on the ground, and a mission control view, a map
+  zoomed on your location showing "a synthesized version of where your things have gone".
+- "It sounds like I'm making KSP, but unmanned and with a first-person point of view."
+- Worry: building "a world that you can play in" leads to something overscoped, or to a
+  simulated place that is not a game and "might be even pretty boring".
+- The goal, in order: "can I get to all the places in space and even make it safe enough
+  that other people can also get to all the places in space and stay there". That needs
+  getting there reliably, which needs getting there at all (people or things), which needs
+  knowing what is there, "by getting things there to look at it". "Can I find out" is the way
+  toward "can I get there", not a replacement.
+- Waiting: take inspiration from reality. "Warp until next event" and "warp until this is
+  complete" will be common; a prototype has to find out how fun that is.
