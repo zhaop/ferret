@@ -446,3 +446,23 @@ Said the morning after, with the builds through 36aa80f played.
   wants it, but not the conceit the game is built around.
 - The lead notes they steered the prototype this way themselves, and that building it is what
   showed them this.
+
+Follow-up the same morning, answering questions about the feeling:
+
+- The human aspect: "the player is the human here", with purposes of their own that the game
+  does not score, projecting human values such as curiosity into the world. People inside the
+  game are one way to do that, as a proxy for people the player may care about. "A pure
+  automation game doesn't technically require a human player."
+- The place: start from the ground. The company is "the extended presence of the player in the
+  simulated world" (a company, because agencies have been done too often). "You need to
+  possess a piece of land to be grounded in the world. You're not a floating God's eye."
+  More land, things built and placed, everything that moves is yours; places you reach and
+  land on may become yours too.
+- Threats: not sure yet. An older idea is that the player has "a vulnerable physical presence"
+  with needs: on the home planet these are covered by spending dollars per month, elsewhere
+  you need the actual food. The lead cringes at the scope but it "feels important" for
+  presence: "you are an embodied agent, and embodied agents have threats to them." Everything
+  built has its own threats too (drag, re-entry, radiation, failure), and unknown places hold
+  unknown ones: a probe dies in a radiation belt you did not know about.
+- Keep: engineering systems, "perfectly optimized contraptions" for purposes the player came
+  up with. "The objective is yours. Profit can be one of them, but not the mandatory one."
