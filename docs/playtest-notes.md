@@ -539,3 +539,7 @@ Brainstorm on a rocket as the first project (still 2026-12-07, nothing built):
 - Unclear at first: what the things on the plot are, where "you" stand, why large fins tear
   off. Noticed small fins survive ("nice detail") and that nose weight raises speed.
 - Terrain is coarse and blurry; passes as a first iteration.
+- Liked the places where the world has "detail" or "resolution": a lake soaks electronics, the
+  logbook notes firsts, different parts fail in different ways, the hints kept while
+  searching. Wants "to do more with the world and with the things we can put out into the
+  world".
