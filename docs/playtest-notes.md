@@ -621,3 +621,12 @@ that further before trying a schematic map. On blur: maybe it is not in the know
 the egocentric view, "I don't see it well right now because it's far away, but I remember
 some things", or a function of attention, which is mostly where you are. Pushed further, the
 map could be locked to your position, with blur toward the edges of the screen.
+
+After f3e56f3 (2026-12-08, from screenshots only): "My goodness the terrain looks gorgeous."
+The lake is too round and low-res next to the valleys. Islands at the start are "probably
+fine for now". Wants to try the egocentric camera with a generous but limited zoom: the map
+as a "first person view" representation, "where you're really not god and you don't see or
+know much beyond yourself". How memory is shown can wait until it is played. Daydream, not to
+build until the loop needs it: this map is the view for your body in its surroundings; as
+your reach grows the character uses interfaces (an in-game computer, later a Mission
+Control) that extend reach only through that interface, with maps of a different kind.

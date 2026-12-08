@@ -281,8 +281,11 @@ const KIND_NAMES = ["water", "open meadow", "forest", "rocky ground"];
 const SEARCH_RADIUS = [120, 230, 85, 170]; // how far around you a rocket is found, by ground cover
 const kinds = new Uint8Array(N * N);
 const terrain = document.createElement("canvas"); // the true land
-const shown = document.createElement("canvas"); // the land you know, on blank paper
-for (const c of [terrain, shown]) c.width = c.height = N;
+// The land you know, on blank paper, at five grades of focus: 5 is sharp and 1 the most blurred.
+const layers = [0, 1, 2, 3, 4, 5].map(() => document.createElement("canvas"));
+const BLUR = [0, 5, 3, 2, 1, 0]; // cells
+const FOCUS = [0, 0, 4800, 3000, 1600, 700]; // each grade is used out to this many meters from you
+for (const c of [terrain, ...layers]) c.width = c.height = N;
 let shownStale = true;
 let dirty = [0, 0, N - 1, N - 1]; // the part of the map picture that is out of date: columns and rows, first and last
 
@@ -400,9 +403,10 @@ function makeLand() {
   const lakeX = mx - ux * 1500;
   const lakeY = my - uy * 1500;
   const shore = (x: number, y: number) => {
-    const d = Math.hypot(x - lakeX, y - lakeY);
-    const around = Math.atan2(y - lakeY, x - lakeX);
-    return d - 1700 * (0.75 + 0.5 * rough(3 + Math.cos(around) * 1.3, 3 + Math.sin(around) * 1.3)); // below zero in the lake
+    // Below zero in the lake, which lies along the valley and has bays and points.
+    const along = (x - lakeX) * ux + (y - lakeY) * uy;
+    const across = -(x - lakeX) * uy + (y - lakeY) * ux;
+    return Math.hypot(along / 1.35, across / 0.85) - 1700 * (0.1 + 1.8 * fbm(rough, x / 1300 + 11, y / 1300 + 11));
   };
   // Heights are worked out on a coarser grid, then filled in.
   const M = N / 4;
@@ -486,7 +490,7 @@ function makeLand() {
   }
   // Land known less well is the same picture, out of focus.
   const channels = [0, 1, 2].map((c) => Float32Array.from({ length: N * N }, (_, k) => sharp[k * 4 + c]));
-  [0, 7, 4, 2, 1, 0].forEach((radius, level) => {
+  BLUR.forEach((radius, level) => {
     const rgb = channels.map((ch) => soften(soften(ch, radius), radius));
     const out = new Uint8ClampedArray(N * N * 4);
     for (let k = 0; k < N * N; k++) for (let c = 0; c < 3; c++) out[k * 4 + c] = rgb[c][k];
@@ -619,18 +623,15 @@ function unveil() {
   if (!fresh.length) return;
   unveiling = true;
   unveilAt = performance.now() + 450;
-  // Step back far enough to see all of it, with the plot.
-  const xs = [0, state.you.x, ...fresh.flatMap(([x, , , r]) => [x - r, x + r])];
-  const ys = [0, state.you.y, ...fresh.flatMap(([, y, , r]) => [y - r, y + r])];
-  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
-  const fit = Math.min(W / ((x1 - x0) * 1.25 + 200), H / ((y1 - y0) * 1.25 + 200));
-  const inside = [x0, x1].every((x) => Math.abs(sx(x) - W / 2) < W / 2) && [y0, y1].every((y) => Math.abs(sy(y) - H / 2) < H / 2);
-  if (!inside) viewGoal = { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, s: Math.min(view.s, fit) };
+  // Step back far enough to see all of it, as far as the map goes.
+  const far = Math.max(...fresh.map(([x, y, , r]) => Math.max(Math.abs(x - state.you.x), Math.abs(y - state.you.y)) + r));
+  const fit = Math.max(MIN_SCALE, Math.min(W, H) / (far * 2.4 + 200));
+  if (fit < view.s) viewGoal = { cx: 0, cy: 0, s: fit };
 }
 function unveilStep(now: number) {
   if (viewGoal) {
-    for (const k of ["cx", "cy", "s"] as const) view[k] += (viewGoal[k] - view[k]) * 0.12;
-    if (Math.abs(viewGoal.s - view.s) < view.s * 0.01 && Math.abs(viewGoal.cx - view.cx) * view.s < 2) viewGoal = null;
+    view.s += (viewGoal.s - view.s) * 0.12;
+    if (Math.abs(viewGoal.s - view.s) < view.s * 0.01) viewGoal = null;
   }
   if (!unveiling || now < unveilAt) return;
   const [x, y, eye, reach] = fresh.shift()!;
@@ -647,49 +648,39 @@ function flushFilm() {
 }
 
 const maskGrid = new Float32Array(N * N);
-const knowGrid = new Float32Array(N * N);
-let shownImage: ImageData | null = null;
+const layerImages: ImageData[] = [];
 function refreshShown() {
   const t0 = performance.now();
-  const g = shown.getContext("2d")!;
-  shownImage ??= g.createImageData(N, N);
-  const data = shownImage.data;
   // Only the part of the picture that changed is redone, with a margin as wide as the widest blur.
-  const i0 = clamp(dirty[0] - 6, 0, N - 1);
-  const j0 = clamp(dirty[1] - 6, 0, N - 1);
-  const i1 = clamp(dirty[2] + 6, 0, N - 1);
-  const j1 = clamp(dirty[3] + 6, 0, N - 1);
-  for (let j = Math.max(0, j0 - 6); j <= Math.min(N - 1, j1 + 6); j++) {
-    for (let k = j * N + Math.max(0, i0 - 6), end = j * N + Math.min(N - 1, i1 + 6); k <= end; k++) {
-      knowGrid[k] = know[k];
-      maskGrid[k] = know[k] ? 1 : 0;
-    }
+  const i0 = clamp(dirty[0] - 8, 0, N - 1);
+  const j0 = clamp(dirty[1] - 8, 0, N - 1);
+  const i1 = clamp(dirty[2] + 8, 0, N - 1);
+  const j1 = clamp(dirty[3] + 8, 0, N - 1);
+  for (let j = Math.max(0, j0 - 8); j <= Math.min(N - 1, j1 + 8); j++) {
+    for (let k = j * N + Math.max(0, i0 - 8), end = j * N + Math.min(N - 1, i1 + 8); k <= end; k++) maskGrid[k] = know[k] ? 1 : 0;
   }
-  // Focus changes smoothly from place to place, and the edge of land seen only from far off is
-  // as soft as the land itself. The edge of land seen well stays sharp.
-  const near = soften(maskGrid, 2, i0, j0, i1, j1);
-  const far = soften(maskGrid, 5, i0, j0, i1, j1);
-  const focus = soften(knowGrid, 2, i0, j0, i1, j1);
-  for (let j = j0; j <= j1; j++) {
-    for (let k = j * N + i0, end = j * N + i1; k <= end; k++) {
-      const p = k * 4;
-      if (!know[k]) {
-        data[p + 3] = 0;
-        continue;
+  for (let level = 1; level <= 5; level++) {
+    const g = layers[level].getContext("2d")!;
+    layerImages[level] ??= g.createImageData(N, N);
+    const data = layerImages[level].data;
+    const from = LEVELS[level];
+    // The edge of what you know is as soft as the picture itself.
+    const soft = BLUR[level] ? soften(maskGrid, BLUR[level], i0, j0, i1, j1) : maskGrid;
+    for (let j = j0; j <= j1; j++) {
+      for (let k = j * N + i0, end = j * N + i1; k <= end; k++) {
+        const p = k * 4;
+        if (!know[k]) {
+          data[p + 3] = 0;
+          continue;
+        }
+        data[p] = from[p];
+        data[p + 1] = from[p + 1];
+        data[p + 2] = from[p + 2];
+        data[p + 3] = BLUR[level] ? 255 * Math.min(1, Math.max(0, (soft[k] - 0.4) * 2.5)) : 255;
       }
-      const d = Math.min(5, Math.max(1, focus[k] / near[k]));
-      const lo = d >= 4 ? 4 : d | 0;
-      const t = d - lo;
-      const a = LEVELS[lo];
-      const b = LEVELS[lo + 1];
-      data[p] = a[p] + (b[p] - a[p]) * t;
-      data[p + 1] = a[p + 1] + (b[p + 1] - a[p + 1]) * t;
-      data[p + 2] = a[p + 2] + (b[p + 2] - a[p + 2]) * t;
-      const soft = Math.min(1, Math.max(0, (d - 1.5) / 2));
-      data[p + 3] = 255 * (soft + (1 - soft) * Math.min(1, Math.max(0, (far[k] - 0.4) * 2.5)));
     }
+    g.putImageData(layerImages[level], 0, 0, i0, j0, i1 - i0 + 1, j1 - j0 + 1);
   }
-  g.putImageData(shownImage, 0, 0, i0, j0, i1 - i0 + 1, j1 - j0 + 1);
   shownStale = false;
   dirty = [N, N, -1, -1];
   perf.shown = performance.now() - t0;
@@ -1175,8 +1166,13 @@ const sx = (x: number) => W / 2 + (x - view.cx) * view.s;
 const sy = (y: number) => H / 2 - (y - view.cy) * view.s;
 
 
+const focus = document.createElement("canvas");
+const MIN_SCALE = 0.09; // zoomed all the way out, about 5 km each way
 function drawMap() {
   const dpr = window.devicePixelRatio || 1;
+  // The map stays with you.
+  view.cx = state.you.x;
+  view.cy = state.you.y;
   if (shownStale) refreshShown();
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.setLineDash([]);
@@ -1194,7 +1190,36 @@ function drawMap() {
   }
   ctx.stroke();
   ctx.imageSmoothingEnabled = true;
-  ctx.drawImage(shown, sx(-WORLD / 2), sy(WORLD / 2), WORLD * view.s, WORLD * view.s);
+  // The land is in focus where you are and less so farther off: you remember it, but do not see it well from here.
+  const at = [sx(-WORLD / 2), sy(WORLD / 2), WORLD * view.s, WORLD * view.s] as const;
+  ctx.drawImage(layers[1], ...at);
+  if (focus.width !== map.width || focus.height !== map.height) [focus.width, focus.height] = [map.width, map.height];
+  const fg = focus.getContext("2d")!;
+  for (let level = 2; level <= 5; level++) {
+    // Only the square around the ring of focus is drawn.
+    const r = Math.ceil(FOCUS[level] * view.s);
+    const x0 = Math.max(0, Math.floor(W / 2 - r));
+    const y0 = Math.max(0, Math.floor(H / 2 - r));
+    const w = Math.min(W, Math.ceil(W / 2 + r)) - x0;
+    const h = Math.min(H, Math.ceil(H / 2 + r)) - y0;
+    fg.setTransform(dpr, 0, 0, dpr, 0, 0);
+    fg.globalCompositeOperation = "source-over";
+    fg.clearRect(x0, y0, w, h);
+    fg.save();
+    fg.beginPath();
+    fg.rect(x0, y0, w, h);
+    fg.clip();
+    fg.imageSmoothingEnabled = true;
+    fg.drawImage(layers[level], ...at);
+    fg.globalCompositeOperation = "destination-in";
+    const ring = fg.createRadialGradient(W / 2, H / 2, r * 0.5, W / 2, H / 2, r);
+    ring.addColorStop(0, "rgba(0,0,0,1)");
+    ring.addColorStop(1, "rgba(0,0,0,0)");
+    fg.fillStyle = ring;
+    fg.fillRect(x0, y0, w, h);
+    fg.restore();
+    ctx.drawImage(focus, x0 * dpr, y0 * dpr, w * dpr, h * dpr, x0, y0, w, h);
+  }
 
   ctx.setTransform(dpr * view.s, 0, 0, -dpr * view.s, dpr * sx(0), dpr * sy(0));
   drawPlot(ctx);
@@ -2012,16 +2037,11 @@ map.addEventListener("pointermove", (e) => {
   const level = Math.abs(px) < WORLD / 2 && Math.abs(py) < WORLD / 2 ? know[cellOf(px, py)] : 0;
   $("hint").textContent =
     (level >= 2 ? `${KIND_NAMES[kindAt(px, py)]}, about ${Math.round(elevAt(px, py) / 10) * 10} m above the lake${level < 4 ? ", known roughly" : ""}`
-    : level === 1 ? "seen only from far off" : "unknown land") + ". Click to walk there. Drag to move the map, scroll to zoom.";
+    : level === 1 ? "seen only from far off" : "unknown land") + ". Click to walk there. Scroll to zoom.";
   if (!drag) return;
   const dx = e.clientX - drag.x;
   const dy = e.clientY - drag.y;
   drag.moved += Math.abs(dx) + Math.abs(dy);
-  if (drag.moved > 4) {
-    viewGoal = null;
-    view.cx = clamp(view.cx - dx / view.s, -WORLD / 2, WORLD / 2);
-    view.cy = clamp(view.cy + dy / view.s, -WORLD / 2, WORLD / 2);
-  }
   drag.x = e.clientX;
   drag.y = e.clientY;
 });
@@ -2037,13 +2057,7 @@ map.addEventListener("pointerup", (e) => {
 map.addEventListener("wheel", (e) => {
   e.preventDefault();
   viewGoal = null;
-  const mx = e.clientX - 340 - W / 2;
-  const my = e.clientY - H / 2;
-  const wx = view.cx + mx / view.s;
-  const wy = view.cy - my / view.s;
-  view.s = clamp(view.s * Math.exp(-e.deltaY * 0.0015), 0.04, 6);
-  view.cx = wx - mx / view.s;
-  view.cy = wy + my / view.s;
+  view.s = clamp(view.s * Math.exp(-e.deltaY * 0.0015), MIN_SCALE, 6);
 }, { passive: false });
 window.addEventListener("resize", resize);
 let noSave = false;
@@ -2089,5 +2103,5 @@ function frame(now: number) {
 makeLand();
 resize();
 lookAround();
-$("hint").textContent = "Click the map to walk there. Drag to move the map, scroll to zoom.";
+$("hint").textContent = "Click the map to walk there. Scroll to zoom.";
 requestAnimationFrame(frame);
