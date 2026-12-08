@@ -728,7 +728,6 @@ function refreshShown() {
       }
     }
   }
-  if (i1 >= i0 && j1 >= j0) g.putImageData(coverImage, 0, 0, i0, j0, i1 - i0 + 1, j1 - j0 + 1);
   if (better[2] >= 0) staleTiles(better[0], better[1], better[2], better[3]);
   shownStale = false;
   dirty = [N, N, -1, -1];
@@ -1200,6 +1199,24 @@ function assess(r: Rocket, f: Fl) {
 const map = $<HTMLCanvasElement>("map");
 const ctx = map.getContext("2d")!;
 const view = { cx: 0, cy: 0, s: 0.22 }; // pixels per meter
+// The land is on a canvas of its own under the map's marks, wider than the screen. It is drawn again
+// only when it changes; in between it slides and scales with you, which costs nothing.
+const MARGIN = 160; // pixels beyond each edge of the screen
+const ground = document.createElement("div");
+ground.style.cssText = "position:fixed;inset:0 0 0 340px;overflow:hidden;background:#e9e1cc";
+const land = document.createElement("canvas");
+land.style.cssText = `position:absolute;left:${-MARGIN}px;top:${-MARGIN}px;will-change:transform`;
+const veil = document.createElement("div"); // your attention: land far from you pales toward the paper
+veil.style.cssText = "position:absolute;inset:0;pointer-events:none";
+ground.append(land, veil);
+map.before(ground);
+const lctx = land.getContext("2d", { alpha: false })!;
+const landView = { cx: NaN, cy: NaN, s: NaN }; // where the land was last drawn for
+let landStale = true; // the land must be drawn again now
+let landWanted = false; // the land should be drawn again soon
+let landDrawn = 0;
+let landEvery = 160; // milliseconds between drawings of the land that can wait
+let veilFor = NaN;
 let W = 0;
 let H = 0;
 function resize() {
@@ -1210,6 +1227,12 @@ function resize() {
   map.height = Math.round(H * dpr);
   map.style.width = `${W}px`;
   map.style.height = `${H}px`;
+  land.width = Math.round((W + 2 * MARGIN) * dpr);
+  land.height = Math.round((H + 2 * MARGIN) * dpr);
+  land.style.width = `${W + 2 * MARGIN}px`;
+  land.style.height = `${H + 2 * MARGIN}px`;
+  land.style.transformOrigin = `${MARGIN + W / 2}px ${MARGIN + H / 2}px`;
+  landStale = true;
 }
 const sx = (x: number) => W / 2 + (x - view.cx) * view.s;
 const sy = (y: number) => H / 2 - (y - view.cy) * view.s;
@@ -1239,9 +1262,10 @@ const makers = Array.from({ length: clamp((navigator.hardwareConcurrency || 4) -
     tile.canvas.width = tile.canvas.height = TILE;
     tile.canvas.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(pixels), TILE, TILE), 0, 0);
     tile.stale = made.hit;
+    landWanted = true;
     tiles.delete(key);
     tiles.set(key, tile);
-    if (tiles.size > 260) tiles.delete(tiles.keys().next().value!);
+    if (tiles.size > 320) tiles.delete(tiles.keys().next().value!);
   };
   return maker;
 });
@@ -1299,17 +1323,23 @@ function tileKnown(lod: number, tx: number, ty: number) {
 function drawLand(dpr: number) {
   const want = 1.4 / (view.s * Math.min(dpr, 2));
   const found = LODS.findIndex((m) => m <= want);
-  const lod = found < 0 ? LODS.length - 1 : found;
+  let lod = found < 0 ? LODS.length - 1 : found;
   const range = (level: number, pad: number) => {
     const size = TILE * LODS[level];
     const count = Math.ceil(WORLD / size);
     return [
-      clamp(Math.floor((view.cx - W / 2 / view.s + WORLD / 2) / size) - pad, 0, count - 1),
-      clamp(Math.floor((view.cx + W / 2 / view.s + WORLD / 2) / size) + pad, 0, count - 1),
-      clamp(Math.floor((WORLD / 2 - view.cy - H / 2 / view.s) / size) - pad, 0, count - 1),
-      clamp(Math.floor((WORLD / 2 - view.cy + H / 2 / view.s) / size) + pad, 0, count - 1),
+      clamp(Math.floor((view.cx - (W / 2 + MARGIN) / view.s + WORLD / 2) / size) - pad, 0, count - 1),
+      clamp(Math.floor((view.cx + (W / 2 + MARGIN) / view.s + WORLD / 2) / size) + pad, 0, count - 1),
+      clamp(Math.floor((WORLD / 2 - view.cy - (H / 2 + MARGIN) / view.s) / size) - pad, 0, count - 1),
+      clamp(Math.floor((WORLD / 2 - view.cy + (H / 2 + MARGIN) / view.s) / size) + pad, 0, count - 1),
     ];
   };
+  // On a big screen, coarser tiles, so that there are never too many of them to draw and keep.
+  const shown = (level: number) => {
+    const [a, b, c, d] = range(level, 0);
+    return (b - a + 1) * (d - c + 1);
+  };
+  while (lod > 0 && shown(lod) > 100) lod--;
   const size = TILE * LODS[lod];
   const [x0, x1, y0, y1] = range(lod, 0);
   const asks: number[][] = []; // [urgency, level, tx, ty]
@@ -1342,14 +1372,14 @@ function drawLand(dpr: number) {
       if (!stood) bare = true;
     }
   }
-  ctx.imageSmoothingEnabled = true;
-  if (bare) ctx.drawImage(terrain, sx(-WORLD / 2), sy(WORLD / 2), WORLD * view.s, WORLD * view.s);
+  lctx.imageSmoothingEnabled = true;
+  if (bare) lctx.drawImage(terrain, sx(-WORLD / 2), sy(WORLD / 2), WORLD * view.s, WORLD * view.s);
   for (const [canvas, px, py, part, tx, ty] of draws) {
     const left = Math.round(sx(-WORLD / 2 + tx * size) * dpr) / dpr;
     const top = Math.round(sy(WORLD / 2 - ty * size) * dpr) / dpr;
     const right = Math.round(sx(-WORLD / 2 + (tx + 1) * size) * dpr) / dpr;
     const bottom = Math.round(sy(WORLD / 2 - (ty + 1) * size) * dpr) / dpr;
-    ctx.drawImage(canvas, px, py, part, part, left, top, right - left, bottom - top);
+    lctx.drawImage(canvas, px, py, part, part, left, top, right - left, bottom - top);
   }
   asks.sort((a, b) => a[0] - b[0]);
   for (const [, level, tx, ty] of asks) if (!askTile(level, tx, ty)) return;
@@ -1385,8 +1415,13 @@ function drawRelief(mine: number) {
   const data = reliefImage.data;
   for (let k = 0; k < N * N; k++) {
     const p = k * 4;
-    if (!know[k]) {
-      data[p + 3] = 0;
+    // Blank paper and hidden ground go on the same picture, so that the land is covered in one stroke.
+    const paper = coverImage!.data;
+    if (paper[p + 3]) {
+      data[p] = paper[p];
+      data[p + 1] = paper[p + 1];
+      data[p + 2] = paper[p + 2];
+      data[p + 3] = paper[p + 3];
       continue;
     }
     const dh = elev[k] - mine;
@@ -1406,34 +1441,51 @@ function drawMap() {
   view.cx = state.you.x;
   view.cy = state.you.y;
   const mine = elevAt(state.you.x, state.you.y);
-  if (shownStale || !(Math.abs(mine - reliefAt) < 3)) drawRelief(mine);
-  if (shownStale) refreshShown();
+  if (shownStale || !(Math.abs(mine - reliefAt) < 3)) {
+    if (shownStale) refreshShown();
+    drawRelief(mine);
+    landWanted = true;
+  }
+  // The land is drawn again when it has to be: at once if the screen would show past its edge, otherwise a few times a second.
+  const now = performance.now();
+  const zoom = view.s / landView.s;
+  const dx = (landView.cx - view.cx) * view.s;
+  const dy = (view.cy - landView.cy) * view.s;
+  const short = (W / 2 + MARGIN) * zoom - Math.abs(dx) < W / 2 + 1 || (H / 2 + MARGIN) * zoom - Math.abs(dy) < H / 2 + 1;
+  if (landStale || !(zoom > 0) || short || ((landWanted || zoom !== 1) && now - landDrawn > landEvery)) {
+    lctx.setTransform(dpr, 0, 0, dpr, MARGIN * dpr, MARGIN * dpr);
+    if (Math.abs(view.cx) + (W / 2 + MARGIN) / view.s > WORLD / 2 || Math.abs(view.cy) + (H / 2 + MARGIN) / view.s > WORLD / 2) {
+      lctx.fillStyle = "#e9e1cc";
+      lctx.fillRect(-MARGIN, -MARGIN, W + 2 * MARGIN, H + 2 * MARGIN);
+    }
+    const at = [sx(-WORLD / 2), sy(WORLD / 2), WORLD * view.s, WORLD * view.s] as const;
+    // The land, then blank paper over what you do not know, the tint of height, and a kilometer grid.
+    drawLand(dpr);
+    lctx.drawImage(relief, ...at);
+    lctx.strokeStyle = "rgba(120, 105, 70, 0.13)";
+    lctx.lineWidth = 1;
+    lctx.beginPath();
+    for (let k = -8; k <= 8; k++) {
+      lctx.moveTo(sx(k * 1000), sy(-8000));
+      lctx.lineTo(sx(k * 1000), sy(8000));
+      lctx.moveTo(sx(-8000), sy(k * 1000));
+      lctx.lineTo(sx(8000), sy(k * 1000));
+    }
+    lctx.stroke();
+    Object.assign(landView, view);
+    landStale = landWanted = false;
+    landDrawn = performance.now();
+    // Where drawing is slow, it is done less often.
+    landEvery = clamp((landDrawn - now) * 4, 160, 500);
+    land.style.transform = "none";
+  } else land.style.transform = `translate(${dx}px, ${dy}px) scale(${zoom})`;
+  if (veilFor !== view.s) {
+    veilFor = view.s;
+    veil.style.background = `radial-gradient(circle at 50% 50%, rgba(233, 225, 204, 0) ${FADE_FROM * view.s}px, rgba(233, 225, 204, ${FADE}) ${FADE_TO * view.s}px)`;
+  }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.setLineDash([]);
-  ctx.fillStyle = "#e9e1cc";
-  ctx.fillRect(0, 0, W, H);
-  const at = [sx(-WORLD / 2), sy(WORLD / 2), WORLD * view.s, WORLD * view.s] as const;
-  // The land, then blank paper over what you do not know.
-  drawLand(dpr);
-  ctx.drawImage(cover, ...at);
-  ctx.drawImage(relief, ...at);
-  // A kilometer grid.
-  ctx.strokeStyle = "rgba(120, 105, 70, 0.13)";
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  for (let k = -8; k <= 8; k++) {
-    ctx.moveTo(sx(k * 1000), sy(-8000));
-    ctx.lineTo(sx(k * 1000), sy(8000));
-    ctx.moveTo(sx(-8000), sy(k * 1000));
-    ctx.lineTo(sx(8000), sy(k * 1000));
-  }
-  ctx.stroke();
-  // Your attention is on what is around you: beyond a kilometer the land pales toward the paper, keeping its detail.
-  const pale = ctx.createRadialGradient(W / 2, H / 2, FADE_FROM * view.s, W / 2, H / 2, FADE_TO * view.s);
-  pale.addColorStop(0, "rgba(233, 225, 204, 0)");
-  pale.addColorStop(1, `rgba(233, 225, 204, ${FADE})`);
-  ctx.fillStyle = pale;
-  ctx.fillRect(0, 0, W, H);
+  ctx.clearRect(0, 0, W, H);
 
   ctx.setTransform(dpr * view.s, 0, 0, -dpr * view.s, dpr * sx(0), dpr * sy(0));
   drawPlot(ctx);
