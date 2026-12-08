@@ -128,7 +128,8 @@ type State = {
   flags: { x: number; y: number; label: string }[];
   rail: { az: number; tilt: number };
   warp: number;
-  reveals: number[][];
+  reveals: number[][]; // circles uncovered in games from before the land had height
+  know?: string; // how well each cell of the land is known, packed
   pins: { x: number; y: number; color: string; name: string }[];
   wall: Still[];
   flights: Past[];
@@ -161,7 +162,7 @@ function freshState(): State {
     flags: [],
     rail: { az: 0, tilt: 0 },
     warp: 1,
-    reveals: [[0, 0, 750]],
+    reveals: [],
     pins: [],
     wall: [],
     flights: [],
@@ -201,7 +202,13 @@ try {
 } catch {
   // A broken save starts a new game.
 }
-const save = () => localStorage.setItem(SAVE_KEY, JSON.stringify(state));
+const save = () => {
+  if (knowStale) {
+    state.know = packKnow();
+    knowStale = false;
+  }
+  localStorage.setItem(SAVE_KEY, JSON.stringify(state));
+};
 const rocketOf = (id: number | null) => state.rockets.find((r) => r.id === id)!;
 function say(text: string) {
   state.notes.unshift(`${clockText(state.clock)} ${text}`);
@@ -274,9 +281,8 @@ const KIND_NAMES = ["a lake", "open meadow", "forest", "rocky ground"];
 const SEARCH_RADIUS = [120, 230, 85, 170]; // how far around you a rocket is found, by ground cover
 const kinds = new Uint8Array(N * N);
 const terrain = document.createElement("canvas"); // the true land
-const known = document.createElement("canvas"); // white where you have been or have a photo
 const shown = document.createElement("canvas"); // the land you know, on blank paper
-for (const c of [terrain, known, shown]) c.width = c.height = N;
+for (const c of [terrain, shown]) c.width = c.height = N;
 let shownStale = true;
 
 function makeNoise(seed: number) {
@@ -294,12 +300,19 @@ function makeNoise(seed: number) {
     return (at(i, j) * (1 - sx) + at(i + 1, j) * sx) * (1 - sy) + (at(i, j + 1) * (1 - sx) + at(i + 1, j + 1) * sx) * sy;
   };
 }
+const elev = new Float32Array(N * N); // meters above the lakes
+// How well you know each cell of the land: 0 not at all, 1 a far glimpse, 2 roughly, 3 well.
+const know = new Uint8Array(N * N);
+let knowStale = true; // the saved copy of `know` is out of date
+const LEVELS: Uint8ClampedArray[] = []; // the land's picture at each level of knowing
+const PAPER = [233, 225, 204];
+const TREES = 12; // meters of canopy over forest ground
+
 function makeLand() {
   const high = makeNoise(state.seed);
   const wood = makeNoise(state.seed + 99);
   const fbm = (n: (x: number, y: number) => number, x: number, y: number) =>
     (n(x, y) * 8 + n(x * 2 + 17, y * 2 + 31) * 4 + n(x * 4 + 5, y * 4 + 3) * 2 + n(x * 8 + 9, y * 8 + 1)) / 15;
-  const height = new Float32Array(N * N);
   for (let j = 0; j < N; j++) {
     for (let i = 0; i < N; i++) {
       const x = -WORLD / 2 + (i + 0.5) * CELL;
@@ -308,9 +321,10 @@ function makeLand() {
       const raw = fbm(high, x / 2600 + 40, y / 2600 + 40);
       const near = Math.exp(-((d / 900) ** 2));
       const h = raw + 0.2 * near; // the plot is on dry ground
-      height[j * N + i] = raw;
       const trees = fbm(wood, x / 1500 + 7, y / 1500 + 7);
-      kinds[j * N + i] = h < 0.41 ? WATER : raw - 0.3 * near > 0.64 ? ROCK : trees > 0.52 && d > 260 ? FOREST : MEADOW;
+      const kind = h < 0.41 ? WATER : raw - 0.3 * near > 0.64 ? ROCK : trees > 0.52 && d > 260 ? FOREST : MEADOW;
+      kinds[j * N + i] = kind;
+      elev[j * N + i] = kind === WATER ? 0 : Math.max(3, (raw - 0.41) * 1100);
     }
   }
   const g = terrain.getContext("2d")!;
@@ -321,46 +335,149 @@ function makeLand() {
     for (let i = 0; i < N; i++) {
       const k = j * N + i;
       const kind = kinds[k];
-      const slope = (height[k] - height[j * N + Math.max(0, i - 1)] + height[k] - height[Math.max(0, j - 1) * N + i]) * 900;
-      const shade = kind === WATER ? 0 : clamp(slope, -28, 28) + (speck() - 0.5) * (kind === FOREST ? 26 : 10);
+      const west = elev[j * N + Math.max(0, i - 1)];
+      const north = elev[Math.max(0, j - 1) * N + i];
+      // Lit from the northwest, a little paler with height, and a line at every 50 meters.
+      let shade = kind === WATER ? 0 : clamp((elev[k] - west + elev[k] - north) * 1.6, -50, 50) + elev[k] / 14 + (speck() - 0.5) * (kind === FOREST ? 26 : 10);
+      if (kind !== WATER && (Math.floor(elev[k] / 50) !== Math.floor(west / 50) || Math.floor(elev[k] / 50) !== Math.floor(north / 50))) shade -= 26;
       for (let c = 0; c < 3; c++) image.data[k * 4 + c] = clamp(BASE[kind][c] + shade, 0, 255);
       image.data[k * 4 + 3] = 255;
     }
   }
   g.putImageData(image, 0, 0);
-  const m = known.getContext("2d")!;
-  m.clearRect(0, 0, N, N);
-  m.fillStyle = "#fff";
-  for (const [x, y, r] of state.reveals) {
-    m.beginPath();
-    m.arc((x + WORLD / 2) / CELL, (WORLD / 2 - y) / CELL, r / CELL, 0, 7);
-    m.fill();
+  // The same picture as it looks when known only roughly, or from one far glimpse.
+  const coarse = (block: number, wash: number) => {
+    const out = new Uint8ClampedArray(image.data.length);
+    for (let bj = 0; bj < N; bj += block) {
+      for (let bi = 0; bi < N; bi += block) {
+        const sum = [0, 0, 0];
+        let n = 0;
+        for (let j = bj; j < Math.min(N, bj + block); j++) {
+          for (let i = bi; i < Math.min(N, bi + block); i++) {
+            for (let c = 0; c < 3; c++) sum[c] += image.data[(j * N + i) * 4 + c];
+            n++;
+          }
+        }
+        for (let j = bj; j < Math.min(N, bj + block); j++) {
+          for (let i = bi; i < Math.min(N, bi + block); i++) {
+            for (let c = 0; c < 3; c++) out[(j * N + i) * 4 + c] = (sum[c] / n) * (1 - wash) + PAPER[c] * wash;
+            out[(j * N + i) * 4 + 3] = 255;
+          }
+        }
+      }
+    }
+    return out;
+  };
+  LEVELS[3] = image.data;
+  LEVELS[2] = coarse(3, 0.15);
+  LEVELS[1] = coarse(9, 0.45);
+
+  know.fill(0);
+  if (state.know) {
+    let k = 0;
+    for (const run of state.know.split(".")) {
+      const n = parseInt(run.slice(1), 36);
+      know.fill(Number(run[0]), k, k + n);
+      k += n;
+    }
+  } else {
+    // A game from before the land had height: what was uncovered then is known well.
+    for (const [x, y, r] of [...state.reveals, [0, 0, 250]]) {
+      for (let j = Math.max(0, Math.floor((WORLD / 2 - y - r) / CELL)); j <= Math.min(N - 1, (WORLD / 2 - y + r) / CELL); j++) {
+        for (let i = Math.max(0, Math.floor((x - r + WORLD / 2) / CELL)); i <= Math.min(N - 1, (x + r + WORLD / 2) / CELL); i++) {
+          if (Math.hypot(-WORLD / 2 + (i + 0.5) * CELL - x, WORLD / 2 - (j + 0.5) * CELL - y) < r) know[j * N + i] = 3;
+        }
+      }
+    }
   }
-  shownStale = true;
+  shownStale = knowStale = true;
 }
-const kindAt = (x: number, y: number) =>
-  kinds[clamp(Math.floor((WORLD / 2 - y) / CELL), 0, N - 1) * N + clamp(Math.floor((x + WORLD / 2) / CELL), 0, N - 1)];
-const knownAt = (x: number, y: number) => state.reveals.some(([a, b, r]) => Math.hypot(x - a, y - b) < r);
-function reveal(x: number, y: number, r: number) {
-  state.reveals.push([Math.round(x), Math.round(y), Math.round(r)]);
-  const m = known.getContext("2d")!;
-  m.fillStyle = "#fff";
-  m.beginPath();
-  m.arc((x + WORLD / 2) / CELL, (WORLD / 2 - y) / CELL, r / CELL, 0, 7);
-  m.fill();
-  shownStale = true;
+const cellOf = (x: number, y: number) =>
+  clamp(Math.floor((WORLD / 2 - y) / CELL), 0, N - 1) * N + clamp(Math.floor((x + WORLD / 2) / CELL), 0, N - 1);
+const kindAt = (x: number, y: number) => kinds[cellOf(x, y)];
+const elevAt = (x: number, y: number) => elev[cellOf(x, y)];
+const padElev = () => elevAt(0, 0);
+/** Packs what you know of the land into a short string for the saved game. */
+function packKnow() {
+  const runs: string[] = [];
+  let start = 0;
+  for (let k = 1; k <= know.length; k++) {
+    if (k === know.length || know[k] !== know[start]) {
+      runs.push(know[start] + (k - start).toString(36));
+      start = k;
+    }
+  }
+  return runs.join(".");
 }
-// Land from a film just developed, drawn onto the map over a few seconds.
-let fresh: number[][] = [];
-let unveiling: { list: number[][]; start: number } | null = null;
+
+/**
+ * Adds to the map what can be seen from a point `eye` meters above the lakes, out to `reach`.
+ * Land is seen if nothing nearer along the way stands higher against the eye. The farther off
+ * it is, the less well it is known. Eyes look out across the land, so flat ground far away
+ * tells little and ground looked down on from a height tells more. A camera looks down.
+ */
+function see(ox: number, oy: number, eye: number, camera: boolean, reach: number) {
+  const RAYS = 720;
+  let news = false;
+  for (let a = 0; a < RAYS; a++) {
+    const dx = Math.sin((a / RAYS) * 2 * Math.PI);
+    const dy = Math.cos((a / RAYS) * 2 * Math.PI);
+    let top = -Infinity;
+    for (let d = 10; d < reach; d += d < 400 ? 12 : 20) {
+      const x = ox + dx * d;
+      const y = oy + dy * d;
+      if (Math.abs(x) >= WORLD / 2 || Math.abs(y) >= WORLD / 2) break;
+      const k = cellOf(x, y);
+      const surface = elev[k] + (kinds[k] === FOREST ? TREES : 0);
+      const slope = (surface - eye) / d;
+      if (slope >= top - 0.002 || d < 70) {
+        const q = camera ? Math.hypot(d, eye - surface) * 0.5 : d / clamp(0.35 + ((eye - surface) / d) * 6, 0.35, 1.5);
+        const level = d < 70 ? 3 : q < 250 ? 3 : q < 900 ? 2 : q < 4000 ? 1 : 0;
+        if (level > know[k]) {
+          know[k] = level;
+          news = true;
+        }
+        // Far off the rays spread apart; what lies between them is seen as well.
+        if (d > 900 && level) {
+          for (const side of [k - 1, k + 1, k - N, k + N]) {
+            if (side >= 0 && side < know.length && know[side] < level) know[side] = level;
+          }
+        }
+      }
+      if (d >= 70 && slope > top) top = slope;
+    }
+  }
+  if (news) shownStale = knowStale = true;
+}
+/** Whether a straight line between two points clears the land and the trees. Heights are above the lakes. */
+function clear(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number) {
+  const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 25);
+  for (let i = 1; i < n; i++) {
+    const t = i / n;
+    const k = cellOf(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t);
+    if (elev[k] + (kinds[k] === FOREST ? TREES : 0) > z0 + (z1 - z0) * t) return false;
+  }
+  return true;
+}
+/** Takes in the view from where you stand. Among trees, or in the dark, that is not far. */
+function lookAround() {
+  const { x, y } = state.you;
+  see(x, y, elevAt(x, y) + 1.7, false, dark() ? 300 : kindAt(x, y) === FOREST ? 160 : 7000);
+}
+
+// Land from a film just developed goes onto the map picture by picture, once the report is closed.
+let fresh: number[][] = []; // [x, y, height above the lakes, reach] for each picture
+let unveiling = false;
+let unveilAt = 0;
+const flashes: number[][] = []; // [x, y, radius, time]
 let viewGoal: { cx: number; cy: number; s: number } | null = null;
 function unveil() {
   if (!fresh.length) return;
-  unveiling = { list: fresh, start: performance.now() };
-  fresh = [];
+  unveiling = true;
+  unveilAt = performance.now() + 450;
   // Step back far enough to see all of it, with the plot.
-  const xs = [0, state.you.x, ...unveiling.list.flatMap(([x, , r]) => [x - r, x + r])];
-  const ys = [0, state.you.y, ...unveiling.list.flatMap(([, y, r]) => [y - r, y + r])];
+  const xs = [0, state.you.x, ...fresh.flatMap(([x, , , r]) => [x - r, x + r])];
+  const ys = [0, state.you.y, ...fresh.flatMap(([, y, , r]) => [y - r, y + r])];
   const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
   const fit = Math.min(W / ((x1 - x0) * 1.25 + 200), H / ((y1 - y0) * 1.25 + 200));
   const inside = [x0, x1].every((x) => Math.abs(sx(x) - W / 2) < W / 2) && [y0, y1].every((y) => Math.abs(sy(y) - H / 2) < H / 2);
@@ -371,30 +488,33 @@ function unveilStep(now: number) {
     for (const k of ["cx", "cy", "s"] as const) view[k] += (viewGoal[k] - view[k]) * 0.12;
     if (Math.abs(viewGoal.s - view.s) < view.s * 0.01 && Math.abs(viewGoal.cx - view.cx) * view.s < 2) viewGoal = null;
   }
-  if (!unveiling) return;
-  const p = (now - unveiling.start) / 2800 - 0.15;
-  const m = known.getContext("2d")!;
-  m.fillStyle = "#fff";
-  const n = unveiling.list.length;
-  unveiling.list.forEach(([x, y, r], i) => {
-    const q = clamp((p - (i / n) * 0.6) / 0.4, 0, 1);
-    if (q <= 0) return;
-    m.beginPath();
-    m.arc((x + WORLD / 2) / CELL, (WORLD / 2 - y) / CELL, (r * (1 - (1 - q) ** 3)) / CELL, 0, 7);
-    m.fill();
-  });
-  shownStale = true;
-  if (p >= 1) unveiling = null;
+  if (!unveiling || now < unveilAt) return;
+  const [x, y, eye, reach] = fresh.shift()!;
+  see(x, y, eye, true, reach);
+  flashes.push([x, y, reach, now]);
+  unveilAt = now + 380;
+  unveiling = fresh.length > 0;
+}
+/** Puts any film still waiting onto the map at once, so that it is not lost when the page closes. */
+function flushFilm() {
+  for (const [x, y, eye, reach] of fresh) see(x, y, eye, true, reach);
+  fresh = [];
+  unveiling = false;
 }
 
 function refreshShown() {
   const g = shown.getContext("2d")!;
-  g.globalCompositeOperation = "source-over";
-  g.clearRect(0, 0, N, N);
-  g.drawImage(known, 0, 0);
-  g.globalCompositeOperation = "source-in";
-  g.drawImage(terrain, 0, 0);
-  g.globalCompositeOperation = "source-over";
+  const image = g.createImageData(N, N);
+  for (let k = 0; k < know.length; k++) {
+    const level = know[k];
+    if (!level) continue;
+    const from = LEVELS[level];
+    image.data[k * 4] = from[k * 4];
+    image.data[k * 4 + 1] = from[k * 4 + 1];
+    image.data[k * 4 + 2] = from[k * 4 + 2];
+    image.data[k * 4 + 3] = 255;
+  }
+  g.putImageData(image, 0, 0);
   shownStale = false;
 }
 
@@ -523,6 +643,8 @@ const atHut = () => nearYou(HUT[0], HUT[1], 13);
 const atPad = () => nearYou(0, 0, 8);
 const whereText = () => {
   const { x, y } = state.you;
+  const lift = Math.round((elevAt(x, y) - padElev()) / 5) * 5;
+  if (!atHut() && !atPad() && Math.abs(lift) >= 15) return `${meters(Math.hypot(x, y))} ${compass(bearing(x, y))} of the pad, ${Math.abs(lift)} m ${lift > 0 ? "above" : "below"} it`;
   return atHut() ? "at the workshop" : atPad() ? "at the launch pad" : `${meters(Math.hypot(x, y))} ${compass(bearing(x, y))} of the pad`;
 };
 
@@ -557,14 +679,14 @@ function tick(dt: number, walk: boolean) {
       you.x = you.to[0];
       you.y = you.to[1];
       you.to = null;
-      reveal(you.x, you.y, 140);
+      lookAround();
     } else {
       you.x += ((you.to[0] - you.x) / d) * step;
       you.y += ((you.to[1] - you.y) / d) * step;
       strolled += step;
-      if (strolled > 60) {
+      if (strolled > 40) {
         strolled = 0;
-        reveal(you.x, you.y, 120);
+        lookAround();
       }
     }
     look();
@@ -584,7 +706,6 @@ function look() {
       r.clues = [];
       r.homing = null;
       you.to = null;
-      reveal(r.x, r.y, 80);
       say(`You spot ${r.name}, ${r.inTree ? "hanging in a tree" : kind === WATER ? "floating at the edge of the lake" : `lying in ${KIND_NAMES[kind]}`}, ${meters(d)} to the ${compass(bearing(r.x - you.x, r.y - you.y))}.`);
     } else if (live && d < 900 && (!r.homing || Math.hypot(you.x - r.homing[0], you.y - r.homing[1]) > 80)) {
       if (!r.homing) say(`You can hear ${r.name}'s beacon.`);
@@ -641,8 +762,9 @@ function openUp(r: Rocket) {
   for (const s of f.stills) s.known = f.altData;
   viewing = file(r, f, true);
   // The land on the film goes onto the map once you look up from the report.
-  if (f.film) fresh = f.stills.filter((s) => s.z > 40).map((s) => [Math.round(s.x), Math.round(s.y), Math.round(s.z * 0.66)]);
-  state.reveals.push(...fresh);
+  if (f.film) {
+    fresh = f.stills.filter((s) => s.z > 40).map((s) => [s.x, s.y, padElev() + s.z, Math.max(80, (padElev() + s.z - elevAt(s.x, s.y)) * 1.5)]);
+  }
   const day = `Day ${dayOf(state.clock)}`;
   const first = (text: string, key: string) => {
     if (!state.firsts.some((line) => line.includes(key))) state.firsts.push(`${day}: ${text}`);
@@ -771,12 +893,14 @@ function stepFlight(r: Rocket, f: Fl, dt: number) {
     const el = Math.atan2(f.p[2], Math.max(1, ground)) / DEG;
     const az = bearing(f.p[0] - you.x, f.p[1] - you.y);
     const far = burning ? 7000 : f.chute === "open" ? (r.chute === 1 ? 1800 : 3500) : f.tumbling ? 1600 : 1300;
-    const visible = range < 250 || (el > 2 && range < far);
+    const up = padElev() + f.p[2];
+    const open = clear(you.x, you.y, elevAt(you.x, you.y) + 1.7, f.p[0], f.p[1], up);
+    const visible = range < 250 || (open && range < far);
     if (f.visible && !visible) {
       const doing = f.chute === "open" ? (r.chute === 1 ? "falling under its streamer" : "under its parachute") : f.v[2] > 0 ? "still climbing" : "falling";
       r.clues = r.clues.filter((c) => c.kind !== "seen");
       r.clues.push({ kind: "seen", x: you.x, y: you.y, az, label: `${r.name} last seen, ${doing}` });
-      f.said.push(el <= 2 ? `Gone behind the trees to the ${compass(az)}, ${doing}.` : `Lost sight of it, ${doing}: too small to see.`);
+      f.said.push(!open ? `Gone out of sight to the ${compass(az)}, ${doing}.` : `Lost sight of it, ${doing}: too small to see.`);
     }
     if (!f.visible && visible) {
       f.said.push(f.chute === "open" ? `There it is, ${r.chute === 1 ? "under its streamer" : "under its parachute"}, to the ${compass(az)}.` : `There it is again, to the ${compass(az)}.`);
@@ -786,8 +910,8 @@ function stepFlight(r: Rocket, f: Fl, dt: number) {
     if (f.p[2] > 4 || f.trail.length) f.trail.push([az, el, visible ? 1 : 0]);
     if (r.bea && f.defects.elec !== "bea") {
       state.masts.forEach(([mx, my], i) => {
-        const flat = Math.hypot(f.p[0] - mx, f.p[1] - my);
-        if (Math.atan2(f.p[2], Math.max(1, flat)) / DEG > 0.5 || flat < 1500) {
+        // An antenna hears the beacon while the land does not stand between them.
+        if (clear(mx, my, elevAt(mx, my) + 6, f.p[0], f.p[1], up)) {
           f.heard[i] = (bearing(f.p[0] - mx, f.p[1] - my) + (Math.random() - 0.5) * 4 + 360) % 360;
         }
       });
@@ -795,8 +919,9 @@ function stepFlight(r: Rocket, f: Fl, dt: number) {
     }
   }
 
-  if (f.p[2] <= 0 && f.t > 0.3) {
-    f.p[2] = 0;
+  const ground = elevAt(f.p[0], f.p[1]) - padElev();
+  if (f.p[2] <= ground && f.t > 0.3) {
+    f.p[2] = ground;
     f.land = { x: f.p[0], y: f.p[1], speed: len(f.v), kind: kindAt(f.p[0], f.p[1]) };
     assess(r, f);
     r.parts = f.parts!;
@@ -996,19 +1121,16 @@ function drawMap() {
     }
   }
 
-  if (unveiling) {
-    const p = (performance.now() - unveiling.start) / 2800 - 0.15;
-    const n = unveiling.list.length;
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.9)";
-    ctx.lineWidth = 2;
-    unveiling.list.forEach(([x, y, r], i) => {
-      const q = clamp((p - (i / n) * 0.6) / 0.4, 0, 1);
-      if (q <= 0 || q >= 1) return;
-      ctx.beginPath();
-      ctx.arc(sx(x), sy(y), r * (1 - (1 - q) ** 3) * view.s, 0, 7);
-      ctx.stroke();
-    });
+  for (const [x, y, r, t] of flashes) {
+    const age = (performance.now() - t) / 700;
+    if (age >= 1) continue;
+    ctx.strokeStyle = `rgba(255, 255, 255, ${1 - age})`;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(sx(x), sy(y), r * view.s, 0, 7);
+    ctx.stroke();
   }
+  while (flashes.length && performance.now() - flashes[0][3] > 700) flashes.shift();
 
   // You.
   const you = state.you;
@@ -1691,6 +1813,12 @@ map.addEventListener("pointerdown", (e) => {
   map.setPointerCapture(e.pointerId);
 });
 map.addEventListener("pointermove", (e) => {
+  const px = view.cx + (e.clientX - 340 - W / 2) / view.s;
+  const py = view.cy - (e.clientY - H / 2) / view.s;
+  const level = Math.abs(px) < WORLD / 2 && Math.abs(py) < WORLD / 2 ? know[cellOf(px, py)] : 0;
+  $("hint").textContent =
+    (level >= 2 ? `${KIND_NAMES[kindAt(px, py)]}, about ${Math.round(elevAt(px, py) / 10) * 10} m above the lakes${level === 2 ? ", known roughly" : ""}`
+    : level === 1 ? "seen only from far off" : "unknown land") + ". Click to walk there. Drag to move the map, scroll to zoom.";
   if (!drag) return;
   const dx = e.clientX - drag.x;
   const dy = e.clientY - drag.y;
@@ -1726,6 +1854,7 @@ map.addEventListener("wheel", (e) => {
 window.addEventListener("resize", resize);
 let noSave = false;
 window.addEventListener("pagehide", () => {
+  flushFilm();
   if (!noSave) save();
 });
 setInterval(() => {
@@ -1748,11 +1877,17 @@ function frame(now: number) {
 
 // For driving the game from a script: the true places of things, which the player never gets.
 (window as unknown as { rocketDebug: () => unknown }).rocketDebug = () => ({
+  peak: (() => {
+    let best = [0, 0, 0];
+    for (let x = -2500; x <= 2500; x += 50) for (let y = -2500; y <= 2500; y += 50) if (elevAt(x, y) > best[2] && kindAt(x, y) !== FOREST) best = [x, y, elevAt(x, y)];
+    return best;
+  })(),
   view, W, H, you: state.you, atHut: atHut(), atPad: atPad(), money: state.money, clock: state.clock,
   rockets: state.rockets.map((r) => ({ id: r.id, name: r.name, where: r.where, x: r.x, y: r.y, known: r.known, parts: r.parts, top: r.fl ? Math.max(0, ...r.fl.samples.map((s) => s[3])) : 0 })),
 });
 
 makeLand();
 resize();
+lookAround();
 $("hint").textContent = "Click the map to walk there. Drag to move the map, scroll to zoom.";
 requestAnimationFrame(frame);

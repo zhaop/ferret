@@ -563,3 +563,9 @@ Brainstorm on a rocket as the first project (still 2026-12-07, nothing built):
   to reroll the wind. Not sure yet if that is good or bad.
 - "It's funny I can stand on the pad right next to a rocket launch now."
 - Heights printed on film from a rocket with no altimeter are suspiciously precise.
+
+After fd8cd1a (2026-12-08): "This is pretty cool." The map "feels a bit flat", and uncovering
+it by walking feels slower than real sight: "anywhere I have line of sight to from my current
+place, I should be able to see", with mountains blocking the view and a mountaintop showing
+"a lot more all of a sudden". The farther away, the less finely it is seen. The rocket's
+camera is "the same vision mechanism": higher uncovers more, but less finely.
