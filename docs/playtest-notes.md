@@ -653,7 +653,7 @@ After 71d98a6 (played):
 - "The sharp looks really nice." It feels a bit slower than before, and the sharpest view sometimes takes a while to appear: "feels like google maps on a mediocre connection".
 - Asked to tackle the blur next. Tried: roughly known land drawn plain and crisp (simpler outlines, flat color, broad hill shapes) instead of blurred.
 
-After 49fcabf (played):
-- "We have a pretty nice world": good enough for further experiments now, though it could still be tweaked.
-- Stepping back to the game loop: the goal was to try different game ideas to find a compelling loop. Not choosing a loop yet.
-- The goal is still for the player to be going to space. The ground is there to anchor the experience in a place the player knows, and to start somewhere familiar.
+After 49fcabf (played), stepping back:
+- "We have a pretty nice world": could still be tweaked, but good enough for further experiments.
+- Asked whether there is a game loop yet. Assessment given: a working cycle (build, fly, search, recover, read) but no loop, since a flight produces nothing you need, nothing pushes back, and nothing escalates. Candidates offered: reach (higher flights, harder recovery, infrastructure), jobs, diagnosis. The lead has not chosen.
+- The lead's goal stays: the player is finding ways to go to space. The ground is mainly there to ground the experience in a place the player knows and to start somewhere familiar, and possibly so that once they reach other places in space they know what to do on their surfaces.
