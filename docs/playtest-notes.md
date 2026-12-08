@@ -630,3 +630,7 @@ know much beyond yourself". How memory is shown can wait until it is played. Day
 build until the loop needs it: this map is the view for your body in its surroundings; as
 your reach grows the character uses interfaces (an in-game computer, later a Mission
 Control) that extend reach only through that interface, with maps of a different kind.
+
+After c363b25 (from screenshots, not played):
+- The start might read better with a difference between land never looked at and land that could have been seen but for a hill in between, so the patches seem less like isolated islands. Tried next: hidden ground in a pale tone.
+- Unsure about blur by distance: land visited and now far away looks the same as land only ever glimpsed from afar. It feels odd that the river by home blurs when you walk away, "as if I'd forgotten", yet things out of your current focus also need showing somehow. The lead is not sure yet what the underlying principle is.

@@ -307,6 +307,11 @@ function makeNoise(seed: number) {
 const elev = new Float32Array(N * N); // meters above the lakes
 // How well you know each cell of the land, from 0 not at all and 1 a far glimpse up to 5 well.
 const know = new Uint8Array(N * N);
+// Ground you have looked toward and not seen, because something stood in the way of land you did see beyond it.
+const hid = new Uint8Array(N * N);
+const hiddenLayer = document.createElement("canvas");
+hiddenLayer.width = hiddenLayer.height = N;
+const HIDDEN = [213, 206, 188];
 let knowStale = true; // the saved copy of `know` is out of date
 const LEVELS: Uint8ClampedArray[] = []; // the land's picture at each level of knowing
 const PAPER = [233, 225, 204];
@@ -502,11 +507,13 @@ function makeLand() {
   g.putImageData(image, 0, 0);
 
   know.fill(0);
+  hid.fill(0);
   if (state.know) {
     let k = 0;
     for (const run of state.know.split(".")) {
       const n = parseInt(run.slice(1), 36);
-      know.fill(Number(run[0]), k, k + n);
+      if (run[0] === "9") hid.fill(1, k, k + n);
+      else know.fill(Number(run[0]), k, k + n);
       k += n;
     }
   } else {
@@ -531,9 +538,10 @@ const padElev = () => elevAt(0, 0);
 function packKnow() {
   const runs: string[] = [];
   let start = 0;
+  const mark = (k: number) => know[k] || (hid[k] ? 9 : 0); // 9 stands for hidden ground
   for (let k = 1; k <= know.length; k++) {
-    if (k === know.length || know[k] !== know[start]) {
-      runs.push(know[start] + (k - start).toString(36));
+    if (k === know.length || mark(k) !== mark(start)) {
+      runs.push(mark(start) + (k - start).toString(36));
       start = k;
     }
   }
@@ -555,6 +563,7 @@ function see(ox: number, oy: number, eye: number, camera: boolean, reach: number
     let top = -Infinity;
     let before = elevAt(ox, oy);
     let step = 10;
+    const passed: number[] = []; // cells along this line that could not be seen
     for (let d = 10; d < reach; d += d < 400 ? 12 : 20) {
       const x = ox + dx * d;
       const y = oy + dy * d;
@@ -569,6 +578,17 @@ function see(ox: number, oy: number, eye: number, camera: boolean, reach: number
       if (slope >= top - 0.002 || d < 70) {
         const q = camera ? Math.hypot(d, eye - surface) * 0.5 : d / clamp(0.35 + facing * 5, 0.35, 2);
         const level = d < 70 || q < 250 ? 5 : q < 600 ? 4 : q < 1300 ? 3 : q < 2800 ? 2 : q < 4500 || kinds[k] === WATER ? 1 : 0;
+        // Whatever was passed over on the way to this is ground you know is there, hidden.
+        if (!level) passed.push(k);
+        for (const h of passed) {
+          for (const c of d > 900 ? [h, h - 1, h + 1, h - N, h + N] : [h]) {
+            if (c >= 0 && c < know.length && !know[c] && !hid[c]) {
+              hid[c] = 1;
+              news = Math.max(news, d);
+            }
+          }
+        }
+        passed.length = 0;
         if (level > know[k]) {
           know[k] = level;
           news = Math.max(news, d);
@@ -582,7 +602,7 @@ function see(ox: number, oy: number, eye: number, camera: boolean, reach: number
             }
           }
         }
-      }
+      } else passed.push(k);
       if (d >= 70 && slope > top) top = slope;
     }
   }
@@ -648,6 +668,7 @@ function flushFilm() {
 }
 
 const maskGrid = new Float32Array(N * N);
+const hidGrid = new Float32Array(N * N);
 const layerImages: ImageData[] = [];
 function refreshShown() {
   const t0 = performance.now();
@@ -658,6 +679,26 @@ function refreshShown() {
   const j1 = clamp(dirty[3] + 8, 0, N - 1);
   for (let j = Math.max(0, j0 - 8); j <= Math.min(N - 1, j1 + 8); j++) {
     for (let k = j * N + Math.max(0, i0 - 8), end = j * N + Math.min(N - 1, i1 + 8); k <= end; k++) maskGrid[k] = know[k] ? 1 : 0;
+  }
+  {
+    // Hidden ground, in a tone a little darker than the blank paper, running under the land you know.
+    const g = hiddenLayer.getContext("2d")!;
+    layerImages[0] ??= g.createImageData(N, N);
+    const data = layerImages[0].data;
+    for (let j = Math.max(0, j0 - 8); j <= Math.min(N - 1, j1 + 8); j++) {
+      for (let k = j * N + Math.max(0, i0 - 8), end = j * N + Math.min(N - 1, i1 + 8); k <= end; k++) hidGrid[k] = know[k] || hid[k] ? 1 : 0;
+    }
+    const soft = soften(hidGrid, 2, i0, j0, i1, j1);
+    for (let j = j0; j <= j1; j++) {
+      for (let k = j * N + i0, end = j * N + i1; k <= end; k++) {
+        const p = k * 4;
+        data[p] = HIDDEN[0];
+        data[p + 1] = HIDDEN[1];
+        data[p + 2] = HIDDEN[2];
+        data[p + 3] = 255 * Math.min(1, Math.max(0, (soft[k] - 0.3) * 2.5));
+      }
+    }
+    g.putImageData(layerImages[0], 0, 0, i0, j0, i1 - i0 + 1, j1 - j0 + 1);
   }
   for (let level = 1; level <= 5; level++) {
     const g = layers[level].getContext("2d")!;
@@ -1192,6 +1233,7 @@ function drawMap() {
   ctx.imageSmoothingEnabled = true;
   // The land is in focus where you are and less so farther off: you remember it, but do not see it well from here.
   const at = [sx(-WORLD / 2), sy(WORLD / 2), WORLD * view.s, WORLD * view.s] as const;
+  ctx.drawImage(hiddenLayer, ...at);
   ctx.drawImage(layers[1], ...at);
   if (focus.width !== map.width || focus.height !== map.height) [focus.width, focus.height] = [map.width, map.height];
   const fg = focus.getContext("2d")!;
@@ -2034,10 +2076,11 @@ map.addEventListener("pointerdown", (e) => {
 map.addEventListener("pointermove", (e) => {
   const px = view.cx + (e.clientX - 340 - W / 2) / view.s;
   const py = view.cy - (e.clientY - H / 2) / view.s;
-  const level = Math.abs(px) < WORLD / 2 && Math.abs(py) < WORLD / 2 ? know[cellOf(px, py)] : 0;
+  const inside = Math.abs(px) < WORLD / 2 && Math.abs(py) < WORLD / 2;
+  const level = inside ? know[cellOf(px, py)] : 0;
   $("hint").textContent =
     (level >= 2 ? `${KIND_NAMES[kindAt(px, py)]}, about ${Math.round(elevAt(px, py) / 10) * 10} m above the lake${level < 4 ? ", known roughly" : ""}`
-    : level === 1 ? "seen only from far off" : "unknown land") + ". Click to walk there. Scroll to zoom.";
+    : level === 1 ? "seen only from far off" : inside && hid[cellOf(px, py)] ? "out of sight from where you have stood" : "unknown land") + ". Click to walk there. Scroll to zoom.";
   if (!drag) return;
   const dx = e.clientX - drag.x;
   const dy = e.clientY - drag.y;
