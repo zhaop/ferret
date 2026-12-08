@@ -519,6 +519,7 @@ function makeLand() {
     const rgb = channels.map((ch) => soften(soften(ch, radius), radius));
     const out = new Uint8ClampedArray(N * N * 4);
     for (let k = 0; k < N * N; k++) for (let c = 0; c < 3; c++) out[k * 4 + c] = rgb[c][k];
+    for (let k = 0; k < N * N; k++) out[k * 4 + 3] = 255;
     LEVELS[level] = out;
   });
   const g = terrain.getContext("2d")!;
