@@ -638,3 +638,9 @@ After c363b25 (from screenshots, not played):
 After 701bc55 (from screenshots, not played):
 - The fan shape of the hidden ground is too loud.
 - Wants to try blur for memory and fade for attention, with about 1 km around you before the fade starts, so the world does not feel like it is closing in on you ("almost claustrophobic").
+
+After ec153bf (played):
+- The fans of hidden ground are fine in practice.
+- Still hard to tell terrain. When "hiking" uphill, often would not know which way to go without reading "xxx m above the lake". Wonders if a 3D view would be better, with the camera slightly off top-down and otherwise not user-controllable.
+- The blur still really bothers: combined with the low resolution of the sharp areas, it feels like something is wrong with the display, the game, or "my glasses (but i don't have glasses)".
+- Wants to try several experiments one after the other, expecting to revert some: a tilted view first, then others (height relative to you, truly sharp near land, omission instead of blur).
