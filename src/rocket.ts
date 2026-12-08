@@ -485,11 +485,13 @@ function makeLand() {
   const BASE = [[58, 110, 140], [140, 168, 96], [62, 104, 62], [150, 144, 128]];
   const speck = mulberry(state.seed + 5);
   const sharp = new Uint8ClampedArray(N * N * 4);
+  tiles.clear();
   for (let j = 0; j < N; j++) {
     for (let i = 0; i < N; i++) {
       const k = j * N + i;
       const kind = kinds[k];
       const lit = elev[k] * 2 - elev[j * N + Math.max(0, i - 2)] - elev[Math.max(0, j - 2) * N + i];
+      shadeCell[k] = kind === WATER ? 0 : clamp(lit * 3, -70, 70) + elev[k] / 14;
       const shade = kind === WATER ? 0 : clamp(lit * 3, -70, 70) + elev[k] / 14 + (speck() - 0.5) * (kind === FOREST ? 26 : 10);
       for (let c = 0; c < 3; c++) sharp[k * 4 + c] = clamp(BASE[kind][c] + shade, 0, 255);
       sharp[k * 4 + 3] = 255;
@@ -732,6 +734,12 @@ function refreshShown() {
       }
     }
     g.putImageData(layerImages[1], 0, 0, i0, j0, i1 - i0 + 1, j1 - j0 + 1);
+  }
+  {
+    const g = sharpMask.getContext("2d")!;
+    sharpImage ??= g.createImageData(N, N);
+    for (let k = 0; k < N * N; k++) sharpImage.data[k * 4 + 3] = know[k] >= 4 ? 255 : 0;
+    g.putImageData(sharpImage, 0, 0);
   }
   shownStale = false;
   dirty = [N, N, -1, -1];
@@ -1219,6 +1227,170 @@ const sy = (y: number) => H / 2 - (y - view.cy) * view.s;
 
 
 const focus = document.createElement("canvas");
+
+// Land you know well is drawn finer than the grid it is kept on, in square tiles made when first needed.
+const shadeCell = new Float32Array(N * N);
+const TILE = 256; // pixels
+const LODS = [8, 4, 2, 1, 0.5, 0.25]; // meters per pixel
+const tiles = new Map<string, HTMLCanvasElement>();
+const sharpMask = document.createElement("canvas");
+sharpMask.width = sharpMask.height = N;
+let sharpImage: ImageData | null = null;
+const KIND_RGB = [[58, 110, 140], [140, 168, 96], [62, 104, 62], [150, 144, 128]];
+/** A number from 0 to 1 that depends only on the two whole numbers given. */
+function hash(i: number, j: number) {
+  let h = Math.imul(i | 0, 374761393) + Math.imul(j | 0, 668265263);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+function grain(x: number, y: number) {
+  const i = Math.floor(x);
+  const j = Math.floor(y);
+  const fx = x - i;
+  const fy = y - j;
+  const ax = fx * fx * (3 - 2 * fx);
+  const ay = fy * fy * (3 - 2 * fy);
+  return (hash(i, j) * (1 - ax) + hash(i + 1, j) * ax) * (1 - ay) + (hash(i, j + 1) * (1 - ax) + hash(i + 1, j + 1) * ax) * ay;
+}
+function makeTile(mpp: number, tx: number, ty: number) {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = TILE;
+  const g = canvas.getContext("2d")!;
+  const image = g.createImageData(TILE, TILE);
+  const data = image.data;
+  const weight = [0, 0, 0, 0];
+  const bank = Math.max(1.5 * mpp, 1.5) / CELL;
+  for (let py = 0; py < TILE; py++) {
+    for (let px = 0; px < TILE; px++) {
+      const x = -WORLD / 2 + (tx * TILE + px + 0.5) * mpp;
+      const y = WORLD / 2 - (ty * TILE + py + 0.5) * mpp;
+      // Edges between kinds of ground wander a little, so they do not follow the grid.
+      const wx = x + (grain(x / 16, y / 16) - 0.5) * 14 + (grain(x / 60 + 9, y / 60) - 0.5) * 24;
+      const wy = y + (grain(x / 16 + 40, y / 16 + 40) - 0.5) * 14 + (grain(x / 60, y / 60 + 9) - 0.5) * 24;
+      const u = clamp((wx + WORLD / 2) / CELL - 0.5, 0, N - 1.001);
+      const v = clamp((WORLD / 2 - wy) / CELL - 0.5, 0, N - 1.001);
+      const i = Math.floor(u);
+      const j = Math.floor(v);
+      const fx = u - i;
+      const fy = v - j;
+      const k = j * N + i;
+      const w00 = (1 - fx) * (1 - fy);
+      const w10 = fx * (1 - fy);
+      const w01 = (1 - fx) * fy;
+      const w11 = fx * fy;
+      weight[0] = weight[1] = weight[2] = weight[3] = 0;
+      weight[kinds[k]] += w00;
+      weight[kinds[k + 1]] += w10;
+      weight[kinds[k + N]] += w01;
+      weight[kinds[k + N + 1]] += w11;
+      weight[WATER] *= 1.2;
+      let kind = 0;
+      for (let c = 1; c < 4; c++) if (weight[c] > weight[kind]) kind = c;
+      let shade = shadeCell[k] * w00 + shadeCell[k + 1] * w10 + shadeCell[k + N] * w01 + shadeCell[k + N + 1] * w11;
+      let r = KIND_RGB[kind][0];
+      let gr = KIND_RGB[kind][1];
+      let b = KIND_RGB[kind][2];
+      if (kind === WATER) {
+        shade = (grain(x / 30, y / 6) - 0.5) * 8;
+      } else {
+        // A pale bank along the water.
+        if (mpp <= 2 && weight[WATER] > Math.max(weight[1], weight[2], weight[3]) - bank * 1.6) {
+          r = 196;
+          gr = 188;
+          b = 150;
+          shade *= 0.5;
+        } else if (kind === MEADOW) {
+          shade += (grain(x / 3, y / 3) - 0.5) * 10 + (grain(x / 25, y / 25) - 0.5) * 10 + (hash(x / mpp, y / mpp) - 0.5) * 5;
+          // Close up, tufts of grass.
+          if (mpp <= 1) shade += (grain(x / 0.8, y / 0.8) - 0.5) * 10;
+          if (mpp <= 0.5) shade += (grain(x / 0.25, y / 0.6) - 0.5) * 12;
+        } else if (kind === ROCK) {
+          shade += (grain(x / 5, y / 5) - 0.5) * 26 + (grain(x / 1.3, y / 1.3) - 0.5) * 10;
+        } else if (mpp > 2) {
+          shade += (hash(x / mpp, y / mpp) - 0.5) * 24;
+        } else {
+          // Forest: the crowns of single trees, lit from the northwest, over dark ground.
+          let tree = -26;
+          const a = Math.floor((x - 4) / 8);
+          const c = Math.floor((y - 4) / 8);
+          for (let q = 0; q < 4; q++) {
+            const ci = a + (q & 1);
+            const cj = c + (q >> 1);
+            const size = 2.2 + hash(ci + 7, cj - 3) * 1.8;
+            const dx = x - (ci * 8 + 2 + hash(ci, cj) * 4);
+            const dy = y - (cj * 8 + 2 + hash(cj + 91, ci - 17) * 4);
+            const d = Math.hypot(dx, dy);
+            if (d < size) tree = Math.max(tree, 6 + ((dy - dx) / size) * 16 + (hash(ci - 5, cj + 5) - 0.5) * 14);
+          }
+          shade += tree;
+        }
+      }
+      const p = (py * TILE + px) * 4;
+      data[p] = r + shade;
+      data[p + 1] = gr + shade;
+      data[p + 2] = b + shade;
+      data[p + 3] = 255;
+    }
+  }
+  g.putImageData(image, 0, 0);
+  return canvas;
+}
+/** Draws the finer picture over the land known well, making at most a few new tiles each frame. */
+function drawFine(dpr: number) {
+  const want = 1.4 / (view.s * Math.min(dpr, 2));
+  const lod = Math.max(0, LODS.findIndex((m) => m <= want) < 0 ? LODS.length - 1 : LODS.findIndex((m) => m <= want));
+  const mpp = LODS[lod];
+  const size = TILE * mpp; // meters
+  const count = Math.ceil(WORLD / size);
+  const x0 = clamp(Math.floor((view.cx - W / 2 / view.s + WORLD / 2) / size), 0, count - 1);
+  const x1 = clamp(Math.floor((view.cx + W / 2 / view.s + WORLD / 2) / size), 0, count - 1);
+  const y0 = clamp(Math.floor((WORLD / 2 - view.cy - H / 2 / view.s) / size), 0, count - 1);
+  const y1 = clamp(Math.floor((WORLD / 2 - view.cy + H / 2 / view.s) / size), 0, count - 1);
+  if (focus.width !== map.width || focus.height !== map.height) [focus.width, focus.height] = [map.width, map.height];
+  const fg = focus.getContext("2d")!;
+  fg.setTransform(dpr, 0, 0, dpr, 0, 0);
+  fg.globalCompositeOperation = "source-over";
+  fg.clearRect(0, 0, W, H);
+  fg.imageSmoothingEnabled = true;
+  const started = performance.now();
+  let any = false;
+  for (let ty = y0; ty <= y1; ty++) {
+    for (let tx = x0; tx <= x1; tx++) {
+      const key = `${lod}/${tx}/${ty}`;
+      let tile = tiles.get(key);
+      if (!tile) {
+        if (performance.now() - started > 7) continue;
+        // Only where some of it is known well.
+        let known = false;
+        const i0 = Math.floor((tx * size) / CELL);
+        const j0 = Math.floor((ty * size) / CELL);
+        const n = Math.ceil(size / CELL);
+        for (let j = j0; j <= Math.min(N - 1, j0 + n) && !known; j++) {
+          for (let i = i0; i <= Math.min(N - 1, i0 + n); i++) {
+            if (know[j * N + i] >= 4) {
+              known = true;
+              break;
+            }
+          }
+        }
+        if (!known) continue;
+        tile = makeTile(mpp, tx, ty);
+        if (tiles.size > 140) tiles.delete(tiles.keys().next().value!);
+      } else tiles.delete(key);
+      tiles.set(key, tile);
+      any = true;
+      const left = Math.round(sx(-WORLD / 2 + tx * size) * dpr) / dpr;
+      const top = Math.round(sy(WORLD / 2 - ty * size) * dpr) / dpr;
+      const right = Math.round(sx(-WORLD / 2 + (tx + 1) * size) * dpr) / dpr;
+      const bottom = Math.round(sy(WORLD / 2 - (ty + 1) * size) * dpr) / dpr;
+      fg.drawImage(tile, left, top, right - left, bottom - top);
+    }
+  }
+  if (!any) return;
+  fg.globalCompositeOperation = "destination-in";
+  fg.drawImage(sharpMask, sx(-WORLD / 2), sy(WORLD / 2), WORLD * view.s, WORLD * view.s);
+  ctx.drawImage(focus, 0, 0, W, H);
+}
 // Height relative to you: land above you is tinted lighter, land below you darker.
 const relief = document.createElement("canvas");
 relief.width = relief.height = N;
@@ -1272,6 +1444,7 @@ function drawMap() {
   const at = [sx(-WORLD / 2), sy(WORLD / 2), WORLD * view.s, WORLD * view.s] as const;
   ctx.drawImage(hiddenLayer, ...at);
   ctx.drawImage(layers[1], ...at);
+  drawFine(dpr);
   ctx.drawImage(relief, ...at);
   // Your attention is on what is around you: beyond a kilometer the land pales toward the paper, keeping its detail.
   const pale = ctx.createRadialGradient(W / 2, H / 2, FADE_FROM * view.s, W / 2, H / 2, FADE_TO * view.s);
