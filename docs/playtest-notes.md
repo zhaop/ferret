@@ -545,3 +545,21 @@ Brainstorm on a rocket as the first project (still 2026-12-07, nothing built):
   do not overindex on them.
 - Wants to think about doing "more with the world, and with the things we can put out into
   the world".
+
+### Build ad2757c: a place you walk around in (2026-12-08)
+
+- "Searching for the rocket feels really good now": a quick loop of walking that way, hoping
+  something pops up, and uncovering terrain as you go. Climbing trees taking time is "a nice
+  touch".
+- Set objectives of their own: uncover more of the map by waiting for the wind to blow the
+  right way and aiming further, while judging how far the lakes extend to avoid them.
+  "Relatively nice."
+- Left the beacon off on purpose to save weight and go further. It seemed to work, and the
+  rocket was lost after a night of searching. The first dead rocket "felt a bit sad".
+- Uncovering the map is great, "but the moment of discovery kinda falls flat": the film
+  stills in the report get the attention, and the new land on the map is barely noticed.
+- Time "is generally not really a factor": anything that takes time is answered by sleeping.
+  Money likewise: sleeps seven times in a row to collect the weekly dues. Sleep is also used
+  to reroll the wind. Not sure yet if that is good or bad.
+- "It's funny I can stand on the pad right next to a rocket launch now."
+- Heights printed on film from a rocket with no altimeter are suspiciously precise.

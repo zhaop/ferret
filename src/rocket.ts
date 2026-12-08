@@ -80,7 +80,7 @@ type Rocket = {
 };
 type Draft = Pick<Rocket, "name" | "color" | "fins" | "chute" | "cam" | "alt" | "bea" | "ballast"> & { base: number | null };
 type Speck = { x: number; y: number; color: string; big: boolean };
-type Still = { x: number; y: number; z: number; t: number; label: string; specks?: Speck[] };
+type Still = { x: number; y: number; z: number; t: number; label: string; specks?: Speck[]; known?: boolean }; // known: its height was measured
 type Fl = {
   n: number;
   rocket: number;
@@ -107,6 +107,7 @@ type Fl = {
   heard: (number | null)[]; // last bearing at each antenna
   said: string[];
   land: { x: number; y: number; speed: number; kind: number } | null;
+  pinned?: boolean; // its landing place is marked on the map
   parts: Parts | null;
   altData: boolean;
   film: boolean;
@@ -349,6 +350,43 @@ function reveal(x: number, y: number, r: number) {
   m.fill();
   shownStale = true;
 }
+// Land from a film just developed, drawn onto the map over a few seconds.
+let fresh: number[][] = [];
+let unveiling: { list: number[][]; start: number } | null = null;
+let viewGoal: { cx: number; cy: number; s: number } | null = null;
+function unveil() {
+  if (!fresh.length) return;
+  unveiling = { list: fresh, start: performance.now() };
+  fresh = [];
+  // Step back far enough to see all of it, with the plot.
+  const xs = [0, state.you.x, ...unveiling.list.flatMap(([x, , r]) => [x - r, x + r])];
+  const ys = [0, state.you.y, ...unveiling.list.flatMap(([, y, r]) => [y - r, y + r])];
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  const fit = Math.min(W / ((x1 - x0) * 1.25 + 200), H / ((y1 - y0) * 1.25 + 200));
+  const inside = [x0, x1].every((x) => Math.abs(sx(x) - W / 2) < W / 2) && [y0, y1].every((y) => Math.abs(sy(y) - H / 2) < H / 2);
+  if (!inside) viewGoal = { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, s: Math.min(view.s, fit) };
+}
+function unveilStep(now: number) {
+  if (viewGoal) {
+    for (const k of ["cx", "cy", "s"] as const) view[k] += (viewGoal[k] - view[k]) * 0.12;
+    if (Math.abs(viewGoal.s - view.s) < view.s * 0.01 && Math.abs(viewGoal.cx - view.cx) * view.s < 2) viewGoal = null;
+  }
+  if (!unveiling) return;
+  const p = (now - unveiling.start) / 2800 - 0.15;
+  const m = known.getContext("2d")!;
+  m.fillStyle = "#fff";
+  const n = unveiling.list.length;
+  unveiling.list.forEach(([x, y, r], i) => {
+    const q = clamp((p - (i / n) * 0.6) / 0.4, 0, 1);
+    if (q <= 0) return;
+    m.beginPath();
+    m.arc((x + WORLD / 2) / CELL, (WORLD / 2 - y) / CELL, (r * (1 - (1 - q) ** 3)) / CELL, 0, 7);
+    m.fill();
+  });
+  shownStale = true;
+  if (p >= 1) unveiling = null;
+}
+
 function refreshShown() {
   const g = shown.getContext("2d")!;
   g.globalCompositeOperation = "source-over";
@@ -559,7 +597,10 @@ function pickUp(r: Rocket) {
   if (carried().length >= 2) return;
   if (r.inTree) skip(20);
   say(`Picked up ${r.name}${r.inTree ? " after a climb" : ""}: ${condition(r, r.parts)}.`);
-  if (r.fl) state.pins.push({ x: Math.round(r.x), y: Math.round(r.y), color: r.color, name: r.name });
+  if (r.fl && !r.fl.pinned) {
+    r.fl.pinned = true;
+    state.pins.push({ x: Math.round(r.x), y: Math.round(r.y), color: r.color, name: r.name });
+  }
   r.where = "carried";
   r.inTree = false;
 }
@@ -597,8 +638,11 @@ function file(r: Rocket, f: Fl, found: boolean) {
 function openUp(r: Rocket) {
   const f = r.fl!;
   skip(30);
+  for (const s of f.stills) s.known = f.altData;
   viewing = file(r, f, true);
-  if (f.film) for (const s of f.stills) if (s.z > 40) reveal(s.x, s.y, s.z * 0.66);
+  // The land on the film goes onto the map once you look up from the report.
+  if (f.film) fresh = f.stills.filter((s) => s.z > 40).map((s) => [Math.round(s.x), Math.round(s.y), Math.round(s.z * 0.66)]);
+  state.reveals.push(...fresh);
   const day = `Day ${dayOf(state.clock)}`;
   const first = (text: string, key: string) => {
     if (!state.firsts.some((line) => line.includes(key))) state.firsts.push(`${day}: ${text}`);
@@ -897,10 +941,14 @@ function drawMap() {
     ctx.moveTo(x, y);
     ctx.lineTo(x, y - 14);
     ctx.stroke();
+    // The flag streams downwind, and hangs when the air is still.
+    const air = windAt(state.clock);
+    const blow = (air.dir + 180) * DEG + Math.sin(performance.now() / 170 + flag.x) * 0.3 * Math.min(1, air.speed / 3);
+    const reach = 3 + Math.min(9, air.speed * 1.6);
     ctx.fillStyle = "#c7482b";
     ctx.beginPath();
     ctx.moveTo(x, y - 14);
-    ctx.lineTo(x + 9, y - 10.5);
+    ctx.lineTo(x + Math.sin(blow) * reach, y - 10.5 - Math.cos(blow) * reach + (air.speed < 1.5 ? 4 : 0));
     ctx.lineTo(x, y - 7);
     ctx.fill();
     ctx.fillStyle = ink;
@@ -946,6 +994,20 @@ function drawMap() {
       ctx.fillStyle = ink;
       ctx.fillText(r.name, sx(r.x) + 9, sy(r.y) + 4);
     }
+  }
+
+  if (unveiling) {
+    const p = (performance.now() - unveiling.start) / 2800 - 0.15;
+    const n = unveiling.list.length;
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.9)";
+    ctx.lineWidth = 2;
+    unveiling.list.forEach(([x, y, r], i) => {
+      const q = clamp((p - (i / n) * 0.6) / 0.4, 0, 1);
+      if (q <= 0 || q >= 1) return;
+      ctx.beginPath();
+      ctx.arc(sx(x), sy(y), r * (1 - (1 - q) ** 3) * view.s, 0, 7);
+      ctx.stroke();
+    });
   }
 
   // You.
@@ -1381,7 +1443,7 @@ function panelHTML(): string {
 
   if (hands.length || you.masts || you.flags) {
     html += `<h3>You are carrying</h3><ul>
-      ${hands.map((r) => `<li>${dotOf(r)}<b>${r.name}</b>: ${r.fl ? "not opened since its flight" : r.ready ? "ready to fly" : condition(r, r.parts)} ${act("drop", r.id, atHut() ? "Shelve" : "Put down")}</li>`).join("")}
+      ${hands.map((r) => `<li>${dotOf(r)}<b>${r.name}</b>: ${r.fl ? "not opened since its flight" : r.ready ? "ready to fly" : condition(r, r.parts)} ${atPad() && !onPad() && r.ready ? act("set", r.id, "Set on the pad") : act("drop", r.id, atHut() ? "Shelve" : "Put down")}</li>`).join("")}
       ${you.masts ? `<li>${you.masts} antenna mast${you.masts > 1 ? "s" : ""} ${act("mast", 0, "Set one up here")}</li>` : ""}
       ${you.flags ? `<li>${you.flags} flag${you.flags > 1 ? "s" : ""} ${act("flag", 0, "Plant one here")}</li>` : ""}
     </ul>`;
@@ -1392,12 +1454,19 @@ function panelHTML(): string {
     html += `<h3>At your feet</h3><ul>${lying.map((r) => `<li>${dotOf(r)}<b>${r.name}</b>${r.inTree ? ", up in a tree" : ""}: ${condition(r, r.parts)} ${act("pickup", r.id, r.inTree ? "Climb for it (20 min)" : "Pick up", full ? "disabled" : "")}</li>`).join("")}</ul>`;
   }
 
+  const flagsHere = state.flags.map((flag, i) => ({ flag, i })).filter(({ flag }) => nearYou(flag.x, flag.y, 14));
+  const mastsHere = state.masts.map((m, i) => ({ m, i })).filter(({ m, i }) => i > 0 && nearYou(m[0], m[1], 14));
+  if (flagsHere.length || mastsHere.length) {
+    html += `<ul>${flagsHere.map(({ flag, i }) => `<li>A flag: ${flag.label} ${act("unflag", i, "Take it up")}</li>`).join("")}
+      ${mastsHere.map(({ i }) => `<li>An antenna mast ${act("unmast", i, "Take it down")}</li>`).join("")}</ul>`;
+  }
+
   if (atPad()) {
     const r = onPad();
     if (r) html += padHTML(r);
     else {
       html += `<h3>The launch pad</h3>` + (hands.length
-        ? `<ul>${hands.map((q) => `<li>${q.ready ? act("set", q.id, `Set ${q.name} on the pad`) : `${q.name} has to go back to the workbench before it can fly${q.fl ? " again" : ""}.`}</li>`).join("")}</ul>`
+        ? hands.filter((q) => !q.ready).map((q) => `<p class="dim">${q.name} has to go back to the workbench before it can fly${q.fl ? " again" : ""}.</p>`).join("")
         : `<p class="dim">Empty. Bring a rocket from the workshop.</p>`);
     }
   }
@@ -1433,7 +1502,7 @@ function historyHTML() {
       return `<li><button data-act="view" data-v="${i}">${f.n || i + 1}</button> ${dotOf(f.snap)}<b>${f.snap.name}</b>, day ${f.day}${top}, ${where}${f.film && f.found ? ", film" : ""}</li>`;
     }).reverse().join("")}</ul>` : ""}
     ${state.firsts.length ? `<h3>Logbook</h3><ul>${state.firsts.map((line) => `<li>${line}</li>`).join("")}</ul>` : ""}
-    ${state.wall.length ? `<h3>On the wall</h3><div class="wall">${state.wall.map((s, i) => `<figure><canvas width="150" height="150" data-wall="${i}"></canvas>${s.label}, ${meters(s.z)} up</figure>`).join("")}</div>` : ""}
+    ${state.wall.length ? `<h3>On the wall</h3><div class="wall">${state.wall.map((s, i) => `<figure><canvas width="150" height="150" data-wall="${i}"></canvas>${s.label}${s.known === false ? "" : `, ${meters(s.z)} up`}</figure>`).join("")}</div>` : ""}
     <button class="wide" data-act="new" style="margin-top:18px">${confirmNew ? "Really throw this game away?" : "Start over"}</button>`;
 }
 
@@ -1475,8 +1544,8 @@ function reportHTML(f: Past) {
     </div>
     <h3>The film</h3>
     ${f.film && f.stills.length
-      ? `<div class="film">${f.stills.map((s, i) => `<figure><canvas width="220" height="220" data-still="${i}"></canvas>${Math.round(s.t)} s, ${meters(s.z)} up<br><button data-act="keep" data-v="${i}" ${state.wall.some((k) => k.t === s.t && k.label === s.label) ? "disabled" : ""}>Pin to the wall</button></figure>`).join("")}</div>
-         <p class="dim">The land in these pictures is on your map.</p>`
+      ? `<div class="film">${f.stills.map((s, i) => `<figure><canvas width="220" height="220" data-still="${i}"></canvas>${Math.round(s.t)} s${f.altData ? `, ${meters(s.z)} up` : ""}<br><button data-act="keep" data-v="${i}" ${state.wall.some((k) => k.t === s.t && k.label === s.label) ? "disabled" : ""}>Pin to the wall</button></figure>`).join("")}</div>
+         <p class="dim">The land in these pictures goes onto your map.</p>`
       : `<p class="dim">${r.cam ? "The camera gave up nothing." : "There was no camera on board."}</p>`}
     <button class="go" data-act="close">Close</button>`;
 }
@@ -1556,6 +1625,12 @@ document.addEventListener("pointerdown", (e) => {
   } else if (name === "flag") {
     you.flags--;
     state.flags.push({ x: you.x, y: you.y, label: (window.prompt("What should the flag say?") || "flag").slice(0, 24) });
+  } else if (name === "unflag") {
+    state.flags.splice(Number(v), 1);
+    you.flags++;
+  } else if (name === "unmast") {
+    state.masts.splice(Number(v), 1);
+    you.masts++;
   } else if (name === "buy") {
     state.money -= v === "mast" ? 60 : 2;
     if (v === "mast") you.masts++;
@@ -1586,7 +1661,10 @@ document.addEventListener("pointerdown", (e) => {
   else if (name === "warp") state.warp = Number(v);
   else if (name === "keep") state.wall.push(state.flights[viewing!].stills[Number(v)]);
   else if (name === "view") viewing = Number(v);
-  else if (name === "close") viewing = null;
+  else if (name === "close") {
+    viewing = null;
+    unveil();
+  }
   else if (name === "new") {
     if (confirmNew) {
       localStorage.removeItem(SAVE_KEY);
@@ -1618,6 +1696,7 @@ map.addEventListener("pointermove", (e) => {
   const dy = e.clientY - drag.y;
   drag.moved += Math.abs(dx) + Math.abs(dy);
   if (drag.moved > 4) {
+    viewGoal = null;
     view.cx = clamp(view.cx - dx / view.s, -WORLD / 2, WORLD / 2);
     view.cy = clamp(view.cy + dy / view.s, -WORLD / 2, WORLD / 2);
   }
@@ -1635,7 +1714,14 @@ map.addEventListener("pointerup", (e) => {
 });
 map.addEventListener("wheel", (e) => {
   e.preventDefault();
+  viewGoal = null;
+  const mx = e.clientX - 340 - W / 2;
+  const my = e.clientY - H / 2;
+  const wx = view.cx + mx / view.s;
+  const wy = view.cy - my / view.s;
   view.s = clamp(view.s * Math.exp(-e.deltaY * 0.0015), 0.04, 6);
+  view.cx = wx - mx / view.s;
+  view.cy = wy + my / view.s;
 }, { passive: false });
 window.addEventListener("resize", resize);
 let noSave = false;
@@ -1655,6 +1741,7 @@ function frame(now: number) {
   // Time runs at its own pace while something is in the air, fast while you walk, and slowly otherwise.
   tick(real * (flying().length ? state.warp : state.you.to ? 150 : 1), true);
   render();
+  unveilStep(now);
   drawMap();
   requestAnimationFrame(frame);
 }
