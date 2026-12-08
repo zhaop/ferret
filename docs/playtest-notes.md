@@ -574,3 +574,11 @@ After 3e662c5 (2026-12-08): "This is really lovely." Loves that the forest block
 view. The blocky coarse areas, and maybe the mix of grades of detail, make the map hard to
 read. The reveal pattern is "quite complex as I move around": wonders whether real land has
 this much detail at this scale, or whether this is just very hilly ground.
+
+After 8a18f20 (2026-12-08): the blur and wash read as haze, "as if now I have a goal to erase
+all the haze from the map, which is tedious / not my idea of fun"; wants less resolution
+without a hazy indication. Contours should not be hazed "as if they were features of the
+territory itself". Wants a feeling for the general terrain from farther away, not only color,
+and to see where a lake ends from its shore. Enjoys going up hills ("whenever I actually do
+figure out that it was meant to be a hill"), hiking over a ridge, discovering a lake and
+seeing its shores.

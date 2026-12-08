@@ -334,7 +334,7 @@ function makeLand() {
   const high = makeNoise(state.seed);
   const wood = makeNoise(state.seed + 99);
   const fbm = (n: (x: number, y: number) => number, x: number, y: number) =>
-    (n(x, y) * 8 + n(x * 2 + 17, y * 2 + 31) * 4 + n(x * 4 + 5, y * 4 + 3) * 2 + n(x * 8 + 9, y * 8 + 1)) / 15;
+    (n(x, y) * 8 + n(x * 2 + 17, y * 2 + 31) * 4 + n(x * 4 + 5, y * 4 + 3) * 1.2 + n(x * 8 + 9, y * 8 + 1) * 0.3) / 13.5;
   for (let j = 0; j < N; j++) {
     for (let i = 0; i < N; i++) {
       const x = -WORLD / 2 + (i + 0.5) * CELL;
@@ -346,40 +346,45 @@ function makeLand() {
       const trees = fbm(wood, x / 1500 + 7, y / 1500 + 7);
       const kind = h < 0.41 ? WATER : raw - 0.3 * near > 0.64 ? ROCK : trees > 0.52 && d > 260 ? FOREST : MEADOW;
       kinds[j * N + i] = kind;
-      elev[j * N + i] = kind === WATER ? 0 : Math.max(3, (raw - 0.41) * 1100);
+      elev[j * N + i] = kind === WATER ? 0 : Math.max(3, (raw - 0.41) * 800);
     }
   }
-  const g = terrain.getContext("2d")!;
-  const image = g.createImageData(N, N);
-  const speck = mulberry(state.seed + 5);
+  // The land as a map: lit from the northwest, a little paler with height, a line at every 50 m.
+  // Land known less well is drawn the same way from a simpler idea of it: broader shapes, no texture.
   const BASE = [[58, 110, 140], [140, 168, 96], [62, 104, 62], [150, 144, 128]];
-  for (let j = 0; j < N; j++) {
-    for (let i = 0; i < N; i++) {
-      const k = j * N + i;
-      const kind = kinds[k];
-      const west = elev[j * N + Math.max(0, i - 1)];
-      const north = elev[Math.max(0, j - 1) * N + i];
-      // Lit from the northwest, a little paler with height, and a line at every 50 meters.
-      let shade = kind === WATER ? 0 : clamp((elev[k] - west + elev[k] - north) * 1.6, -50, 50) + elev[k] / 14 + (speck() - 0.5) * (kind === FOREST ? 26 : 10);
-      if (kind !== WATER && (Math.floor(elev[k] / 50) !== Math.floor(west / 50) || Math.floor(elev[k] / 50) !== Math.floor(north / 50))) shade -= 26;
-      for (let c = 0; c < 3; c++) image.data[k * 4 + c] = clamp(BASE[kind][c] + shade, 0, 255);
-      image.data[k * 4 + 3] = 255;
+  const picture = (radius: number, texture: number) => {
+    const speck = mulberry(state.seed + 5);
+    const out = new Uint8ClampedArray(N * N * 4);
+    let ks = kinds as ArrayLike<number>;
+    let el = elev;
+    if (radius) {
+      // Each cell takes the kind of ground most common around it, and the height of ground around it.
+      const share = [0, 1, 2, 3].map((kind) => soften(Float32Array.from(kinds, (v) => (v === kind ? 1 : 0)), radius));
+      ks = Uint8Array.from({ length: N * N }, (_, k) => [0, 1, 2, 3].reduce((best, kind) => (share[kind][k] > share[best][k] ? kind : best), 0));
+      el = soften(elev, radius) as typeof elev;
     }
-  }
-  g.putImageData(image, 0, 0);
-  // The same picture as it looks when known only roughly, or from one far glimpse.
-  const coarse = (radius: number, wash: number) => {
-    const rgb = [0, 1, 2].map((c) => soften(Float32Array.from({ length: N * N }, (_, k) => image.data[k * 4 + c]), radius));
-    const out = new Uint8ClampedArray(image.data.length);
-    for (let k = 0; k < N * N; k++) {
-      for (let c = 0; c < 3; c++) out[k * 4 + c] = rgb[c][k] * (1 - wash) + PAPER[c] * wash;
-      out[k * 4 + 3] = 255;
+    for (let j = 0; j < N; j++) {
+      for (let i = 0; i < N; i++) {
+        const k = j * N + i;
+        const kind = ks[k];
+        const west = el[j * N + Math.max(0, i - 1)];
+        const north = el[Math.max(0, j - 1) * N + i];
+        const lit = el[k] * 2 - el[j * N + Math.max(0, i - 2)] - el[Math.max(0, j - 2) * N + i];
+        let shade = kind === WATER ? 0 : clamp(lit * 2.4, -60, 60) + el[k] / 14 + (speck() - 0.5) * texture * (kind === FOREST ? 26 : 10);
+        if (kind !== WATER && (Math.floor(el[k] / 50) !== Math.floor(west / 50) || Math.floor(el[k] / 50) !== Math.floor(north / 50))) shade -= 30;
+        for (let c = 0; c < 3; c++) out[k * 4 + c] = clamp(BASE[kind][c] + shade, 0, 255);
+        out[k * 4 + 3] = 255;
+      }
     }
     return out;
   };
-  LEVELS[3] = image.data;
-  LEVELS[2] = coarse(1, 0.12);
-  LEVELS[1] = coarse(4, 0.35);
+  LEVELS[3] = picture(0, 1);
+  LEVELS[2] = picture(1, 0.4);
+  LEVELS[1] = picture(3, 0);
+  const g = terrain.getContext("2d")!;
+  const image = g.createImageData(N, N);
+  image.data.set(LEVELS[3]);
+  g.putImageData(image, 0, 0);
 
   know.fill(0);
   if (state.know) {
@@ -426,12 +431,14 @@ function packKnow() {
  * tells little and ground looked down on from a height tells more. A camera looks down.
  */
 function see(ox: number, oy: number, eye: number, camera: boolean, reach: number) {
-  const RAYS = 720;
+  const RAYS = 1440;
   let news = false;
   for (let a = 0; a < RAYS; a++) {
     const dx = Math.sin((a / RAYS) * 2 * Math.PI);
     const dy = Math.cos((a / RAYS) * 2 * Math.PI);
     let top = -Infinity;
+    let before = elevAt(ox, oy);
+    let step = 10;
     for (let d = 10; d < reach; d += d < 400 ? 12 : 20) {
       const x = ox + dx * d;
       const y = oy + dy * d;
@@ -439,9 +446,13 @@ function see(ox: number, oy: number, eye: number, camera: boolean, reach: number
       const k = cellOf(x, y);
       const surface = elev[k] + (kinds[k] === FOREST ? TREES : 0);
       const slope = (surface - eye) / d;
+      // How squarely the ground faces you: a slope rising toward you shows itself, flat ground far off barely does.
+      const facing = (surface - before) / step - slope;
+      before = surface;
+      step = d < 400 ? 12 : 20;
       if (slope >= top - 0.002 || d < 70) {
-        const q = camera ? Math.hypot(d, eye - surface) * 0.5 : d / clamp(0.35 + ((eye - surface) / d) * 6, 0.35, 1.5);
-        const level = d < 70 ? 3 : q < 250 ? 3 : q < 900 ? 2 : q < 4000 ? 1 : 0;
+        const q = camera ? Math.hypot(d, eye - surface) * 0.5 : d / clamp(0.35 + facing * 5, 0.35, 2);
+        const level = d < 70 ? 3 : q < 280 ? 3 : q < 1500 ? 2 : q < 4500 || kinds[k] === WATER ? 1 : 0;
         if (level > know[k]) {
           know[k] = level;
           news = true;
@@ -471,7 +482,7 @@ function clear(x0: number, y0: number, z0: number, x1: number, y1: number, z1: n
 /** Takes in the view from where you stand. Among trees, or in the dark, that is not far. */
 function lookAround() {
   const { x, y } = state.you;
-  see(x, y, elevAt(x, y) + 1.7, false, dark() ? 300 : kindAt(x, y) === FOREST ? 160 : 7000);
+  see(x, y, elevAt(x, y) + 1.7, false, dark() ? 300 : kindAt(x, y) === FOREST ? 160 : 6000);
 }
 
 // Land from a film just developed goes onto the map picture by picture, once the report is closed.
@@ -514,17 +525,10 @@ function flushFilm() {
 function refreshShown() {
   const g = shown.getContext("2d")!;
   const image = g.createImageData(N, N);
-  // Each cell is drawn at the detail of the land known around it, so that grades run into each
-  // other, and the edge of what you know fades into the paper.
-  const known = soften(Float32Array.from(know, (v) => (v ? 1 : 0)), 1);
-  const detail = soften(Float32Array.from(know), 1);
   for (let k = 0; k < know.length; k++) {
-    if (!know[k]) continue;
-    const d = clamp(detail[k] / known[k], 1, 3);
-    const lo = Math.min(2, Math.floor(d));
-    const t = d - lo;
-    for (let c = 0; c < 3; c++) image.data[k * 4 + c] = LEVELS[lo][k * 4 + c] * (1 - t) + LEVELS[lo + 1][k * 4 + c] * t;
-    image.data[k * 4 + 3] = 255 * Math.min(1, known[k] * 1.7);
+    const from = LEVELS[know[k]];
+    if (!from) continue;
+    for (let c = 0; c < 4; c++) image.data[k * 4 + c] = from[k * 4 + c];
   }
   g.putImageData(image, 0, 0);
   shownStale = false;
