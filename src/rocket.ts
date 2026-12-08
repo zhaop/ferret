@@ -485,7 +485,6 @@ function makeLand() {
   const BASE = [[58, 110, 140], [140, 168, 96], [62, 104, 62], [150, 144, 128]];
   const speck = mulberry(state.seed + 5);
   const sharp = new Uint8ClampedArray(N * N * 4);
-  tiles.clear();
   for (let j = 0; j < N; j++) {
     for (let i = 0; i < N; i++) {
       const k = j * N + i;
@@ -496,6 +495,23 @@ function makeLand() {
       for (let c = 0; c < 3; c++) sharp[k * 4 + c] = clamp(BASE[kind][c] + shade, 0, 255);
       sharp[k * 4 + 3] = 255;
     }
+  }
+  {
+    // For land known roughly: each piece of ground takes the commonest cover around it, and the hills only their broad shape.
+    const plain = new Uint8Array(N * N);
+    const count = [0, 0, 0, 0];
+    for (let j = 0; j < N; j++) {
+      for (let i = 0; i < N; i++) {
+        const k = j * N + i;
+        if (kinds[k] === WATER) continue;
+        count[1] = count[2] = count[3] = 0;
+        for (let b = Math.max(0, j - 2); b <= Math.min(N - 1, j + 2); b++) {
+          for (let a = Math.max(0, i - 2); a <= Math.min(N - 1, i + 2); a++) count[kinds[b * N + a]]++;
+        }
+        plain[k] = count[2] >= count[1] && count[2] >= count[3] ? FOREST : count[1] >= count[3] ? MEADOW : ROCK;
+      }
+    }
+    newLandTiles(plain, soften(soften(shadeCell, 3), 3));
   }
   // Land known less well is the same picture, out of focus.
   const channels = [0, 1, 2].map((c) => Float32Array.from({ length: N * N }, (_, k) => sharp[k * 4 + c]));
@@ -674,73 +690,46 @@ function flushFilm() {
 const maskGrid = new Float32Array(N * N);
 const hidGrid = new Float32Array(N * N);
 const layerImages: ImageData[] = [];
+const cover = document.createElement("canvas"); // blank paper and hidden ground, with holes where you know the land
+cover.width = cover.height = N;
+let coverImage: ImageData | null = null;
 function refreshShown() {
   const t0 = performance.now();
-  // Only the part of the picture that changed is redone, with a margin as wide as the widest blur.
-  const i0 = clamp(dirty[0] - 8, 0, N - 1);
-  const j0 = clamp(dirty[1] - 8, 0, N - 1);
-  const i1 = clamp(dirty[2] + 8, 0, N - 1);
-  const j1 = clamp(dirty[3] + 8, 0, N - 1);
-  for (let j = Math.max(0, j0 - 8); j <= Math.min(N - 1, j1 + 8); j++) {
-    for (let k = j * N + Math.max(0, i0 - 8), end = j * N + Math.min(N - 1, i1 + 8); k <= end; k++) maskGrid[k] = know[k] ? 1 : 0;
+  // Only the part of the picture that changed is redone.
+  const i0 = clamp(dirty[0] - 1, 0, N - 1);
+  const j0 = clamp(dirty[1] - 1, 0, N - 1);
+  const i1 = clamp(dirty[2] + 1, 0, N - 1);
+  const j1 = clamp(dirty[3] + 1, 0, N - 1);
+  // The edge of what you know is rounded off a little, so it does not show the grid.
+  for (let j = Math.max(0, j0 - 2); j <= Math.min(N - 1, j1 + 2); j++) {
+    for (let k = j * N + Math.max(0, i0 - 2), end = j * N + Math.min(N - 1, i1 + 2); k <= end; k++) maskGrid[k] = know[k] ? 1 : 0;
   }
-  {
-    // Hidden ground, in a tone a little darker than the blank paper, running under the land you know.
-    const g = hiddenLayer.getContext("2d")!;
-    layerImages[0] ??= g.createImageData(N, N);
-    const data = layerImages[0].data;
-    for (let j = Math.max(0, j0 - 8); j <= Math.min(N - 1, j1 + 8); j++) {
-      for (let k = j * N + Math.max(0, i0 - 8), end = j * N + Math.min(N - 1, i1 + 8); k <= end; k++) hidGrid[k] = know[k] || hid[k] ? 1 : 0;
-    }
-    const soft = soften(hidGrid, 2, i0, j0, i1, j1);
-    for (let j = j0; j <= j1; j++) {
-      for (let k = j * N + i0, end = j * N + i1; k <= end; k++) {
-        const p = k * 4;
-        data[p] = HIDDEN[0];
-        data[p + 1] = HIDDEN[1];
-        data[p + 2] = HIDDEN[2];
-        data[p + 3] = 255 * Math.min(1, Math.max(0, (soft[k] - 0.3) * 2.5));
+  const soft = soften(maskGrid, 1, i0, j0, i1, j1);
+  const g = cover.getContext("2d")!;
+  coverImage ??= g.createImageData(N, N);
+  const data = coverImage.data;
+  const better = [N, N, -1, -1]; // where more of the land came to be known well
+  for (let j = j0; j <= j1; j++) {
+    for (let i = i0; i <= i1; i++) {
+      const k = j * N + i;
+      const p = k * 4;
+      const tone = hid[k] ? HIDDEN : PAPER;
+      data[p] = tone[0];
+      data[p + 1] = tone[1];
+      data[p + 2] = tone[2];
+      data[p + 3] = 255 * Math.min(1, Math.max(0, (0.6 - soft[k]) / 0.3));
+      const fine = know[k] >= 4 ? 1 : 0;
+      if (fine !== fineNow[k]) {
+        fineNow[k] = fine;
+        if (i < better[0]) better[0] = i;
+        if (j < better[1]) better[1] = j;
+        if (i > better[2]) better[2] = i;
+        if (j > better[3]) better[3] = j;
       }
     }
-    g.putImageData(layerImages[0], 0, 0, i0, j0, i1 - i0 + 1, j1 - j0 + 1);
   }
-  {
-    // Each place is as sharp as the best look you ever had at it. Between grades the picture changes gradually.
-    const g = layers[1].getContext("2d")!;
-    layerImages[1] ??= g.createImageData(N, N);
-    const data = layerImages[1].data;
-    for (let j = Math.max(0, j0 - 8); j <= Math.min(N - 1, j1 + 8); j++) {
-      for (let k = j * N + Math.max(0, i0 - 8), end = j * N + Math.min(N - 1, i1 + 8); k <= end; k++) hidGrid[k] = know[k];
-    }
-    const soft = soften(maskGrid, 2, i0, j0, i1, j1);
-    const grade = soften(hidGrid, 2, i0, j0, i1, j1);
-    for (let j = j0; j <= j1; j++) {
-      for (let k = j * N + i0, end = j * N + i1; k <= end; k++) {
-        const p = k * 4;
-        if (!know[k]) {
-          data[p + 3] = 0;
-          continue;
-        }
-        const lv = Math.min(4.999, Math.max(1, grade[k] / soft[k]));
-        const lo = Math.floor(lv);
-        const f = lv - lo;
-        const A = LEVELS[lo];
-        const B = LEVELS[lo + 1];
-        data[p] = A[p] + (B[p] - A[p]) * f;
-        data[p + 1] = A[p + 1] + (B[p + 1] - A[p + 1]) * f;
-        data[p + 2] = A[p + 2] + (B[p + 2] - A[p + 2]) * f;
-        // Land known well has a sharp edge; land known roughly has a soft one.
-        data[p + 3] = know[k] >= 5 ? 255 : 255 * Math.min(1, Math.max(0, (soft[k] - 0.4) * 2.5));
-      }
-    }
-    g.putImageData(layerImages[1], 0, 0, i0, j0, i1 - i0 + 1, j1 - j0 + 1);
-  }
-  {
-    const g = sharpMask.getContext("2d")!;
-    sharpImage ??= g.createImageData(N, N);
-    for (let k = 0; k < N * N; k++) sharpImage.data[k * 4 + 3] = know[k] >= 4 ? 255 : 0;
-    g.putImageData(sharpImage, 0, 0);
-  }
+  if (i1 >= i0 && j1 >= j0) g.putImageData(coverImage, 0, 0, i0, j0, i1 - i0 + 1, j1 - j0 + 1);
+  if (better[2] >= 0) staleTiles(better[0], better[1], better[2], better[3]);
   shownStale = false;
   dirty = [N, N, -1, -1];
   perf.shown = performance.now() - t0;
@@ -1228,169 +1217,163 @@ const sy = (y: number) => H / 2 - (y - view.cy) * view.s;
 
 const focus = document.createElement("canvas");
 
-// Land you know well is drawn finer than the grid it is kept on, in square tiles made when first needed.
+// The land is drawn finer than the grid it is kept on, in square tiles made off the main thread
+// when first needed. See rocket-tiles.ts for how well-known and roughly known land differ.
 const shadeCell = new Float32Array(N * N);
 const TILE = 256; // pixels
 const LODS = [8, 4, 2, 1, 0.5, 0.25]; // meters per pixel
-const tiles = new Map<string, HTMLCanvasElement>();
-const sharpMask = document.createElement("canvas");
-sharpMask.width = sharpMask.height = N;
-let sharpImage: ImageData | null = null;
-const KIND_RGB = [[58, 110, 140], [140, 168, 96], [62, 104, 62], [150, 144, 128]];
-/** A number from 0 to 1 that depends only on the two whole numbers given. */
-function hash(i: number, j: number) {
-  let h = Math.imul(i | 0, 374761393) + Math.imul(j | 0, 668265263);
-  h = Math.imul(h ^ (h >>> 13), 1274126177);
-  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+type Tile = { canvas: HTMLCanvasElement; lod: number; tx: number; ty: number; stale: boolean };
+const tiles = new Map<string, Tile>();
+const making = new Map<string, { lod: number; tx: number; ty: number; hit: boolean }>(); // tiles being made
+const fineNow = new Uint8Array(N * N); // which cells are known well enough to draw in full
+let landId = 0;
+const makers = Array.from({ length: clamp((navigator.hardwareConcurrency || 4) - 1, 1, 4) }, () => {
+  const maker = { worker: new Worker(new URL("./rocket-tiles.ts", import.meta.url), { type: "module" }), busy: false };
+  maker.worker.onmessage = (e) => {
+    maker.busy = false;
+    const { key, land, pixels } = e.data;
+    const made = making.get(key);
+    making.delete(key);
+    if (land !== landId || !made) return;
+    const tile = tiles.get(key) ?? { canvas: document.createElement("canvas"), lod: made.lod, tx: made.tx, ty: made.ty, stale: false };
+    tile.canvas.width = tile.canvas.height = TILE;
+    tile.canvas.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(pixels), TILE, TILE), 0, 0);
+    tile.stale = made.hit;
+    tiles.delete(key);
+    tiles.set(key, tile);
+    if (tiles.size > 260) tiles.delete(tiles.keys().next().value!);
+  };
+  return maker;
+});
+/** Hands the new land to the tile makers and forgets every tile of the old one. */
+function newLandTiles(plain: Uint8Array, broad: Float32Array) {
+  landId++;
+  tiles.clear();
+  making.clear();
+  fineNow.fill(0);
+  for (const m of makers) m.worker.postMessage({ kinds, plain, shade: shadeCell, broad });
 }
-function grain(x: number, y: number) {
-  const i = Math.floor(x);
-  const j = Math.floor(y);
-  const fx = x - i;
-  const fy = y - j;
-  const ax = fx * fx * (3 - 2 * fx);
-  const ay = fy * fy * (3 - 2 * fy);
-  return (hash(i, j) * (1 - ax) + hash(i + 1, j) * ax) * (1 - ay) + (hash(i, j + 1) * (1 - ax) + hash(i + 1, j + 1) * ax) * ay;
-}
-function makeTile(mpp: number, tx: number, ty: number) {
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = TILE;
-  const g = canvas.getContext("2d")!;
-  const image = g.createImageData(TILE, TILE);
-  const data = image.data;
-  const weight = [0, 0, 0, 0];
-  const bank = Math.max(1.5 * mpp, 1.5) / CELL;
-  for (let py = 0; py < TILE; py++) {
-    for (let px = 0; px < TILE; px++) {
-      const x = -WORLD / 2 + (tx * TILE + px + 0.5) * mpp;
-      const y = WORLD / 2 - (ty * TILE + py + 0.5) * mpp;
-      // Edges between kinds of ground wander a little, so they do not follow the grid.
-      const wx = x + (grain(x / 16, y / 16) - 0.5) * 14 + (grain(x / 60 + 9, y / 60) - 0.5) * 24;
-      const wy = y + (grain(x / 16 + 40, y / 16 + 40) - 0.5) * 14 + (grain(x / 60, y / 60 + 9) - 0.5) * 24;
-      const u = clamp((wx + WORLD / 2) / CELL - 0.5, 0, N - 1.001);
-      const v = clamp((WORLD / 2 - wy) / CELL - 0.5, 0, N - 1.001);
-      const i = Math.floor(u);
-      const j = Math.floor(v);
-      const fx = u - i;
-      const fy = v - j;
-      const k = j * N + i;
-      const w00 = (1 - fx) * (1 - fy);
-      const w10 = fx * (1 - fy);
-      const w01 = (1 - fx) * fy;
-      const w11 = fx * fy;
-      weight[0] = weight[1] = weight[2] = weight[3] = 0;
-      weight[kinds[k]] += w00;
-      weight[kinds[k + 1]] += w10;
-      weight[kinds[k + N]] += w01;
-      weight[kinds[k + N + 1]] += w11;
-      weight[WATER] *= 1.2;
-      let kind = 0;
-      for (let c = 1; c < 4; c++) if (weight[c] > weight[kind]) kind = c;
-      let shade = shadeCell[k] * w00 + shadeCell[k + 1] * w10 + shadeCell[k + N] * w01 + shadeCell[k + N + 1] * w11;
-      let r = KIND_RGB[kind][0];
-      let gr = KIND_RGB[kind][1];
-      let b = KIND_RGB[kind][2];
-      if (kind === WATER) {
-        shade = (grain(x / 30, y / 6) - 0.5) * 8;
-      } else {
-        // A pale bank along the water.
-        if (mpp <= 2 && weight[WATER] > Math.max(weight[1], weight[2], weight[3]) - bank * 1.6) {
-          r = 196;
-          gr = 188;
-          b = 150;
-          shade *= 0.5;
-        } else if (kind === MEADOW) {
-          shade += (grain(x / 3, y / 3) - 0.5) * 10 + (grain(x / 25, y / 25) - 0.5) * 10 + (hash(x / mpp, y / mpp) - 0.5) * 5;
-          // Close up, tufts of grass.
-          if (mpp <= 1) shade += (grain(x / 0.8, y / 0.8) - 0.5) * 10;
-          if (mpp <= 0.5) shade += (grain(x / 0.25, y / 0.6) - 0.5) * 12;
-        } else if (kind === ROCK) {
-          shade += (grain(x / 5, y / 5) - 0.5) * 26 + (grain(x / 1.3, y / 1.3) - 0.5) * 10;
-        } else if (mpp > 2) {
-          shade += (hash(x / mpp, y / mpp) - 0.5) * 24;
-        } else {
-          // Forest: the crowns of single trees, lit from the northwest, over dark ground.
-          let tree = -26;
-          const a = Math.floor((x - 4) / 8);
-          const c = Math.floor((y - 4) / 8);
-          for (let q = 0; q < 4; q++) {
-            const ci = a + (q & 1);
-            const cj = c + (q >> 1);
-            const size = 2.2 + hash(ci + 7, cj - 3) * 1.8;
-            const dx = x - (ci * 8 + 2 + hash(ci, cj) * 4);
-            const dy = y - (cj * 8 + 2 + hash(cj + 91, ci - 17) * 4);
-            const d = Math.hypot(dx, dy);
-            if (d < size) tree = Math.max(tree, 6 + ((dy - dx) / size) * 16 + (hash(ci - 5, cj + 5) - 0.5) * 14);
-          }
-          shade += tree;
-        }
-      }
-      const p = (py * TILE + px) * 4;
-      data[p] = r + shade;
-      data[p + 1] = gr + shade;
-      data[p + 2] = b + shade;
-      data[p + 3] = 255;
+/** Marks the tiles over these cells as out of date: more of the land in them is now known well. */
+function staleTiles(i0: number, j0: number, i1: number, j1: number) {
+  for (const t of [...tiles.values(), ...making.values()]) {
+    const cells = (TILE * LODS[t.lod]) / CELL;
+    if (t.tx * cells - 2 <= i1 && (t.tx + 1) * cells + 2 >= i0 && t.ty * cells - 2 <= j1 && (t.ty + 1) * cells + 2 >= j0) {
+      if ("hit" in t) t.hit = true;
+      else t.stale = true;
     }
   }
-  g.putImageData(image, 0, 0);
-  return canvas;
 }
-/** Draws the finer picture over the land known well, making at most a few new tiles each frame. */
-function drawFine(dpr: number) {
+function askTile(lod: number, tx: number, ty: number) {
+  const key = `${lod}/${tx}/${ty}`;
+  if (making.has(key)) return true;
+  const maker = makers.find((m) => !m.busy);
+  if (!maker) return false;
+  const cells = (TILE * LODS[lod]) / CELL;
+  const i0 = Math.floor(tx * cells) - 3;
+  const j0 = Math.floor(ty * cells) - 3;
+  const w = Math.ceil(cells) + 7;
+  const fine = new Uint8Array(w * w);
+  for (let b = 0; b < w; b++) {
+    const j = j0 + b;
+    if (j < 0 || j >= N) continue;
+    for (let a = 0; a < w; a++) {
+      const i = i0 + a;
+      if (i >= 0 && i < N) fine[b * w + a] = fineNow[j * N + i];
+    }
+  }
+  maker.busy = true;
+  making.set(key, { lod, tx, ty, hit: false });
+  maker.worker.postMessage({ key, land: landId, mpp: LODS[lod], tx, ty, fine, i0, j0, w }, [fine.buffer]);
+  return true;
+}
+/** Whether you know anything of the land in a tile. */
+function tileKnown(lod: number, tx: number, ty: number) {
+  const cells = (TILE * LODS[lod]) / CELL;
+  const step = cells > 20 ? 2 : 1;
+  for (let j = Math.max(0, Math.floor(ty * cells)); j <= Math.min(N - 1, (ty + 1) * cells); j += step) {
+    for (let i = Math.max(0, Math.floor(tx * cells)); i <= Math.min(N - 1, (tx + 1) * cells); i += step) if (know[j * N + i]) return true;
+  }
+  return false;
+}
+/** Draws the land, and asks for the tiles that are missing or out of date, nearest first. */
+function drawLand(dpr: number) {
   const want = 1.4 / (view.s * Math.min(dpr, 2));
-  const lod = Math.max(0, LODS.findIndex((m) => m <= want) < 0 ? LODS.length - 1 : LODS.findIndex((m) => m <= want));
-  const mpp = LODS[lod];
-  const size = TILE * mpp; // meters
-  const count = Math.ceil(WORLD / size);
-  const x0 = clamp(Math.floor((view.cx - W / 2 / view.s + WORLD / 2) / size), 0, count - 1);
-  const x1 = clamp(Math.floor((view.cx + W / 2 / view.s + WORLD / 2) / size), 0, count - 1);
-  const y0 = clamp(Math.floor((WORLD / 2 - view.cy - H / 2 / view.s) / size), 0, count - 1);
-  const y1 = clamp(Math.floor((WORLD / 2 - view.cy + H / 2 / view.s) / size), 0, count - 1);
-  if (focus.width !== map.width || focus.height !== map.height) [focus.width, focus.height] = [map.width, map.height];
-  const fg = focus.getContext("2d")!;
-  fg.setTransform(dpr, 0, 0, dpr, 0, 0);
-  fg.globalCompositeOperation = "source-over";
-  fg.clearRect(0, 0, W, H);
-  fg.imageSmoothingEnabled = true;
-  const started = performance.now();
-  let any = false;
+  const found = LODS.findIndex((m) => m <= want);
+  const lod = found < 0 ? LODS.length - 1 : found;
+  const range = (level: number, pad: number) => {
+    const size = TILE * LODS[level];
+    const count = Math.ceil(WORLD / size);
+    return [
+      clamp(Math.floor((view.cx - W / 2 / view.s + WORLD / 2) / size) - pad, 0, count - 1),
+      clamp(Math.floor((view.cx + W / 2 / view.s + WORLD / 2) / size) + pad, 0, count - 1),
+      clamp(Math.floor((WORLD / 2 - view.cy - H / 2 / view.s) / size) - pad, 0, count - 1),
+      clamp(Math.floor((WORLD / 2 - view.cy + H / 2 / view.s) / size) + pad, 0, count - 1),
+    ];
+  };
+  const size = TILE * LODS[lod];
+  const [x0, x1, y0, y1] = range(lod, 0);
+  const asks: number[][] = []; // [urgency, level, tx, ty]
+  const draws: [HTMLCanvasElement, number, number, number, number, number][] = []; // canvas, part of it, tx, ty
+  let bare = false;
+  const mid = (t: number, o: number) => Math.abs((t + 0.5) * size - o);
   for (let ty = y0; ty <= y1; ty++) {
     for (let tx = x0; tx <= x1; tx++) {
+      if (!tileKnown(lod, tx, ty)) continue;
+      const far = mid(tx, view.cx + WORLD / 2) + mid(ty, WORLD / 2 - view.cy);
       const key = `${lod}/${tx}/${ty}`;
-      let tile = tiles.get(key);
-      if (!tile) {
-        if (performance.now() - started > 7) continue;
-        // Only where some of it is known well.
-        let known = false;
-        const i0 = Math.floor((tx * size) / CELL);
-        const j0 = Math.floor((ty * size) / CELL);
-        const n = Math.ceil(size / CELL);
-        for (let j = j0; j <= Math.min(N - 1, j0 + n) && !known; j++) {
-          for (let i = i0; i <= Math.min(N - 1, i0 + n); i++) {
-            if (know[j * N + i] >= 4) {
-              known = true;
-              break;
-            }
-          }
-        }
-        if (!known) continue;
-        tile = makeTile(mpp, tx, ty);
-        if (tiles.size > 140) tiles.delete(tiles.keys().next().value!);
-      } else tiles.delete(key);
-      tiles.set(key, tile);
-      any = true;
-      const left = Math.round(sx(-WORLD / 2 + tx * size) * dpr) / dpr;
-      const top = Math.round(sy(WORLD / 2 - ty * size) * dpr) / dpr;
-      const right = Math.round(sx(-WORLD / 2 + (tx + 1) * size) * dpr) / dpr;
-      const bottom = Math.round(sy(WORLD / 2 - (ty + 1) * size) * dpr) / dpr;
-      fg.drawImage(tile, left, top, right - left, bottom - top);
+      const tile = tiles.get(key);
+      if (tile) {
+        tiles.delete(key);
+        tiles.set(key, tile);
+        draws.push([tile.canvas, 0, 0, TILE, tx, ty]);
+        if (tile.stale) asks.push([1e6 + far, lod, tx, ty]);
+        continue;
+      }
+      asks.push([far, lod, tx, ty]);
+      // Until it is made, a coarser tile over the same ground stands in.
+      let stood = false;
+      for (let up = 1; up <= 3 && lod - up >= 0 && !stood; up++) {
+        const parent = tiles.get(`${lod - up}/${tx >> up}/${ty >> up}`);
+        if (!parent) continue;
+        const part = TILE >> up;
+        draws.push([parent.canvas, (tx - ((tx >> up) << up)) * part, (ty - ((ty >> up) << up)) * part, part, tx, ty]);
+        stood = true;
+      }
+      if (!stood) bare = true;
     }
   }
-  if (!any) return;
-  fg.globalCompositeOperation = "destination-in";
-  fg.drawImage(sharpMask, sx(-WORLD / 2), sy(WORLD / 2), WORLD * view.s, WORLD * view.s);
-  ctx.drawImage(focus, 0, 0, W, H);
+  ctx.imageSmoothingEnabled = true;
+  if (bare) ctx.drawImage(terrain, sx(-WORLD / 2), sy(WORLD / 2), WORLD * view.s, WORLD * view.s);
+  for (const [canvas, px, py, part, tx, ty] of draws) {
+    const left = Math.round(sx(-WORLD / 2 + tx * size) * dpr) / dpr;
+    const top = Math.round(sy(WORLD / 2 - ty * size) * dpr) / dpr;
+    const right = Math.round(sx(-WORLD / 2 + (tx + 1) * size) * dpr) / dpr;
+    const bottom = Math.round(sy(WORLD / 2 - (ty + 1) * size) * dpr) / dpr;
+    ctx.drawImage(canvas, px, py, part, part, left, top, right - left, bottom - top);
+  }
+  asks.sort((a, b) => a[0] - b[0]);
+  for (const [, level, tx, ty] of asks) if (!askTile(level, tx, ty)) return;
+  // With hands free: the tiles just off the screen, then the next coarser and finer ones around you.
+  const [a0, a1, b0, b1] = range(lod, 1);
+  for (let ty = b0; ty <= b1; ty++) {
+    for (let tx = a0; tx <= a1; tx++) {
+      if (!tiles.has(`${lod}/${tx}/${ty}`) && tileKnown(lod, tx, ty) && !askTile(lod, tx, ty)) return;
+    }
+  }
+  for (const level of [lod - 1, lod + 1]) {
+    if (level < 0 || level >= LODS.length) continue;
+    const [c0, c1, d0, d1] = range(level, 0);
+    const near = level > lod ? 1 : 9; // of the finer ones, only those right around you
+    const cx = Math.floor((view.cx + WORLD / 2) / (TILE * LODS[level]));
+    const cy = Math.floor((WORLD / 2 - view.cy) / (TILE * LODS[level]));
+    for (let ty = Math.max(d0, cy - near); ty <= Math.min(d1, cy + near); ty++) {
+      for (let tx = Math.max(c0, cx - near); tx <= Math.min(c1, cx + near); tx++) {
+        if (!tiles.has(`${level}/${tx}/${ty}`) && tileKnown(level, tx, ty) && !askTile(level, tx, ty)) return;
+      }
+    }
+  }
 }
+
 // Height relative to you: land above you is tinted lighter, land below you darker.
 const relief = document.createElement("canvas");
 relief.width = relief.height = N;
@@ -1429,8 +1412,13 @@ function drawMap() {
   ctx.setLineDash([]);
   ctx.fillStyle = "#e9e1cc";
   ctx.fillRect(0, 0, W, H);
-  // Blank paper with a kilometer grid where nothing is known.
-  ctx.strokeStyle = "rgba(120, 105, 70, 0.18)";
+  const at = [sx(-WORLD / 2), sy(WORLD / 2), WORLD * view.s, WORLD * view.s] as const;
+  // The land, then blank paper over what you do not know.
+  drawLand(dpr);
+  ctx.drawImage(cover, ...at);
+  ctx.drawImage(relief, ...at);
+  // A kilometer grid.
+  ctx.strokeStyle = "rgba(120, 105, 70, 0.13)";
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (let k = -8; k <= 8; k++) {
@@ -1440,12 +1428,6 @@ function drawMap() {
     ctx.lineTo(sx(8000), sy(k * 1000));
   }
   ctx.stroke();
-  ctx.imageSmoothingEnabled = true;
-  const at = [sx(-WORLD / 2), sy(WORLD / 2), WORLD * view.s, WORLD * view.s] as const;
-  ctx.drawImage(hiddenLayer, ...at);
-  ctx.drawImage(layers[1], ...at);
-  drawFine(dpr);
-  ctx.drawImage(relief, ...at);
   // Your attention is on what is around you: beyond a kilometer the land pales toward the paper, keeping its detail.
   const pale = ctx.createRadialGradient(W / 2, H / 2, FADE_FROM * view.s, W / 2, H / 2, FADE_TO * view.s);
   pale.addColorStop(0, "rgba(233, 225, 204, 0)");
@@ -2324,6 +2306,8 @@ function frame(now: number) {
     shownStale = true;
   },
   perf,
+  making: making.size,
+  tiles: tiles.size,
   peak: (() => {
     let best = [0, 0, 0];
     for (let x = -2500; x <= 2500; x += 50) for (let y = -2500; y <= 2500; y += 50) if (elevAt(x, y) > best[2] && kindAt(x, y) !== FOREST) best = [x, y, elevAt(x, y)];

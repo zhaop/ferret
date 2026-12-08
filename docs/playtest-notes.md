@@ -648,3 +648,7 @@ After ec153bf (played):
 After bc341f3, the tilted view (played):
 - Interesting: 3D might work if the camera is nudged around a tiny bit on occasion, so there is some parallax. Reverted for now to try other options first.
 - Wants sharp land to be truly sharp, so that zoomed in to the max it does not look like "we ran out of pixels on your image, so here's an upsampled blurry mess".
+
+After 71d98a6 (played):
+- "The sharp looks really nice." It feels a bit slower than before, and the sharpest view sometimes takes a while to appear: "feels like google maps on a mediocre connection".
+- Asked to tackle the blur next. Tried: roughly known land drawn plain and crisp (simpler outlines, flat color, broad hill shapes) instead of blurred.
