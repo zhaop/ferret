@@ -634,3 +634,7 @@ Control) that extend reach only through that interface, with maps of a different
 After c363b25 (from screenshots, not played):
 - The start might read better with a difference between land never looked at and land that could have been seen but for a hill in between, so the patches seem less like isolated islands. Tried next: hidden ground in a pale tone.
 - Unsure about blur by distance: land visited and now far away looks the same as land only ever glimpsed from afar. It feels odd that the river by home blurs when you walk away, "as if I'd forgotten", yet things out of your current focus also need showing somehow. The lead is not sure yet what the underlying principle is.
+
+After 701bc55 (from screenshots, not played):
+- The fan shape of the hidden ground is too loud.
+- Wants to try blur for memory and fade for attention, with about 1 km around you before the fade starts, so the world does not feel like it is closing in on you ("almost claustrophobic").

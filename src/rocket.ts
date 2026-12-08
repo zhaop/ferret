@@ -281,10 +281,12 @@ const KIND_NAMES = ["water", "open meadow", "forest", "rocky ground"];
 const SEARCH_RADIUS = [120, 230, 85, 170]; // how far around you a rocket is found, by ground cover
 const kinds = new Uint8Array(N * N);
 const terrain = document.createElement("canvas"); // the true land
-// The land you know, on blank paper, at five grades of focus: 5 is sharp and 1 the most blurred.
+// The land you know, on blank paper. Only layers[1] is used.
 const layers = [0, 1, 2, 3, 4, 5].map(() => document.createElement("canvas"));
 const BLUR = [0, 5, 3, 2, 1, 0]; // cells
-const FOCUS = [0, 0, 4800, 3000, 1600, 700]; // each grade is used out to this many meters from you
+const FADE_FROM = 1000; // meters from you where the land starts to pale
+const FADE_TO = 4500;
+const FADE = 0.5; // how far toward the paper it goes
 for (const c of [terrain, ...layers]) c.width = c.height = N;
 let shownStale = true;
 let dirty = [0, 0, N - 1, N - 1]; // the part of the map picture that is out of date: columns and rows, first and last
@@ -700,13 +702,16 @@ function refreshShown() {
     }
     g.putImageData(layerImages[0], 0, 0, i0, j0, i1 - i0 + 1, j1 - j0 + 1);
   }
-  for (let level = 1; level <= 5; level++) {
-    const g = layers[level].getContext("2d")!;
-    layerImages[level] ??= g.createImageData(N, N);
-    const data = layerImages[level].data;
-    const from = LEVELS[level];
-    // The edge of what you know is as soft as the picture itself.
-    const soft = BLUR[level] ? soften(maskGrid, BLUR[level], i0, j0, i1, j1) : maskGrid;
+  {
+    // Each place is as sharp as the best look you ever had at it. Between grades the picture changes gradually.
+    const g = layers[1].getContext("2d")!;
+    layerImages[1] ??= g.createImageData(N, N);
+    const data = layerImages[1].data;
+    for (let j = Math.max(0, j0 - 8); j <= Math.min(N - 1, j1 + 8); j++) {
+      for (let k = j * N + Math.max(0, i0 - 8), end = j * N + Math.min(N - 1, i1 + 8); k <= end; k++) hidGrid[k] = know[k];
+    }
+    const soft = soften(maskGrid, 2, i0, j0, i1, j1);
+    const grade = soften(hidGrid, 2, i0, j0, i1, j1);
     for (let j = j0; j <= j1; j++) {
       for (let k = j * N + i0, end = j * N + i1; k <= end; k++) {
         const p = k * 4;
@@ -714,13 +719,19 @@ function refreshShown() {
           data[p + 3] = 0;
           continue;
         }
-        data[p] = from[p];
-        data[p + 1] = from[p + 1];
-        data[p + 2] = from[p + 2];
-        data[p + 3] = BLUR[level] ? 255 * Math.min(1, Math.max(0, (soft[k] - 0.4) * 2.5)) : 255;
+        const lv = Math.min(4.999, Math.max(1, grade[k] / soft[k]));
+        const lo = Math.floor(lv);
+        const f = lv - lo;
+        const A = LEVELS[lo];
+        const B = LEVELS[lo + 1];
+        data[p] = A[p] + (B[p] - A[p]) * f;
+        data[p + 1] = A[p + 1] + (B[p + 1] - A[p + 1]) * f;
+        data[p + 2] = A[p + 2] + (B[p + 2] - A[p + 2]) * f;
+        // Land known well has a sharp edge; land known roughly has a soft one.
+        data[p + 3] = know[k] >= 5 ? 255 : 255 * Math.min(1, Math.max(0, (soft[k] - 0.4) * 2.5));
       }
     }
-    g.putImageData(layerImages[level], 0, 0, i0, j0, i1 - i0 + 1, j1 - j0 + 1);
+    g.putImageData(layerImages[1], 0, 0, i0, j0, i1 - i0 + 1, j1 - j0 + 1);
   }
   shownStale = false;
   dirty = [N, N, -1, -1];
@@ -1231,37 +1242,15 @@ function drawMap() {
   }
   ctx.stroke();
   ctx.imageSmoothingEnabled = true;
-  // The land is in focus where you are and less so farther off: you remember it, but do not see it well from here.
   const at = [sx(-WORLD / 2), sy(WORLD / 2), WORLD * view.s, WORLD * view.s] as const;
   ctx.drawImage(hiddenLayer, ...at);
   ctx.drawImage(layers[1], ...at);
-  if (focus.width !== map.width || focus.height !== map.height) [focus.width, focus.height] = [map.width, map.height];
-  const fg = focus.getContext("2d")!;
-  for (let level = 2; level <= 5; level++) {
-    // Only the square around the ring of focus is drawn.
-    const r = Math.ceil(FOCUS[level] * view.s);
-    const x0 = Math.max(0, Math.floor(W / 2 - r));
-    const y0 = Math.max(0, Math.floor(H / 2 - r));
-    const w = Math.min(W, Math.ceil(W / 2 + r)) - x0;
-    const h = Math.min(H, Math.ceil(H / 2 + r)) - y0;
-    fg.setTransform(dpr, 0, 0, dpr, 0, 0);
-    fg.globalCompositeOperation = "source-over";
-    fg.clearRect(x0, y0, w, h);
-    fg.save();
-    fg.beginPath();
-    fg.rect(x0, y0, w, h);
-    fg.clip();
-    fg.imageSmoothingEnabled = true;
-    fg.drawImage(layers[level], ...at);
-    fg.globalCompositeOperation = "destination-in";
-    const ring = fg.createRadialGradient(W / 2, H / 2, r * 0.5, W / 2, H / 2, r);
-    ring.addColorStop(0, "rgba(0,0,0,1)");
-    ring.addColorStop(1, "rgba(0,0,0,0)");
-    fg.fillStyle = ring;
-    fg.fillRect(x0, y0, w, h);
-    fg.restore();
-    ctx.drawImage(focus, x0 * dpr, y0 * dpr, w * dpr, h * dpr, x0, y0, w, h);
-  }
+  // Your attention is on what is around you: beyond a kilometer the land pales toward the paper, keeping its detail.
+  const pale = ctx.createRadialGradient(W / 2, H / 2, FADE_FROM * view.s, W / 2, H / 2, FADE_TO * view.s);
+  pale.addColorStop(0, "rgba(233, 225, 204, 0)");
+  pale.addColorStop(1, `rgba(233, 225, 204, ${FADE})`);
+  ctx.fillStyle = pale;
+  ctx.fillRect(0, 0, W, H);
 
   ctx.setTransform(dpr * view.s, 0, 0, -dpr * view.s, dpr * sx(0), dpr * sy(0));
   drawPlot(ctx);
