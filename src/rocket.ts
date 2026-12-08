@@ -308,6 +308,28 @@ const LEVELS: Uint8ClampedArray[] = []; // the land's picture at each level of k
 const PAPER = [233, 225, 204];
 const TREES = 12; // meters of canopy over forest ground
 
+/** Blurs a grid of numbers: each cell becomes the average of those within `radius` cells, twice over. */
+function soften(grid: Float32Array, radius: number) {
+  let from = grid;
+  for (let pass = 0; pass < 4; pass++) {
+    const to = new Float32Array(N * N);
+    const across = pass % 2 === 0;
+    for (let j = 0; j < N; j++) {
+      for (let i = 0; i < N; i++) {
+        let sum = 0;
+        for (let o = -radius; o <= radius; o++) {
+          const ii = across ? clamp(i + o, 0, N - 1) : i;
+          const jj = across ? j : clamp(j + o, 0, N - 1);
+          sum += from[jj * N + ii];
+        }
+        to[j * N + i] = sum / (2 * radius + 1);
+      }
+    }
+    from = to;
+  }
+  return from;
+}
+
 function makeLand() {
   const high = makeNoise(state.seed);
   const wood = makeNoise(state.seed + 99);
@@ -346,31 +368,18 @@ function makeLand() {
   }
   g.putImageData(image, 0, 0);
   // The same picture as it looks when known only roughly, or from one far glimpse.
-  const coarse = (block: number, wash: number) => {
+  const coarse = (radius: number, wash: number) => {
+    const rgb = [0, 1, 2].map((c) => soften(Float32Array.from({ length: N * N }, (_, k) => image.data[k * 4 + c]), radius));
     const out = new Uint8ClampedArray(image.data.length);
-    for (let bj = 0; bj < N; bj += block) {
-      for (let bi = 0; bi < N; bi += block) {
-        const sum = [0, 0, 0];
-        let n = 0;
-        for (let j = bj; j < Math.min(N, bj + block); j++) {
-          for (let i = bi; i < Math.min(N, bi + block); i++) {
-            for (let c = 0; c < 3; c++) sum[c] += image.data[(j * N + i) * 4 + c];
-            n++;
-          }
-        }
-        for (let j = bj; j < Math.min(N, bj + block); j++) {
-          for (let i = bi; i < Math.min(N, bi + block); i++) {
-            for (let c = 0; c < 3; c++) out[(j * N + i) * 4 + c] = (sum[c] / n) * (1 - wash) + PAPER[c] * wash;
-            out[(j * N + i) * 4 + 3] = 255;
-          }
-        }
-      }
+    for (let k = 0; k < N * N; k++) {
+      for (let c = 0; c < 3; c++) out[k * 4 + c] = rgb[c][k] * (1 - wash) + PAPER[c] * wash;
+      out[k * 4 + 3] = 255;
     }
     return out;
   };
   LEVELS[3] = image.data;
-  LEVELS[2] = coarse(3, 0.15);
-  LEVELS[1] = coarse(9, 0.45);
+  LEVELS[2] = coarse(1, 0.12);
+  LEVELS[1] = coarse(4, 0.35);
 
   know.fill(0);
   if (state.know) {
@@ -505,14 +514,17 @@ function flushFilm() {
 function refreshShown() {
   const g = shown.getContext("2d")!;
   const image = g.createImageData(N, N);
+  // Each cell is drawn at the detail of the land known around it, so that grades run into each
+  // other, and the edge of what you know fades into the paper.
+  const known = soften(Float32Array.from(know, (v) => (v ? 1 : 0)), 1);
+  const detail = soften(Float32Array.from(know), 1);
   for (let k = 0; k < know.length; k++) {
-    const level = know[k];
-    if (!level) continue;
-    const from = LEVELS[level];
-    image.data[k * 4] = from[k * 4];
-    image.data[k * 4 + 1] = from[k * 4 + 1];
-    image.data[k * 4 + 2] = from[k * 4 + 2];
-    image.data[k * 4 + 3] = 255;
+    if (!know[k]) continue;
+    const d = clamp(detail[k] / known[k], 1, 3);
+    const lo = Math.min(2, Math.floor(d));
+    const t = d - lo;
+    for (let c = 0; c < 3; c++) image.data[k * 4 + c] = LEVELS[lo][k * 4 + c] * (1 - t) + LEVELS[lo + 1][k * 4 + c] * t;
+    image.data[k * 4 + 3] = 255 * Math.min(1, known[k] * 1.7);
   }
   g.putImageData(image, 0, 0);
   shownStale = false;

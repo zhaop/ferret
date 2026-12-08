@@ -569,3 +569,8 @@ it by walking feels slower than real sight: "anywhere I have line of sight to fr
 place, I should be able to see", with mountains blocking the view and a mountaintop showing
 "a lot more all of a sudden". The farther away, the less finely it is seen. The rocket's
 camera is "the same vision mechanism": higher uncovers more, but less finely.
+
+After 3e662c5 (2026-12-08): "This is really lovely." Loves that the forest blocks most of the
+view. The blocky coarse areas, and maybe the mix of grades of detail, make the map hard to
+read. The reveal pattern is "quite complex as I move around": wonders whether real land has
+this much detail at this scale, or whether this is just very hilly ground.
