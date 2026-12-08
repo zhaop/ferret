@@ -605,3 +605,11 @@ After f683252 (2026-12-08): "The hill shading feels quite good." The blur "feels
 blurry, like there's something on my screen I didn't wash off", left for later. Wants to go
 deeper on shading: sun and terrain shadows by time of day. It "still doesn't make time a
 factor for decisions, but it becomes better embedded into this world".
+
+After 48969dc (2026-12-08): the sun shadows had "less of an effect than I was hoping for",
+maybe because the land is fairly flat; removed for simplicity, keeping plain hill shading.
+The broader problem: the map is hard to understand at a glance. At the start there is "a
+thing in the middle, and then a bunch of disconnected islands", and the colors and shading
+do not explain what terrain causes them. Hill shading works but is a local indication, and
+the blur washes it out; there is no big picture of the land. The terrain should "have its
+own character" and still be "understandable at a glance".
