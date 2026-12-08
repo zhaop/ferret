@@ -600,3 +600,8 @@ your things, and more of the world just reveals itself as you go around". "The w
 supporting character": interesting enough to do more interesting things inside of, not so
 interesting that the player wants to see all of it. It is fine if hiking for its own sake is
 boring; the point for now is launching and recovering rockets.
+
+After f683252 (2026-12-08): "The hill shading feels quite good." The blur "feels a bit
+blurry, like there's something on my screen I didn't wash off", left for later. Wants to go
+deeper on shading: sun and terrain shadows by time of day. It "still doesn't make time a
+factor for decisions, but it becomes better embedded into this world".

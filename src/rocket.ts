@@ -344,6 +344,72 @@ function soften(grid: Float32Array, radius: number, i0 = 0, j0 = 0, i1 = N - 1, 
   return out;
 }
 
+// The light on the land, as a factor for each cell, in focus and out of it like the land's picture.
+const LIGHTS: Float32Array[] = [];
+let lightAt = -Infinity; // the clock time the light was last worked out for
+let sunTint = [1, 1, 1];
+/**
+ * Works out the light on the land for the time of day: slopes that face the sun are brighter,
+ * slopes that face away are darker, and hills and woods throw shadows that are long when the
+ * sun is low. At night there is only a faint light from the northwest.
+ */
+function relight() {
+  lightAt = state.clock;
+  const h = hourOf(state.clock);
+  const day = (h - 5.5) / 15; // 0 at sunrise, 1 at sunset
+  const up = day > 0 && day < 1;
+  const el = up ? Math.max(0.03, (58 * Math.PI) / 180 * Math.sin(Math.PI * day)) : 0.6;
+  const az = ((up ? 60 + 240 * day : 315) * Math.PI) / 180; // clockwise from north; south at midday
+  const sun = [Math.cos(el) * Math.sin(az), Math.cos(el) * Math.cos(az), Math.sin(el)];
+  const strength = up ? 0.75 : 0.3;
+  const flat = 0.45 + strength * sun[2];
+  const bright = up ? 0.8 + 0.2 * Math.min(1, sun[2] / 0.5) : 1;
+  const low = up ? 1 - Math.min(1, sun[2] / 0.45) : 0;
+  sunTint = [1 + 0.08 * low, 1, 1 - 0.14 * low];
+  const light = new Float32Array(N * N);
+  for (let j = 0; j < N; j++) {
+    for (let i = 0; i < N; i++) {
+      const k = j * N + i;
+      if (kinds[k] === WATER) {
+        light[k] = bright;
+        continue;
+      }
+      const gx = ((elev[j * N + Math.min(N - 1, i + 1)] - elev[j * N + Math.max(0, i - 1)]) / (2 * CELL)) * 2.5;
+      const gy = ((elev[Math.max(0, j - 1) * N + i] - elev[Math.min(N - 1, j + 1) * N + i]) / (2 * CELL)) * 2.5;
+      const dot = (-gx * sun[0] - gy * sun[1] + sun[2]) / Math.sqrt(gx * gx + gy * gy + 1);
+      light[k] = clamp((0.45 + strength * Math.max(0, dot)) / flat, 0.55, 1.35) * bright;
+    }
+  }
+  if (up) {
+    // Shadows: follow lines across the land away from the sun, keeping the height of the shadow above each cell.
+    const ax = -Math.sin(az);
+    const ay = Math.cos(az); // in grid terms, east and south
+    const wide = Math.abs(ax) >= Math.abs(ay);
+    const lean = wide ? ay / Math.abs(ax) : ax / Math.abs(ay);
+    const dir = (wide ? ax : ay) > 0 ? 1 : -1;
+    const drop = Math.tan(el) * CELL * Math.sqrt(1 + lean * lean);
+    for (let start = -N; start < 2 * N; start++) {
+      let shadow = -Infinity;
+      for (let n = 0; n < N; n++) {
+        const along = dir > 0 ? n : N - 1 - n;
+        const across = Math.round(start + lean * n);
+        if (across < 0 || across >= N) {
+          shadow = -Infinity;
+          continue;
+        }
+        const k = wide ? across * N + along : along * N + across;
+        const top = elev[k] + (kinds[k] === FOREST ? TREES : 0);
+        shadow -= drop;
+        if (shadow > top) light[k] *= 1 - 0.32 * Math.min(1, (shadow - top) / 8);
+        else shadow = top;
+      }
+    }
+  }
+  [0, 7, 4, 2, 1, 0].forEach((radius, level) => (LIGHTS[level] = soften(light, radius)));
+  dirty = [0, 0, N - 1, N - 1];
+  shownStale = true;
+}
+
 function makeLand() {
   const high = makeNoise(state.seed);
   const wood = makeNoise(state.seed + 99);
@@ -363,18 +429,22 @@ function makeLand() {
       elev[j * N + i] = kind === WATER ? 0 : Math.max(3, (raw - 0.41) * 800);
     }
   }
-  // The land as a map: lit from the northwest, and a little paler with height.
+  // The land as a map, a little paler with height. The light on it comes from the sun: see relight().
   const BASE = [[58, 110, 140], [140, 168, 96], [62, 104, 62], [150, 144, 128]];
   const speck = mulberry(state.seed + 5);
   const sharp = new Uint8ClampedArray(N * N * 4);
+  const film = new Uint8ClampedArray(N * N * 4); // as a camera sees it, lit from the northwest
   for (let j = 0; j < N; j++) {
     for (let i = 0; i < N; i++) {
       const k = j * N + i;
       const kind = kinds[k];
       const lit = elev[k] * 2 - elev[j * N + Math.max(0, i - 2)] - elev[Math.max(0, j - 2) * N + i];
-      const shade = kind === WATER ? 0 : clamp(lit * 3, -70, 70) + elev[k] / 14 + (speck() - 0.5) * (kind === FOREST ? 26 : 10);
-      for (let c = 0; c < 3; c++) sharp[k * 4 + c] = clamp(BASE[kind][c] + shade, 0, 255);
-      sharp[k * 4 + 3] = 255;
+      const shade = kind === WATER ? 0 : elev[k] / 14 + (speck() - 0.5) * (kind === FOREST ? 26 : 10);
+      for (let c = 0; c < 3; c++) {
+        sharp[k * 4 + c] = clamp(BASE[kind][c] + shade, 0, 255);
+        film[k * 4 + c] = clamp(BASE[kind][c] + shade + (kind === WATER ? 0 : clamp(lit * 3, -70, 70)), 0, 255);
+      }
+      sharp[k * 4 + 3] = film[k * 4 + 3] = 255;
     }
   }
   // Land known less well is the same picture, out of focus.
@@ -387,7 +457,8 @@ function makeLand() {
   });
   const g = terrain.getContext("2d")!;
   const image = g.createImageData(N, N);
-  image.data.set(LEVELS[5]);
+  image.data.set(film);
+  lightAt = -Infinity;
   g.putImageData(image, 0, 0);
 
   know.fill(0);
@@ -575,9 +646,10 @@ function refreshShown() {
       const t = d - lo;
       const a = LEVELS[lo];
       const b = LEVELS[lo + 1];
-      data[p] = a[p] + (b[p] - a[p]) * t;
-      data[p + 1] = a[p + 1] + (b[p + 1] - a[p + 1]) * t;
-      data[p + 2] = a[p + 2] + (b[p + 2] - a[p + 2]) * t;
+      const lit = LIGHTS[lo][k] + (LIGHTS[lo + 1][k] - LIGHTS[lo][k]) * t;
+      data[p] = (a[p] + (b[p] - a[p]) * t) * lit * sunTint[0];
+      data[p + 1] = (a[p + 1] + (b[p + 1] - a[p + 1]) * t) * lit;
+      data[p + 2] = (a[p + 2] + (b[p + 2] - a[p + 2]) * t) * lit * sunTint[2];
       const soft = Math.min(1, Math.max(0, (d - 1.5) / 2));
       data[p + 3] = 255 * (soft + (1 - soft) * Math.min(1, Math.max(0, (far[k] - 0.4) * 2.5)));
     }
@@ -1070,6 +1142,7 @@ const sy = (y: number) => H / 2 - (y - view.cy) * view.s;
 
 function drawMap() {
   const dpr = window.devicePixelRatio || 1;
+  if (Math.abs(state.clock - lightAt) >= 10) relight();
   if (shownStale) refreshShown();
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.setLineDash([]);
@@ -1964,6 +2037,7 @@ function frame(now: number) {
 
 // For driving the game from a script: the true places of things, which the player never gets.
 (window as unknown as { rocketDebug: () => unknown }).rocketDebug = () => ({
+  setClock: (c: number) => (state.clock = c),
   perf,
   peak: (() => {
     let best = [0, 0, 0];
