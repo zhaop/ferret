@@ -657,3 +657,7 @@ After 49fcabf (played), stepping back:
 - "We have a pretty nice world": could still be tweaked, but good enough for further experiments.
 - Asked whether there is a game loop yet. Assessment given: a working cycle (build, fly, search, recover, read) but no loop, since a flight produces nothing you need, nothing pushes back, and nothing escalates. Candidates offered: reach (higher flights, harder recovery, infrastructure), jobs, diagnosis. The lead has not chosen.
 - The lead's goal stays: the player is finding ways to go to space. The ground is mainly there to ground the experience in a place the player knows and to start somewhere familiar, and possibly so that once they reach other places in space they know what to do on their surfaces.
+
+After c77d540, design discussion:
+- Scale is a worry: "we have a cool world at walkable scale", and large rockets will soon stop being walkably recoverable. Looked at how real teams handle it (limit drift, track, drive, stop recovering and receive data instead, guided return); "it doesn't seem as hopeless as one would think".
+- Chose to try the reach loop: altitude marks proven by a recovered altimeter, each earning the next motor size. First step built: marks at 100 m, 300 m, 1 km and 3 km, an extra-large motor, a two-stage parachute, heavier nose weight.

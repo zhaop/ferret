@@ -23,10 +23,14 @@ function mulberry(seed: number) {
 // ---------- Parts ----------
 
 const MOTORS = [
-  { name: "Small", thrust: 28, burn: 1.5, mass: 0.06, cost: 12 },
-  { name: "Medium", thrust: 85, burn: 2.4, mass: 0.25, cost: 35 },
-  { name: "Large", thrust: 260, burn: 3.2, mass: 0.8, cost: 95 },
-]; // thrust in newtons, burn in seconds, mass in kilograms
+  { name: "Small", thrust: 28, burn: 1.5, mass: 0.06, cost: 12, needs: 0 },
+  { name: "Medium", thrust: 85, burn: 2.4, mass: 0.25, cost: 35, needs: 100 },
+  { name: "Large", thrust: 260, burn: 3.2, mass: 0.8, cost: 95, needs: 300 },
+  { name: "Extra large", thrust: 130, burn: 13, mass: 1.4, cost: 220, needs: 1000 },
+]; // thrust in newtons, burn in seconds, mass in kilograms; needs: the height in meters you must have measured to be let fly it
+// The marks to reach: a height counts once an altimeter that measured it is back at the workshop.
+const MARKS = [100, 300, 1000, 3000];
+const MAIN_AT = 250; // meters above the ground at which a two-stage parachute opens its main
 const FINS = [
   { name: "Small", mass: 0.03, cost: 5, limit: 450, drag: 1 },
   { name: "Large", mass: 0.06, cost: 10, limit: 260, drag: 1.35 },
@@ -36,7 +40,8 @@ const CHUTES = [
   { name: "Streamer", mass: 0.015, cost: 3, cda: 0.04 },
   { name: "Small chute", mass: 0.05, cost: 10, cda: 0.35 },
   { name: "Large chute", mass: 0.09, cost: 18, cda: 0.9 },
-]; // cda: drag area in square meters once open
+  { name: "Two-stage", mass: 0.13, cost: 40, cda: 0.9 },
+]; // cda: drag area in square meters once open. Two-stage: a small drogue at the top, the main chute low down.
 const CARGO = {
   cam: { name: "Camera", mass: 0.15, cost: 90, breaks: 22 },
   alt: { name: "Altimeter", mass: 0.04, cost: 45, breaks: 30 },
@@ -95,7 +100,7 @@ type Fl = {
   windDir: number;
   veer: number;
   margin: number;
-  chute: "none" | "packed" | "open" | "torn";
+  chute: "none" | "packed" | "drogue" | "open" | "torn";
   finsLost: boolean;
   tumbling: boolean;
   apogee: boolean;
@@ -992,6 +997,12 @@ function openUp(r: Rocket) {
     const top = Math.max(...f.samples.map((s) => s[3]));
     first(`first measured height, ${meters(top)}`, "first measured height");
     if (top > state.best * 1.02 && state.best > 0) state.firsts.push(`${day}: highest yet measured, ${meters(top)} by ${r.name}`);
+    for (const mark of MARKS) {
+      if (top < mark || state.best >= mark) continue;
+      const earned = MOTORS.find((m) => m.needs === mark);
+      state.firsts.push(`${day}: reached the ${meters(mark)} mark with ${r.name}${earned ? `, and may now fly ${earned.name.toLowerCase()} motors` : ""}`);
+      say(`${meters(mark)} reached and proven.${earned ? ` The club will now sell you ${earned.name.toLowerCase()} motors.` : ""}`);
+    }
     state.best = Math.max(state.best, top);
     if (Math.max(...f.samples.map((s) => s[4])) > 340) first(`first flight measured faster than sound, ${r.name}`, "faster than sound");
   }
@@ -1073,6 +1084,7 @@ function stepFlight(r: Rocket, f: Fl, dt: number) {
   }
   const cda =
     f.chute === "open" ? CHUTES[r.chute].cda
+    : f.chute === "drogue" ? 0.05
     : f.chute === "torn" ? 0.03
     : f.tumbling ? 0.012
     : 0.0012 * FINS[r.fins].drag * (f.margin < 0.45 ? 1.5 : 1);
@@ -1094,9 +1106,19 @@ function stepFlight(r: Rocket, f: Fl, dt: number) {
   if (!f.apogee && wasRising && f.v[2] <= 0 && !burning) {
     f.apogee = true;
     if (f.chute === "packed" && !f.defects.eject) {
-      f.chute = speed > 50 ? "torn" : "open";
-      if (f.visible) f.said.push(f.chute === "open" ? (r.chute === 1 ? "Streamer out." : "Parachute!") : "The parachute opened and tore away.");
+      if (r.chute === 4) {
+        f.chute = speed > 90 ? "torn" : "drogue";
+        if (f.visible) f.said.push(f.chute === "drogue" ? "Drogue out." : "The drogue opened and tore away.");
+      } else {
+        f.chute = speed > 50 ? "torn" : "open";
+        if (f.visible) f.said.push(f.chute === "open" ? (r.chute === 1 ? "Streamer out." : "Parachute!") : "The parachute opened and tore away.");
+      }
     }
+  }
+  // A two-stage parachute falls fast under its drogue and opens the main chute low down, so the wind has less time with it.
+  if (f.chute === "drogue" && f.p[2] + padElev() - elevAt(f.p[0], f.p[1]) < MAIN_AT) {
+    f.chute = speed > 50 ? "torn" : "open";
+    if (f.visible) f.said.push(f.chute === "open" ? "Main parachute!" : "The main parachute opened and tore away.");
   }
   f.p[0] = clamp(f.p[0], -WORLD / 2 + 60, WORLD / 2 - 60);
   f.p[1] = clamp(f.p[1], -WORLD / 2 + 60, WORLD / 2 - 60);
@@ -1137,7 +1159,8 @@ function stepFlight(r: Rocket, f: Fl, dt: number) {
   }
 
   const ground = elevAt(f.p[0], f.p[1]) - padElev();
-  if (f.p[2] <= ground && f.t > 0.3) {
+  // A rocket still climbing has not landed, unless it has flown well into a hillside: the ground is kept in steps.
+  if (f.p[2] <= ground && f.t > 0.3 && (f.v[2] <= 0 || f.p[2] < ground - 15)) {
     f.p[2] = ground;
     f.land = { x: f.p[0], y: f.p[1], speed: len(f.v), kind: kindAt(f.p[0], f.p[1]) };
     assess(r, f);
@@ -2013,7 +2036,7 @@ function workbenchHTML() {
     <div class="row"><span>Fins</span><div>${FINS.map((f, i) => choice("fins", i, f.name, d.fins === i, `$${f.cost}`)).join("")}</div></div>
     <div class="row"><span>Recovery</span><div>${CHUTES.map((c, i) => choice("chute", i, c.name, d.chute === i, c.cost ? `$${c.cost}` : "")).join("")}</div></div>
     <div class="row"><span>Carries</span><div>${CARGO_KEYS.map((k) => choice("cargo", k, CARGO[k].name, d[k], `$${CARGO[k].cost}`)).join("")}</div></div>
-    <div class="row"><span>Nose weight</span><div>${[0, 100, 200].map((b) => choice("ballast", b, b ? `${b} g` : "None", d.ballast === b)).join("")}</div></div>
+    <div class="row"><span>Nose weight</span><div>${[0, 100, 200, 400].map((b) => choice("ballast", b, b ? `${b} g` : "None", d.ballast === b)).join("")}</div></div>
     <p class="dim">Weighs ${Math.round(dryMass(d) * 1000)} g without a motor. Parts still good from a refit cost nothing.</p>
     <button class="go" data-act="build" ${cost > state.money ? "disabled" : ""}>${d.base === null ? "Build" : "Refit"} it: $${cost}, ${duration(draftTime(d))}</button>`;
 }
@@ -2026,7 +2049,7 @@ function padHTML(r: Rocket) {
   return `
     <h3>${dotOf(r)}${r.name} is on the pad</h3>
     <p class="dim">${FINS[r.fins].name} fins, ${CHUTES[r.chute].name.toLowerCase()}, carrying ${CARGO_KEYS.filter((k) => r[k]).map((k) => CARGO[k].name.toLowerCase()).join(", ") || "nothing"}${r.ballast ? `, ${r.ballast} g in the nose` : ""}. ${r.flights ? `Flown ${r.flights} time${r.flights > 1 ? "s" : ""}.` : "Never flown."}</p>
-    <div class="row"><span>Motor</span><div>${MOTORS.map((x, i) => choice("motor", i, x.name, r.motor === i, `$${x.cost}`)).join("")}</div></div>
+    <div class="row"><span>Motor</span><div>${MOTORS.map((x, i) => state.best >= x.needs ? choice("motor", i, x.name, r.motor === i, `$${x.cost}`) : `<button disabled>${x.name}<em>after ${meters(x.needs)}</em></button>`).join("")}</div></div>
     <ul>
       ${testRow("swing", "Swing it on a string", true)}
       ${testRow("eject", "Fire the ejection charge", r.chute > 0)}
@@ -2045,7 +2068,12 @@ function panelHTML(): string {
   const you = state.you;
   const hands = carried();
   const full = hands.length >= 2;
-  let html = `<div class="row"><span>Walk to</span><div>
+  const next = MARKS.find((mark) => state.best < mark);
+  const prize = MOTORS.find((m) => m.needs === next);
+  let html = `<p class="mark">${next
+    ? `<b>Next mark: ${meters(next)}.</b> Fly an altimeter that high and bring it home${prize ? ` to be let fly ${prize.name.toLowerCase()} motors` : ""}.`
+    : `<b>Every mark reached.</b>`} ${state.best ? `Best measured so far: ${meters(state.best)}.` : "Nothing measured yet."}</p>
+    <div class="row"><span>Walk to</span><div>
       ${act("walk", "hut", "The workshop", atHut() ? "disabled" : "")}${act("walk", "pad", "The pad", atPad() ? "disabled" : "")}
     </div></div>`;
 
@@ -2256,7 +2284,7 @@ document.addEventListener("pointerdown", (e) => {
   else if (name === "build") build();
   else if (name === "sleep") sleep();
   else if (name === "wait") skip(60);
-  else if (name === "motor") {
+  else if (name === "motor" && state.best >= MOTORS[Number(v)].needs) {
     onPad()!.motor = Number(v);
     onPad()!.tests.swing = "";
   } else if (name === "test") test(onPad()!, v as keyof Tests);
@@ -2360,6 +2388,11 @@ function frame(now: number) {
   },
   perf,
   making: making.size,
+  cheat: (best: number) => {
+    state.best = best;
+    state.money = 9000;
+  },
+  said: state.rockets.map((r) => r.fl?.said ?? []),
   tiles: tiles.size,
   peak: (() => {
     let best = [0, 0, 0];

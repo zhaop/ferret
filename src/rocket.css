@@ -298,3 +298,11 @@ canvas.diagram {
   background: #fffaf0;
   border: 1px solid #cfc5ab;
 }
+
+.mark {
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  background: #f6f1e3;
+  border: 1px solid #cfc5ab;
+  border-radius: 4px;
+}
