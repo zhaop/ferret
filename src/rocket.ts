@@ -277,7 +277,7 @@ const WATER = 0;
 const MEADOW = 1;
 const FOREST = 2;
 const ROCK = 3;
-const KIND_NAMES = ["a lake", "open meadow", "forest", "rocky ground"];
+const KIND_NAMES = ["water", "open meadow", "forest", "rocky ground"];
 const SEARCH_RADIUS = [120, 230, 85, 170]; // how far around you a rocket is found, by ground cover
 const kinds = new Uint8Array(N * N);
 const terrain = document.createElement("canvas"); // the true land
@@ -345,22 +345,129 @@ function soften(grid: Float32Array, radius: number, i0 = 0, j0 = 0, i1 = N - 1, 
 }
 
 function makeLand() {
-  const high = makeNoise(state.seed);
+  const rnd = mulberry(state.seed + 3);
+  const rough = makeNoise(state.seed);
   const wood = makeNoise(state.seed + 99);
   const fbm = (n: (x: number, y: number) => number, x: number, y: number) =>
     (n(x, y) * 8 + n(x * 2 + 17, y * 2 + 31) * 4 + n(x * 4 + 5, y * 4 + 3) * 1.2 + n(x * 8 + 9, y * 8 + 1) * 0.3) / 13.5;
+
+  // The land is shaped by water. One river runs the length of it, past the plot and down to a
+  // lake; streams join it from both sides, and smaller ones join those. The ground rises away
+  // from each of them, so that ridges stand wherever two valleys meet.
+  // Each reach: from x, y to x, y, the water's height at each end, then how the valley side rises:
+  // the width of the flat floor, how high the side goes, and over what distance.
+  const reaches: number[][] = [];
+  const wet: number[][] = []; // reaches drawn as water: ends and half width
+  const theta = rnd() * 2 * Math.PI;
+  const ux = Math.cos(theta);
+  const uy = Math.sin(theta);
+  const p1 = rnd() * 7;
+  const p2 = rnd() * 7;
+  const mainAt = (t: number) => {
+    const off = 700 + (Math.sin(t / 1700 + p1) * 750 + Math.sin(t / 800 + p2) * 300) * clamp((Math.abs(t) - 500) / 2500, 0, 1);
+    return [ux * t - uy * off, uy * t + ux * off, (t + 3500) * 0.011];
+  };
+  const stream = (x: number, y: number, base: number, length: number, h: number, grade: number, depth: number) => {
+    let wander = 0;
+    for (let gone = 0; gone < length; gone += 300) {
+      wander = clamp(wander + (rnd() - 0.5) * 0.8, -0.9, 0.9);
+      const nx = x + Math.cos(base + wander) * 300;
+      const ny = y + Math.sin(base + wander) * 300;
+      if (Math.hypot(nx, ny) < 450 || Math.abs(nx) > WORLD / 2 + 300 || Math.abs(ny) > WORLD / 2 + 300) break;
+      const nh = h + 300 * grade;
+      reaches.push(depth === 1 ? [x, y, nx, ny, h, nh, 25, 800, 4500] : [x, y, nx, ny, h, nh, 10, 700, 3200]);
+      if (depth === 1) wet.push([x, y, nx, ny, 0]);
+      [x, y, h] = [nx, ny, nh];
+      if (depth < 3 && gone > 500 && rnd() < (depth === 1 ? 0.4 : 0.25)) {
+        stream(x, y, base + wander + (rnd() < 0.5 ? 1 : -1) * (0.8 + rnd() * 0.5), length * 0.5, h, grade * 1.6, depth + 1);
+      }
+    }
+  };
+  let side = rnd() < 0.5 ? 1 : -1;
+  let next = -2600 + rnd() * 800;
+  for (let t = -3500; t < 8600; t += 300) {
+    const [ax, ay, ha] = mainAt(t);
+    const [bx, by, hb] = mainAt(t + 300);
+    reaches.push([ax, ay, bx, by, ha, hb, 140, 700, 4500]);
+    wet.push([ax, ay, bx, by, 14]);
+    if (t >= next) {
+      next = t + 1100 + rnd() * 900;
+      side = -side;
+      stream(bx, by, Math.atan2(by - ay, bx - ax) + side * (1 + rnd() * 0.4), 3500 + rnd() * 3500, hb, 0.025, 1);
+    }
+  }
+  const [mx, my] = mainAt(-3500);
+  const lakeX = mx - ux * 1500;
+  const lakeY = my - uy * 1500;
+  const shore = (x: number, y: number) => {
+    const d = Math.hypot(x - lakeX, y - lakeY);
+    const around = Math.atan2(y - lakeY, x - lakeX);
+    return d - 1700 * (0.75 + 0.5 * rough(3 + Math.cos(around) * 1.3, 3 + Math.sin(around) * 1.3)); // below zero in the lake
+  };
+  // Heights are worked out on a coarser grid, then filled in.
+  const M = N / 4;
+  const half = new Float32Array(M * M);
+  for (let j = 0; j < M; j++) {
+    for (let i = 0; i < M; i++) {
+      const x = -WORLD / 2 + (i + 0.5) * CELL * 4;
+      const y = WORLD / 2 - (j + 0.5) * CELL * 4;
+      let low = 600 * (1 - Math.exp(-Math.max(0, shore(x, y)) / 4000));
+      for (const [ax, ay, bx, by, ha, hb, floor, rise, run] of reaches) {
+        if (ha >= low) continue;
+        const t = clamp(((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / 90000, 0, 1);
+        const d = Math.hypot(x - ax - (bx - ax) * t, y - ay - (by - ay) * t);
+        const h = ha + (hb - ha) * t + rise * (1 - Math.exp(-Math.max(0, d - floor) / run));
+        if (h < low) low = h;
+      }
+      half[j * M + i] = low;
+    }
+  }
+  const smooth = new Float32Array(N * N);
+  for (let j = 0; j < N; j++) {
+    for (let i = 0; i < N; i++) {
+      const fi = clamp((i - 1.5) / 4, 0, M - 1.001);
+      const fj = clamp((j - 1.5) / 4, 0, M - 1.001);
+      const i0 = Math.floor(fi);
+      const j0 = Math.floor(fj);
+      const ti = fi - i0;
+      const tj = fj - j0;
+      smooth[j * N + i] =
+        (half[j0 * M + i0] * (1 - ti) + half[j0 * M + i0 + 1] * ti) * (1 - tj) + (half[(j0 + 1) * M + i0] * (1 - ti) + half[(j0 + 1) * M + i0 + 1] * ti) * tj;
+    }
+  }
+  const rounded = soften(soften(smooth, 3), 3);
   for (let j = 0; j < N; j++) {
     for (let i = 0; i < N; i++) {
       const x = -WORLD / 2 + (i + 0.5) * CELL;
       const y = WORLD / 2 - (j + 0.5) * CELL;
-      const d = Math.hypot(x, y);
-      const raw = fbm(high, x / 2600 + 40, y / 2600 + 40);
-      const near = Math.exp(-((d / 900) ** 2));
-      const h = raw + 0.2 * near; // the plot is on dry ground
-      const trees = fbm(wood, x / 1500 + 7, y / 1500 + 7);
-      const kind = h < 0.41 ? WATER : raw - 0.3 * near > 0.64 ? ROCK : trees > 0.52 && d > 260 ? FOREST : MEADOW;
-      kinds[j * N + i] = kind;
-      elev[j * N + i] = kind === WATER ? 0 : Math.max(3, (raw - 0.41) * 800);
+      const k = j * N + i;
+      // A little unevenness, least on the valley floors.
+      const bumps = (fbm(rough, x / 1500 + 40, y / 1500 + 40) - 0.5) * 110 * clamp(rounded[k] / 120, 0, 1);
+      elev[k] = shore(x, y) < 0 ? 0 : Math.max(1, rounded[k] + bumps);
+    }
+  }
+  for (let j = 0; j < N; j++) {
+    for (let i = 0; i < N; i++) {
+      const x = -WORLD / 2 + (i + 0.5) * CELL;
+      const y = WORLD / 2 - (j + 0.5) * CELL;
+      const k = j * N + i;
+      const steep = Math.hypot(elev[j * N + Math.min(N - 1, i + 1)] - elev[j * N + Math.max(0, i - 1)], elev[Math.min(N - 1, j + 1) * N + i] - elev[Math.max(0, j - 1) * N + i]) / (2 * CELL);
+      const trees = fbm(wood, x / 1500 + 7, y / 1500 + 7) + clamp((steep - 0.1) * 3, -0.25, 0.2);
+      // Meadow on the flat valley floors, woods on the slopes, bare rock on the heights.
+      kinds[k] =
+        elev[k] === 0 ? WATER
+        : elev[k] > 470 + (fbm(rough, x / 900, y / 900) - 0.5) * 160 || steep > 0.4 ? ROCK
+        : trees > 0.52 && Math.hypot(x, y) > 260 ? FOREST
+        : MEADOW;
+    }
+  }
+  for (const [ax, ay, bx, by, width] of wet) {
+    for (let t = 0; t <= 1; t += 1 / 30) {
+      for (const off of width ? [-width, 0, width] : [0]) {
+        const len = Math.hypot(bx - ax, by - ay);
+        const k = cellOf(ax + (bx - ax) * t - ((by - ay) / len) * off, ay + (by - ay) * t + ((bx - ax) / len) * off);
+        kinds[k] = WATER;
+      }
     }
   }
   // The land as a map: lit from the northwest, and a little paler with height.
@@ -776,7 +883,7 @@ function look() {
       r.clues = [];
       r.homing = null;
       you.to = null;
-      say(`You spot ${r.name}, ${r.inTree ? "hanging in a tree" : kind === WATER ? "floating at the edge of the lake" : `lying in ${KIND_NAMES[kind]}`}, ${meters(d)} to the ${compass(bearing(r.x - you.x, r.y - you.y))}.`);
+      say(`You spot ${r.name}, ${r.inTree ? "hanging in a tree" : kind === WATER ? "lying in the shallows" : `lying in ${KIND_NAMES[kind]}`}, ${meters(d)} to the ${compass(bearing(r.x - you.x, r.y - you.y))}.`);
     } else if (live && d < 900 && (!r.homing || Math.hypot(you.x - r.homing[0], you.y - r.homing[1]) > 80)) {
       if (!r.homing) say(`You can hear ${r.name}'s beacon.`);
       r.homing = [you.x, you.y, bearing(r.x - you.x, r.y - you.y) + (Math.random() - 0.5) * 16];
@@ -1730,7 +1837,7 @@ function reportHTML(f: Past) {
   const partLine = (label: string, value: string, bad: boolean) => `<li>${label}: <span class="${bad ? "bad" : "good"}">${value}</span></li>`;
   return `
     <h1>${title}</h1>
-    <p>Day ${f.day}, on a ${MOTORS[f.motor].name.toLowerCase()} motor. Found ${meters(Math.hypot(x, y))} from the pad toward ${bearingText(bearing(x, y))}, ${f.inTree ? "hanging from a tree by its parachute" : kind === WATER ? "floating at the edge of the lake" : `lying in ${KIND_NAMES[kind]}`}.</p>
+    <p>Day ${f.day}, on a ${MOTORS[f.motor].name.toLowerCase()} motor. Found ${meters(Math.hypot(x, y))} from the pad toward ${bearingText(bearing(x, y))}, ${f.inTree ? "hanging from a tree by its parachute" : kind === WATER ? "lying in the shallows" : `lying in ${KIND_NAMES[kind]}`}.</p>
     <div class="cols">
       <div>
         <canvas class="diagram" id="wreck" width="300" height="330"></canvas>
@@ -1904,7 +2011,7 @@ map.addEventListener("pointermove", (e) => {
   const py = view.cy - (e.clientY - H / 2) / view.s;
   const level = Math.abs(px) < WORLD / 2 && Math.abs(py) < WORLD / 2 ? know[cellOf(px, py)] : 0;
   $("hint").textContent =
-    (level >= 2 ? `${KIND_NAMES[kindAt(px, py)]}, about ${Math.round(elevAt(px, py) / 10) * 10} m above the lakes${level < 4 ? ", known roughly" : ""}`
+    (level >= 2 ? `${KIND_NAMES[kindAt(px, py)]}, about ${Math.round(elevAt(px, py) / 10) * 10} m above the lake${level < 4 ? ", known roughly" : ""}`
     : level === 1 ? "seen only from far off" : "unknown land") + ". Click to walk there. Drag to move the map, scroll to zoom.";
   if (!drag) return;
   const dx = e.clientX - drag.x;
@@ -1964,6 +2071,11 @@ function frame(now: number) {
 
 // For driving the game from a script: the true places of things, which the player never gets.
 (window as unknown as { rocketDebug: () => unknown }).rocketDebug = () => ({
+  showAll: () => {
+    know.fill(5);
+    dirty = [0, 0, N - 1, N - 1];
+    shownStale = true;
+  },
   perf,
   peak: (() => {
     let best = [0, 0, 0];

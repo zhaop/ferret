@@ -613,3 +613,11 @@ thing in the middle, and then a bunch of disconnected islands", and the colors a
 do not explain what terrain causes them. Hill shading works but is a local indication, and
 the blur washes it out; there is no big picture of the land. The terrain should "have its
 own character" and still be "understandable at a glance".
+
+After bbb0ed8 (2026-12-08, discussion): wants to try larger structure in the landforms,
+since it "adds to the character of that world". Not ready to color by height: "we're more
+going for the terrain shows what you would have actually seen until now", and wants to push
+that further before trying a schematic map. On blur: maybe it is not in the knowledge but in
+the egocentric view, "I don't see it well right now because it's far away, but I remember
+some things", or a function of attention, which is mostly where you are. Pushed further, the
+map could be locked to your position, with blur toward the edges of the screen.
