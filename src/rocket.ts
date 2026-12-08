@@ -1219,12 +1219,39 @@ const sy = (y: number) => H / 2 - (y - view.cy) * view.s;
 
 
 const focus = document.createElement("canvas");
+// Height relative to you: land above you is tinted lighter, land below you darker.
+const relief = document.createElement("canvas");
+relief.width = relief.height = N;
+let reliefImage: ImageData | null = null;
+let reliefAt = NaN; // the height of yours it was last drawn for
+function drawRelief(mine: number) {
+  const g = relief.getContext("2d")!;
+  reliefImage ??= g.createImageData(N, N);
+  const data = reliefImage.data;
+  for (let k = 0; k < N * N; k++) {
+    const p = k * 4;
+    if (!know[k]) {
+      data[p + 3] = 0;
+      continue;
+    }
+    const dh = elev[k] - mine;
+    const up = dh > 0;
+    data[p] = up ? 255 : 30;
+    data[p + 1] = up ? 247 : 42;
+    data[p + 2] = up ? 226 : 52;
+    data[p + 3] = 120 * (1 - Math.exp(-Math.abs(dh) / 90));
+  }
+  g.putImageData(reliefImage, 0, 0);
+  reliefAt = mine;
+}
 const MIN_SCALE = 0.09; // zoomed all the way out, about 5 km each way
 function drawMap() {
   const dpr = window.devicePixelRatio || 1;
   // The map stays with you.
   view.cx = state.you.x;
   view.cy = state.you.y;
+  const mine = elevAt(state.you.x, state.you.y);
+  if (shownStale || !(Math.abs(mine - reliefAt) < 3)) drawRelief(mine);
   if (shownStale) refreshShown();
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.setLineDash([]);
@@ -1245,6 +1272,7 @@ function drawMap() {
   const at = [sx(-WORLD / 2), sy(WORLD / 2), WORLD * view.s, WORLD * view.s] as const;
   ctx.drawImage(hiddenLayer, ...at);
   ctx.drawImage(layers[1], ...at);
+  ctx.drawImage(relief, ...at);
   // Your attention is on what is around you: beyond a kilometer the land pales toward the paper, keeping its detail.
   const pale = ctx.createRadialGradient(W / 2, H / 2, FADE_FROM * view.s, W / 2, H / 2, FADE_TO * view.s);
   pale.addColorStop(0, "rgba(233, 225, 204, 0)");
