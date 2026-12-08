@@ -310,19 +310,20 @@ const TREES = 12; // meters of canopy over forest ground
 
 /** Blurs a grid of numbers: each cell becomes the average of those within `radius` cells, twice over. */
 function soften(grid: Float32Array, radius: number) {
+  if (!radius) return grid;
   let from = grid;
+  const w = 2 * radius + 1;
   for (let pass = 0; pass < 4; pass++) {
     const to = new Float32Array(N * N);
-    const across = pass % 2 === 0;
-    for (let j = 0; j < N; j++) {
+    const step = pass % 2 === 0 ? 1 : N; // along rows, then down columns
+    const line = pass % 2 === 0 ? N : 1;
+    for (let l = 0; l < N; l++) {
+      const at = (i: number) => from[l * line + clamp(i, 0, N - 1) * step];
+      let sum = 0;
+      for (let o = -radius; o <= radius; o++) sum += at(o);
       for (let i = 0; i < N; i++) {
-        let sum = 0;
-        for (let o = -radius; o <= radius; o++) {
-          const ii = across ? clamp(i + o, 0, N - 1) : i;
-          const jj = across ? j : clamp(j + o, 0, N - 1);
-          sum += from[jj * N + ii];
-        }
-        to[j * N + i] = sum / (2 * radius + 1);
+        to[l * line + i * step] = sum / w;
+        sum += at(i + radius + 1) - at(i - radius);
       }
     }
     from = to;
@@ -349,40 +350,28 @@ function makeLand() {
       elev[j * N + i] = kind === WATER ? 0 : Math.max(3, (raw - 0.41) * 800);
     }
   }
-  // The land as a map: lit from the northwest, a little paler with height, a line at every 50 m.
-  // Land known less well is drawn the same way from a simpler idea of it: broader shapes, no texture.
+  // The land as a map: lit from the northwest, and a little paler with height.
   const BASE = [[58, 110, 140], [140, 168, 96], [62, 104, 62], [150, 144, 128]];
-  const picture = (radius: number, texture: number, gap: number) => {
-    const speck = mulberry(state.seed + 5);
+  const speck = mulberry(state.seed + 5);
+  const sharp = new Uint8ClampedArray(N * N * 4);
+  for (let j = 0; j < N; j++) {
+    for (let i = 0; i < N; i++) {
+      const k = j * N + i;
+      const kind = kinds[k];
+      const lit = elev[k] * 2 - elev[j * N + Math.max(0, i - 2)] - elev[Math.max(0, j - 2) * N + i];
+      const shade = kind === WATER ? 0 : clamp(lit * 3, -70, 70) + elev[k] / 14 + (speck() - 0.5) * (kind === FOREST ? 26 : 10);
+      for (let c = 0; c < 3; c++) sharp[k * 4 + c] = clamp(BASE[kind][c] + shade, 0, 255);
+      sharp[k * 4 + 3] = 255;
+    }
+  }
+  // Land known less well is the same picture, out of focus.
+  const channels = [0, 1, 2].map((c) => Float32Array.from({ length: N * N }, (_, k) => sharp[k * 4 + c]));
+  [0, 7, 4, 2, 1, 0].forEach((radius, level) => {
+    const rgb = channels.map((ch) => soften(ch, radius));
     const out = new Uint8ClampedArray(N * N * 4);
-    let ks = kinds as ArrayLike<number>;
-    let el = elev;
-    if (radius) {
-      // Each cell takes the kind of ground most common around it, and the height of ground around it.
-      const share = [0, 1, 2, 3].map((kind) => soften(Float32Array.from(kinds, (v) => (v === kind ? 1 : 0)), radius));
-      ks = Uint8Array.from({ length: N * N }, (_, k) => [0, 1, 2, 3].reduce((best, kind) => (share[kind][k] > share[best][k] ? kind : best), 0));
-      el = soften(elev, radius) as typeof elev;
-    }
-    for (let j = 0; j < N; j++) {
-      for (let i = 0; i < N; i++) {
-        const k = j * N + i;
-        const kind = ks[k];
-        const west = el[j * N + Math.max(0, i - 1)];
-        const north = el[Math.max(0, j - 1) * N + i];
-        const lit = el[k] * 2 - el[j * N + Math.max(0, i - 2)] - el[Math.max(0, j - 2) * N + i];
-        let shade = kind === WATER ? 0 : clamp(lit * 2.4, -60, 60) + el[k] / 14 + (speck() - 0.5) * texture * (kind === FOREST ? 26 : 10);
-        if (kind !== WATER && (Math.floor(el[k] / gap) !== Math.floor(west / gap) || Math.floor(el[k] / gap) !== Math.floor(north / gap))) shade -= 30;
-        for (let c = 0; c < 3; c++) out[k * 4 + c] = clamp(BASE[kind][c] + shade, 0, 255);
-        out[k * 4 + 3] = 255;
-      }
-    }
-    return out;
-  };
-  LEVELS[5] = picture(0, 1, 50);
-  LEVELS[4] = picture(1, 0.5, 50);
-  LEVELS[3] = picture(2, 0.2, 50);
-  LEVELS[2] = picture(4, 0, 50);
-  LEVELS[1] = picture(8, 0, 100);
+    for (let k = 0; k < N * N; k++) for (let c = 0; c < 3; c++) out[k * 4 + c] = rgb[c][k];
+    LEVELS[level] = out;
+  });
   const g = terrain.getContext("2d")!;
   const image = g.createImageData(N, N);
   image.data.set(LEVELS[5]);
@@ -527,10 +516,20 @@ function flushFilm() {
 function refreshShown() {
   const g = shown.getContext("2d")!;
   const image = g.createImageData(N, N);
+  // Focus changes smoothly from place to place, and the edge of land seen only from far off is
+  // as soft as the land itself. The edge of land seen well stays sharp.
+  const mask = Float32Array.from(know, (v) => (v ? 1 : 0));
+  const near = soften(mask, 2);
+  const far = soften(mask, 5);
+  const focus = soften(Float32Array.from(know), 2);
   for (let k = 0; k < know.length; k++) {
-    const from = LEVELS[know[k]];
-    if (!from) continue;
-    for (let c = 0; c < 4; c++) image.data[k * 4 + c] = from[k * 4 + c];
+    if (!know[k]) continue;
+    const d = clamp(focus[k] / near[k], 1, 5);
+    const lo = Math.min(4, Math.floor(d));
+    const t = d - lo;
+    for (let c = 0; c < 3; c++) image.data[k * 4 + c] = LEVELS[lo][k * 4 + c] * (1 - t) + LEVELS[lo + 1][k * 4 + c] * t;
+    const soft = clamp((d - 1.5) / 2, 0, 1);
+    image.data[k * 4 + 3] = 255 * (soft + (1 - soft) * clamp((far[k] - 0.4) * 2.5, 0, 1));
   }
   g.putImageData(image, 0, 0);
   shownStale = false;

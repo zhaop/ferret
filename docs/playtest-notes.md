@@ -588,3 +588,15 @@ sense of scale, so we don't have super crispy world everywhere just from the top
 hill". What bothered before was inconsistency (sharp edge to the view but blurry colors,
 colors without terrain shape) and the haze coloring. "It's almost like I'm asking to simulate
 a first person view from a third person visualization?"
+
+After 559ece8 (2026-12-08): the simplified crisp grades "just look a bit confusing": contour
+lines do not close up, while biome boundaries stay as crisp as ever. Some blur in the
+distance is fine as a way to say "lower resolution"; it was the haze, and the crisp edge
+around blurry colors, that bothered. Hill shading may make contour lines unnecessary.
+
+Background thinking from the lead: exploring every corner of the world is not the main goal.
+The aim is to communicate that "there is a world out there, you live inside of it and you do
+your things, and more of the world just reveals itself as you go around". "The world is a
+supporting character": interesting enough to do more interesting things inside of, not so
+interesting that the player wants to see all of it. It is fine if hiking for its own sake is
+boring; the point for now is launching and recovering rockets.
