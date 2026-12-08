@@ -733,6 +733,7 @@ function refreshShown() {
     }
     g.putImageData(layerImages[1], 0, 0, i0, j0, i1 - i0 + 1, j1 - j0 + 1);
   }
+  tiltLand();
   shownStale = false;
   dirty = [N, N, -1, -1];
   perf.shown = performance.now() - t0;
@@ -1214,8 +1215,86 @@ function resize() {
   map.style.width = `${W}px`;
   map.style.height = `${H}px`;
 }
-const sx = (x: number) => W / 2 + (x - view.cx) * view.s;
-const sy = (y: number) => H / 2 - (y - view.cy) * view.s;
+// The map is seen from the south at a slant: north is squeezed, and height lifts the land up the screen.
+const TILT = 0.75; // how much of a meter northward shows
+const LIFT = 1.0; // screen meters per meter of height
+const TROWS = 1024;
+const TOFF = 60;
+const tilted = document.createElement("canvas");
+tilted.width = N;
+tilted.height = TROWS;
+let tiltImage: ImageData | null = null;
+const comp = new Uint32Array(N * N);
+/** The height of the land at a point, smoothly between cells. */
+function heightAt(x: number, y: number) {
+  const u = clamp((x + WORLD / 2) / CELL - 0.5, 0, N - 1.001);
+  const v = clamp((WORLD / 2 - y) / CELL - 0.5, 0, N - 1.001);
+  const i = Math.floor(u);
+  const j = Math.floor(v);
+  const k = j * N + i;
+  return (elev[k] * (1 - u + i) + elev[k + 1] * (u - i)) * (1 - v + j) + (elev[k + N] * (1 - u + i) + elev[k + N + 1] * (u - i)) * (v - j);
+}
+/** Draws the known land as seen at a slant, nearer ground standing in front of farther ground. */
+function tiltLand() {
+  const g = tilted.getContext("2d")!;
+  tiltImage ??= g.createImageData(N, TROWS);
+  const out = new Uint32Array(tiltImage.data.buffer);
+  out.fill(0);
+  const L = layerImages[1].data;
+  const Hd = layerImages[0].data;
+  const c8 = new Uint8ClampedArray(comp.buffer);
+  for (let k = 0; k < N * N; k++) {
+    const p = k * 4;
+    const la = L[p + 3] / 255;
+    const ha = (Hd[p + 3] / 255) * (1 - la);
+    const a = la + ha;
+    if (a < 0.03) {
+      comp[k] = 0;
+      continue;
+    }
+    c8[p] = (L[p] * la + HIDDEN[0] * ha) / a;
+    c8[p + 1] = (L[p + 1] * la + HIDDEN[1] * ha) / a;
+    c8[p + 2] = (L[p + 2] * la + HIDDEN[2] * ha) / a;
+    c8[p + 3] = a * 255;
+  }
+  for (let i = 0; i < N; i++) {
+    let ybuf = TROWS;
+    let open = false;
+    for (let m = 2 * N - 1; m >= 0; m--) {
+      const color = comp[(m >> 1) * N + i];
+      if (!color) {
+        open = false;
+        continue;
+      }
+      const u = (m + 0.5) / 2 - 0.5;
+      const j0 = u < 0 ? 0 : u > N - 2 ? N - 2 : Math.floor(u);
+      const f = u - j0 < 0 ? 0 : u - j0 > 1 ? 1 : u - j0;
+      const e = elev[j0 * N + i] * (1 - f) + elev[(j0 + 1) * N + i] * f;
+      const r = Math.max(0, Math.round((m + 0.5) * TILT - (e * LIFT * 2) / CELL) + TOFF);
+      const to = open ? ybuf : Math.min(ybuf, r + 2);
+      for (let y = r; y < to; y++) out[y * N + i] = color;
+      if (r < ybuf) ybuf = r;
+      open = true;
+    }
+  }
+  g.putImageData(tiltImage, 0, 0);
+}
+let lastX = 0;
+let youHeight = 0;
+const sx = (x: number) => W / 2 + ((lastX = x) - view.cx) * view.s;
+/** The screen height of a point on the land; it takes its place east from the last call of `sx`. */
+const sy = (y: number) => H / 2 - ((y - view.cy) * TILT + (heightAt(lastX, y) - youHeight) * LIFT) * view.s;
+/** The place on the land under a point of the screen: the nearest known ground drawn there, or else level ground. */
+function landUnder(px: number, py: number) {
+  const x = view.cx + (px - W / 2) / view.s;
+  sx(x);
+  const span = H / view.s;
+  for (let y = view.cy - span; y < view.cy + span * 2; y += 8) {
+    if (Math.abs(x) < WORLD / 2 && Math.abs(y) < WORLD / 2 && comp[cellOf(x, y)] && sy(y) <= py) return [x, y];
+  }
+  for (let y = view.cy - span; y < view.cy + span * 2; y += 8) if (sy(y) <= py) return [x, y];
+  return [x, view.cy];
+}
 
 
 const focus = document.createElement("canvas");
@@ -1230,21 +1309,10 @@ function drawMap() {
   ctx.setLineDash([]);
   ctx.fillStyle = "#e9e1cc";
   ctx.fillRect(0, 0, W, H);
-  // Blank paper with a kilometer grid where nothing is known.
-  ctx.strokeStyle = "rgba(120, 105, 70, 0.18)";
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  for (let k = -8; k <= 8; k++) {
-    ctx.moveTo(sx(k * 1000), sy(-8000));
-    ctx.lineTo(sx(k * 1000), sy(8000));
-    ctx.moveTo(sx(-8000), sy(k * 1000));
-    ctx.lineTo(sx(8000), sy(k * 1000));
-  }
-  ctx.stroke();
   ctx.imageSmoothingEnabled = true;
-  const at = [sx(-WORLD / 2), sy(WORLD / 2), WORLD * view.s, WORLD * view.s] as const;
-  ctx.drawImage(hiddenLayer, ...at);
-  ctx.drawImage(layers[1], ...at);
+  youHeight = heightAt(state.you.x, state.you.y);
+  const youRow = ((WORLD / 2 - state.you.y) / (CELL / 2)) * TILT - (youHeight * LIFT * 2) / CELL + TOFF;
+  ctx.drawImage(tilted, sx(-WORLD / 2), H / 2 - ((youRow * CELL) / 2) * view.s, WORLD * view.s, ((TROWS * CELL) / 2) * view.s);
   // Your attention is on what is around you: beyond a kilometer the land pales toward the paper, keeping its detail.
   const pale = ctx.createRadialGradient(W / 2, H / 2, FADE_FROM * view.s, W / 2, H / 2, FADE_TO * view.s);
   pale.addColorStop(0, "rgba(233, 225, 204, 0)");
@@ -1252,7 +1320,7 @@ function drawMap() {
   ctx.fillStyle = pale;
   ctx.fillRect(0, 0, W, H);
 
-  ctx.setTransform(dpr * view.s, 0, 0, -dpr * view.s, dpr * sx(0), dpr * sy(0));
+  ctx.setTransform(dpr * view.s, 0, 0, -dpr * view.s * TILT, dpr * sx(0), dpr * sy(0));
   drawPlot(ctx);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   if (view.s < 0.12) {
@@ -2063,8 +2131,7 @@ map.addEventListener("pointerdown", (e) => {
   map.setPointerCapture(e.pointerId);
 });
 map.addEventListener("pointermove", (e) => {
-  const px = view.cx + (e.clientX - 340 - W / 2) / view.s;
-  const py = view.cy - (e.clientY - H / 2) / view.s;
+  const [px, py] = landUnder(e.clientX - 340, e.clientY);
   const inside = Math.abs(px) < WORLD / 2 && Math.abs(py) < WORLD / 2;
   const level = inside ? know[cellOf(px, py)] : 0;
   $("hint").textContent =
@@ -2079,8 +2146,7 @@ map.addEventListener("pointermove", (e) => {
 });
 map.addEventListener("pointerup", (e) => {
   if (drag && drag.moved <= 4) {
-    const x = view.cx + (e.clientX - 340 - W / 2) / view.s;
-    const y = view.cy - (e.clientY - H / 2) / view.s;
+    const [x, y] = landUnder(e.clientX - 340, e.clientY);
     const edge = WORLD / 2 - 50;
     state.you.to = [clamp(x, -edge, edge), clamp(y, -edge, edge)];
   }
@@ -2123,6 +2189,7 @@ function frame(now: number) {
     shownStale = true;
   },
   perf,
+  screenOf: (x: number, y: number) => [340 + sx(x), sy(y)],
   peak: (() => {
     let best = [0, 0, 0];
     for (let x = -2500; x <= 2500; x += 50) for (let y = -2500; y <= 2500; y += 50) if (elevAt(x, y) > best[2] && kindAt(x, y) !== FOREST) best = [x, y, elevAt(x, y)];
