@@ -284,6 +284,7 @@ const terrain = document.createElement("canvas"); // the true land
 const shown = document.createElement("canvas"); // the land you know, on blank paper
 for (const c of [terrain, shown]) c.width = c.height = N;
 let shownStale = true;
+let dirty = [0, 0, N - 1, N - 1]; // the part of the map picture that is out of date: columns and rows, first and last
 
 function makeNoise(seed: number) {
   const G = 64;
@@ -308,27 +309,39 @@ const LEVELS: Uint8ClampedArray[] = []; // the land's picture at each level of k
 const PAPER = [233, 225, 204];
 const TREES = 12; // meters of canopy over forest ground
 
-/** Blurs a grid of numbers: each cell becomes the average of those within `radius` cells, twice over. */
-function soften(grid: Float32Array, radius: number) {
+/**
+ * Blurs a grid of numbers: each cell becomes the average of those within `radius` cells.
+ * Only the cells in the box given are worked out; the rest of the result is not to be used.
+ */
+function soften(grid: Float32Array, radius: number, i0 = 0, j0 = 0, i1 = N - 1, j1 = N - 1) {
   if (!radius) return grid;
-  let from = grid;
   const w = 2 * radius + 1;
-  for (let pass = 0; pass < 4; pass++) {
-    const to = new Float32Array(N * N);
-    const step = pass % 2 === 0 ? 1 : N; // along rows, then down columns
-    const line = pass % 2 === 0 ? N : 1;
-    for (let l = 0; l < N; l++) {
-      const at = (i: number) => from[l * line + clamp(i, 0, N - 1) * step];
-      let sum = 0;
-      for (let o = -radius; o <= radius; o++) sum += at(o);
-      for (let i = 0; i < N; i++) {
-        to[l * line + i * step] = sum / w;
-        sum += at(i + radius + 1) - at(i - radius);
-      }
+  const mid = new Float32Array(N * N);
+  const out = new Float32Array(N * N);
+  const top = Math.max(0, j0 - radius);
+  const bottom = Math.min(N - 1, j1 + radius);
+  for (let j = top; j <= bottom; j++) {
+    const row = j * N;
+    let sum = 0;
+    for (let o = i0 - radius; o <= i0 + radius; o++) sum += grid[row + (o < 0 ? 0 : o >= N ? N - 1 : o)];
+    for (let i = i0; i <= i1; i++) {
+      mid[row + i] = sum / w;
+      const add = i + radius + 1;
+      const drop = i - radius;
+      sum += grid[row + (add >= N ? N - 1 : add)] - grid[row + (drop < 0 ? 0 : drop)];
     }
-    from = to;
   }
-  return from;
+  for (let i = i0; i <= i1; i++) {
+    let sum = 0;
+    for (let o = j0 - radius; o <= j0 + radius; o++) sum += mid[(o < 0 ? 0 : o >= N ? N - 1 : o) * N + i];
+    for (let j = j0; j <= j1; j++) {
+      out[j * N + i] = sum / w;
+      const add = j + radius + 1;
+      const drop = j - radius;
+      sum += mid[(add >= N ? N - 1 : add) * N + i] - mid[(drop < 0 ? 0 : drop) * N + i];
+    }
+  }
+  return out;
 }
 
 function makeLand() {
@@ -367,7 +380,7 @@ function makeLand() {
   // Land known less well is the same picture, out of focus.
   const channels = [0, 1, 2].map((c) => Float32Array.from({ length: N * N }, (_, k) => sharp[k * 4 + c]));
   [0, 7, 4, 2, 1, 0].forEach((radius, level) => {
-    const rgb = channels.map((ch) => soften(ch, radius));
+    const rgb = channels.map((ch) => soften(soften(ch, radius), radius));
     const out = new Uint8ClampedArray(N * N * 4);
     for (let k = 0; k < N * N; k++) for (let c = 0; c < 3; c++) out[k * 4 + c] = rgb[c][k];
     LEVELS[level] = out;
@@ -396,6 +409,7 @@ function makeLand() {
     }
   }
   shownStale = knowStale = true;
+  dirty = [0, 0, N - 1, N - 1];
 }
 const cellOf = (x: number, y: number) =>
   clamp(Math.floor((WORLD / 2 - y) / CELL), 0, N - 1) * N + clamp(Math.floor((x + WORLD / 2) / CELL), 0, N - 1);
@@ -423,7 +437,7 @@ function packKnow() {
  */
 function see(ox: number, oy: number, eye: number, camera: boolean, reach: number) {
   const RAYS = 1440;
-  let news = false;
+  let news = 0; // how far out anything new was seen
   for (let a = 0; a < RAYS; a++) {
     const dx = Math.sin((a / RAYS) * 2 * Math.PI);
     const dy = Math.cos((a / RAYS) * 2 * Math.PI);
@@ -446,19 +460,28 @@ function see(ox: number, oy: number, eye: number, camera: boolean, reach: number
         const level = d < 70 || q < 250 ? 5 : q < 600 ? 4 : q < 1300 ? 3 : q < 2800 ? 2 : q < 4500 || kinds[k] === WATER ? 1 : 0;
         if (level > know[k]) {
           know[k] = level;
-          news = true;
+          news = Math.max(news, d);
         }
         // Far off the rays spread apart; what lies between them is seen as well.
         if (d > 900 && level) {
           for (const side of [k - 1, k + 1, k - N, k + N]) {
-            if (side >= 0 && side < know.length && know[side] < level) know[side] = level;
+            if (side >= 0 && side < know.length && know[side] < level) {
+              know[side] = level;
+              news = Math.max(news, d);
+            }
           }
         }
       }
       if (d >= 70 && slope > top) top = slope;
     }
   }
-  if (news) shownStale = knowStale = true;
+  if (news) {
+    shownStale = knowStale = true;
+    const ci = (ox + WORLD / 2) / CELL;
+    const cj = (WORLD / 2 - oy) / CELL;
+    const r = news / CELL + 2;
+    dirty = [Math.min(dirty[0], Math.floor(ci - r)), Math.min(dirty[1], Math.floor(cj - r)), Math.max(dirty[2], Math.ceil(ci + r)), Math.max(dirty[3], Math.ceil(cj + r))];
+  }
 }
 /** Whether a straight line between two points clears the land and the trees. Heights are above the lakes. */
 function clear(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number) {
@@ -471,9 +494,12 @@ function clear(x0: number, y0: number, z0: number, x1: number, y1: number, z1: n
   return true;
 }
 /** Takes in the view from where you stand. Among trees, or in the dark, that is not far. */
+const perf = { see: 0, shown: 0 };
 function lookAround() {
   const { x, y } = state.you;
+  const t0 = performance.now();
   see(x, y, elevAt(x, y) + 1.7, false, dark() ? 300 : kindAt(x, y) === FOREST ? 160 : 6000);
+  perf.see = performance.now() - t0;
 }
 
 // Land from a film just developed goes onto the map picture by picture, once the report is closed.
@@ -513,26 +539,53 @@ function flushFilm() {
   unveiling = false;
 }
 
+const maskGrid = new Float32Array(N * N);
+const knowGrid = new Float32Array(N * N);
+let shownImage: ImageData | null = null;
 function refreshShown() {
+  const t0 = performance.now();
   const g = shown.getContext("2d")!;
-  const image = g.createImageData(N, N);
+  shownImage ??= g.createImageData(N, N);
+  const data = shownImage.data;
+  // Only the part of the picture that changed is redone, with a margin as wide as the widest blur.
+  const i0 = clamp(dirty[0] - 6, 0, N - 1);
+  const j0 = clamp(dirty[1] - 6, 0, N - 1);
+  const i1 = clamp(dirty[2] + 6, 0, N - 1);
+  const j1 = clamp(dirty[3] + 6, 0, N - 1);
+  for (let j = Math.max(0, j0 - 6); j <= Math.min(N - 1, j1 + 6); j++) {
+    for (let k = j * N + Math.max(0, i0 - 6), end = j * N + Math.min(N - 1, i1 + 6); k <= end; k++) {
+      knowGrid[k] = know[k];
+      maskGrid[k] = know[k] ? 1 : 0;
+    }
+  }
   // Focus changes smoothly from place to place, and the edge of land seen only from far off is
   // as soft as the land itself. The edge of land seen well stays sharp.
-  const mask = Float32Array.from(know, (v) => (v ? 1 : 0));
-  const near = soften(mask, 2);
-  const far = soften(mask, 5);
-  const focus = soften(Float32Array.from(know), 2);
-  for (let k = 0; k < know.length; k++) {
-    if (!know[k]) continue;
-    const d = clamp(focus[k] / near[k], 1, 5);
-    const lo = Math.min(4, Math.floor(d));
-    const t = d - lo;
-    for (let c = 0; c < 3; c++) image.data[k * 4 + c] = LEVELS[lo][k * 4 + c] * (1 - t) + LEVELS[lo + 1][k * 4 + c] * t;
-    const soft = clamp((d - 1.5) / 2, 0, 1);
-    image.data[k * 4 + 3] = 255 * (soft + (1 - soft) * clamp((far[k] - 0.4) * 2.5, 0, 1));
+  const near = soften(maskGrid, 2, i0, j0, i1, j1);
+  const far = soften(maskGrid, 5, i0, j0, i1, j1);
+  const focus = soften(knowGrid, 2, i0, j0, i1, j1);
+  for (let j = j0; j <= j1; j++) {
+    for (let k = j * N + i0, end = j * N + i1; k <= end; k++) {
+      const p = k * 4;
+      if (!know[k]) {
+        data[p + 3] = 0;
+        continue;
+      }
+      const d = Math.min(5, Math.max(1, focus[k] / near[k]));
+      const lo = d >= 4 ? 4 : d | 0;
+      const t = d - lo;
+      const a = LEVELS[lo];
+      const b = LEVELS[lo + 1];
+      data[p] = a[p] + (b[p] - a[p]) * t;
+      data[p + 1] = a[p + 1] + (b[p + 1] - a[p + 1]) * t;
+      data[p + 2] = a[p + 2] + (b[p + 2] - a[p + 2]) * t;
+      const soft = Math.min(1, Math.max(0, (d - 1.5) / 2));
+      data[p + 3] = 255 * (soft + (1 - soft) * Math.min(1, Math.max(0, (far[k] - 0.4) * 2.5)));
+    }
   }
-  g.putImageData(image, 0, 0);
+  g.putImageData(shownImage, 0, 0, i0, j0, i1 - i0 + 1, j1 - j0 + 1);
   shownStale = false;
+  dirty = [N, N, -1, -1];
+  perf.shown = performance.now() - t0;
 }
 
 /** The plot itself, drawn in meters with north up: the mown square, the track, the hut, the antenna, the pad. */
@@ -1039,6 +1092,23 @@ function drawMap() {
   ctx.setTransform(dpr * view.s, 0, 0, -dpr * view.s, dpr * sx(0), dpr * sy(0));
   drawPlot(ctx);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (view.s < 0.12) {
+    // From far off the plot is too small to see: mark home with a little house.
+    const hx = sx(0);
+    const hy = sy(0);
+    ctx.beginPath();
+    ctx.moveTo(hx - 6, hy + 5);
+    ctx.lineTo(hx - 6, hy - 1);
+    ctx.lineTo(hx, hy - 7);
+    ctx.lineTo(hx + 6, hy - 1);
+    ctx.lineTo(hx + 6, hy + 5);
+    ctx.closePath();
+    ctx.fillStyle = "#8a4b2f";
+    ctx.fill();
+    ctx.strokeStyle = "#fbf6ea";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
 
   ctx.font = "12px system-ui";
   ctx.textAlign = "left";
@@ -1894,6 +1964,7 @@ function frame(now: number) {
 
 // For driving the game from a script: the true places of things, which the player never gets.
 (window as unknown as { rocketDebug: () => unknown }).rocketDebug = () => ({
+  perf,
   peak: (() => {
     let best = [0, 0, 0];
     for (let x = -2500; x <= 2500; x += 50) for (let y = -2500; y <= 2500; y += 50) if (elevAt(x, y) > best[2] && kindAt(x, y) !== FOREST) best = [x, y, elevAt(x, y)];
