@@ -582,3 +582,9 @@ territory itself". Wants a feeling for the general terrain from farther away, no
 and to see where a lake ends from its shore. Enjoys going up hills ("whenever I actually do
 figure out that it was meant to be a hill"), hiking over a ridge, discovering a lake and
 seeing its shores.
+
+After 7327e0b (2026-12-08): clarifies that less detail in the distance is wanted, "to give a
+sense of scale, so we don't have super crispy world everywhere just from the top of one
+hill". What bothered before was inconsistency (sharp edge to the view but blurry colors,
+colors without terrain shape) and the haze coloring. "It's almost like I'm asking to simulate
+a first person view from a third person visualization?"

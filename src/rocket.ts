@@ -301,7 +301,7 @@ function makeNoise(seed: number) {
   };
 }
 const elev = new Float32Array(N * N); // meters above the lakes
-// How well you know each cell of the land: 0 not at all, 1 a far glimpse, 2 roughly, 3 well.
+// How well you know each cell of the land, from 0 not at all and 1 a far glimpse up to 5 well.
 const know = new Uint8Array(N * N);
 let knowStale = true; // the saved copy of `know` is out of date
 const LEVELS: Uint8ClampedArray[] = []; // the land's picture at each level of knowing
@@ -352,7 +352,7 @@ function makeLand() {
   // The land as a map: lit from the northwest, a little paler with height, a line at every 50 m.
   // Land known less well is drawn the same way from a simpler idea of it: broader shapes, no texture.
   const BASE = [[58, 110, 140], [140, 168, 96], [62, 104, 62], [150, 144, 128]];
-  const picture = (radius: number, texture: number) => {
+  const picture = (radius: number, texture: number, gap: number) => {
     const speck = mulberry(state.seed + 5);
     const out = new Uint8ClampedArray(N * N * 4);
     let ks = kinds as ArrayLike<number>;
@@ -371,19 +371,21 @@ function makeLand() {
         const north = el[Math.max(0, j - 1) * N + i];
         const lit = el[k] * 2 - el[j * N + Math.max(0, i - 2)] - el[Math.max(0, j - 2) * N + i];
         let shade = kind === WATER ? 0 : clamp(lit * 2.4, -60, 60) + el[k] / 14 + (speck() - 0.5) * texture * (kind === FOREST ? 26 : 10);
-        if (kind !== WATER && (Math.floor(el[k] / 50) !== Math.floor(west / 50) || Math.floor(el[k] / 50) !== Math.floor(north / 50))) shade -= 30;
+        if (kind !== WATER && (Math.floor(el[k] / gap) !== Math.floor(west / gap) || Math.floor(el[k] / gap) !== Math.floor(north / gap))) shade -= 30;
         for (let c = 0; c < 3; c++) out[k * 4 + c] = clamp(BASE[kind][c] + shade, 0, 255);
         out[k * 4 + 3] = 255;
       }
     }
     return out;
   };
-  LEVELS[3] = picture(0, 1);
-  LEVELS[2] = picture(1, 0.4);
-  LEVELS[1] = picture(3, 0);
+  LEVELS[5] = picture(0, 1, 50);
+  LEVELS[4] = picture(1, 0.5, 50);
+  LEVELS[3] = picture(2, 0.2, 50);
+  LEVELS[2] = picture(4, 0, 50);
+  LEVELS[1] = picture(8, 0, 100);
   const g = terrain.getContext("2d")!;
   const image = g.createImageData(N, N);
-  image.data.set(LEVELS[3]);
+  image.data.set(LEVELS[5]);
   g.putImageData(image, 0, 0);
 
   know.fill(0);
@@ -399,7 +401,7 @@ function makeLand() {
     for (const [x, y, r] of [...state.reveals, [0, 0, 250]]) {
       for (let j = Math.max(0, Math.floor((WORLD / 2 - y - r) / CELL)); j <= Math.min(N - 1, (WORLD / 2 - y + r) / CELL); j++) {
         for (let i = Math.max(0, Math.floor((x - r + WORLD / 2) / CELL)); i <= Math.min(N - 1, (x + r + WORLD / 2) / CELL); i++) {
-          if (Math.hypot(-WORLD / 2 + (i + 0.5) * CELL - x, WORLD / 2 - (j + 0.5) * CELL - y) < r) know[j * N + i] = 3;
+          if (Math.hypot(-WORLD / 2 + (i + 0.5) * CELL - x, WORLD / 2 - (j + 0.5) * CELL - y) < r) know[j * N + i] = 5;
         }
       }
     }
@@ -452,7 +454,7 @@ function see(ox: number, oy: number, eye: number, camera: boolean, reach: number
       step = d < 400 ? 12 : 20;
       if (slope >= top - 0.002 || d < 70) {
         const q = camera ? Math.hypot(d, eye - surface) * 0.5 : d / clamp(0.35 + facing * 5, 0.35, 2);
-        const level = d < 70 ? 3 : q < 280 ? 3 : q < 1500 ? 2 : q < 4500 || kinds[k] === WATER ? 1 : 0;
+        const level = d < 70 || q < 250 ? 5 : q < 600 ? 4 : q < 1300 ? 3 : q < 2800 ? 2 : q < 4500 || kinds[k] === WATER ? 1 : 0;
         if (level > know[k]) {
           know[k] = level;
           news = true;
@@ -1833,7 +1835,7 @@ map.addEventListener("pointermove", (e) => {
   const py = view.cy - (e.clientY - H / 2) / view.s;
   const level = Math.abs(px) < WORLD / 2 && Math.abs(py) < WORLD / 2 ? know[cellOf(px, py)] : 0;
   $("hint").textContent =
-    (level >= 2 ? `${KIND_NAMES[kindAt(px, py)]}, about ${Math.round(elevAt(px, py) / 10) * 10} m above the lakes${level === 2 ? ", known roughly" : ""}`
+    (level >= 2 ? `${KIND_NAMES[kindAt(px, py)]}, about ${Math.round(elevAt(px, py) / 10) * 10} m above the lakes${level < 4 ? ", known roughly" : ""}`
     : level === 1 ? "seen only from far off" : "unknown land") + ". Click to walk there. Drag to move the map, scroll to zoom.";
   if (!drag) return;
   const dx = e.clientX - drag.x;
