@@ -691,3 +691,8 @@ Discussion on the climb to space (2026-12-09):
 - Money: maximum profit must not drive the loop, but money is still real: things cost money, jobs and contracts can pay alongside easy early income like club dues. Time pressure can come later (job dates, launch windows, missions depending on each other). Start innocent and chill; pressures are there all along and grow in importance. Unsure what "pressure" in a game loop really means or how build time would apply it; asked for other sources (Factorio enemies, RimWorld raids, story deadlines).
 - Launch site: a space rocket cannot leave from a hilltop in a forest. Going to other places is interesting; or start in a desert by the sea with minimal terrain, water for splashdowns, nobody to hurt, room to expand the base ("a Boca Chica situation").
 - Beyond walking range, would like to drive; beyond driving range, would like more say in where the rocket goes or lands, or stop finding it and focus on the next step, as will be the case once things stay in orbit.
+
+The lead loved the middle way for the launch site: keep the current land, but put the plot on a
+flat coastal strip with the sea on one side and the hills behind. They don't mind a rocket
+sometimes coming down in the hills. They chose to try the coast and the weather balloon (the
+first planning tool) together.
