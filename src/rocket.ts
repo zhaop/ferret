@@ -27,7 +27,7 @@ const MOTORS = [
   { name: "Medium", thrust: 85, burn: 2.4, mass: 0.25, cost: 35, needs: 100 },
   { name: "Large", thrust: 260, burn: 3.2, mass: 0.8, cost: 95, needs: 300 },
   { name: "Extra large", thrust: 130, burn: 13, mass: 1.4, cost: 220, needs: 1000 },
-]; // thrust in newtons, burn in seconds, mass in kilograms; needs: the height in meters you must have measured to be let fly it
+]; // thrust in newtons, burn in seconds, mass in kilograms; needs: the height in meters you must have measured before the club sells it to you
 // The marks to reach: a height counts once an altimeter that measured it is back at the workshop.
 const MARKS = [100, 300, 1000, 3000];
 const MAIN_AT = 250; // meters above the ground at which a two-stage parachute opens its main
@@ -271,7 +271,7 @@ const COMPASS = ["north", "northeast", "east", "southeast", "south", "southwest"
 const compass = (az: number) => COMPASS[Math.round((((az % 360) + 360) % 360) / 45) % 8];
 const bearing = (x: number, y: number) => ((Math.atan2(x, y) / DEG) + 360) % 360;
 const bearingText = (az: number) => `${Math.round(az)}° (${compass(az)})`;
-const meters = (m: number) => (m >= 1000 ? `${(m / 1000).toFixed(m >= 10000 ? 0 : 1)} km` : `${Math.round(m)} m`);
+const meters = (m: number) => (m >= 10000 ? `${Math.floor(m / 1000)} km` : m >= 1000 ? `${(Math.floor(m / 100) / 10).toFixed(1)} km` : `${Math.round(m)} m`);
 
 // ---------- The land ----------
 
@@ -580,10 +580,10 @@ function packKnow() {
  * it is, the less well it is known. Eyes look out across the land, so flat ground far away
  * tells little and ground looked down on from a height tells more. A camera looks down.
  */
-function see(ox: number, oy: number, eye: number, camera: boolean, reach: number) {
+function see(ox: number, oy: number, eye: number, camera: boolean, reach: number, from = 0, to = 1440) {
   const RAYS = 1440;
   let news = 0; // how far out anything new was seen
-  for (let a = 0; a < RAYS; a++) {
+  for (let a = from; a < to; a++) {
     const dx = Math.sin((a / RAYS) * 2 * Math.PI);
     const dy = Math.cos((a / RAYS) * 2 * Math.PI);
     let top = -Infinity;
@@ -651,11 +651,21 @@ function clear(x0: number, y0: number, z0: number, x1: number, y1: number, z1: n
   return true;
 }
 /** Takes in the view from where you stand. Among trees, or in the dark, that is not far. */
-const perf = { see: 0, shown: 0 };
+const perf = { see: 0, shown: 0, relief: 0, land: 0, worst: { see: 0, shown: 0, relief: 0, land: 0 } };
+// Taking in the view is spread over a few frames, so that walking does not stutter.
+let looking: { x: number; y: number; eye: number; reach: number; next: number } | null = null;
 function lookAround() {
   const { x, y } = state.you;
+  looking = { x, y, eye: elevAt(x, y) + 1.7, reach: dark() ? 300 : kindAt(x, y) === FOREST ? 160 : 6000, next: 0 };
+}
+function keepLooking() {
+  if (!looking) return;
   const t0 = performance.now();
-  see(x, y, elevAt(x, y) + 1.7, false, dark() ? 300 : kindAt(x, y) === FOREST ? 160 : 6000);
+  const { x, y, eye, reach, next } = looking;
+  const to = Math.min(1440, next + 360);
+  see(x, y, eye, false, reach, next, to);
+  looking.next = to;
+  if (to >= 1440) looking = null;
   perf.see = performance.now() - t0;
 }
 
@@ -896,7 +906,10 @@ function tick(dt: number, walk: boolean) {
   const you = state.you;
   if (walk && you.to) {
     const d = Math.hypot(you.to[0] - you.x, you.to[1] - you.y);
-    const step = (WALK / 60) * dt;
+    const ahead = Math.min(d, 25);
+    const grade = d > 1 ? (elevAt(you.x + ((you.to[0] - you.x) / d) * ahead, you.y + ((you.to[1] - you.y) / d) * ahead) - elevAt(you.x, you.y)) / Math.max(ahead, 12) : 0;
+    const pace = (kindAt(you.x, you.y) === FOREST ? 0.75 : 1) / (1 + Math.max(0, grade) * 6 + Math.max(0, -grade) * 1.5);
+    const step = (WALK / 60) * dt * pace;
     if (d <= step) {
       you.x = you.to[0];
       you.y = you.to[1];
@@ -927,7 +940,7 @@ function look() {
       r.known = true;
       r.clues = [];
       r.homing = null;
-      you.to = null;
+      flashes.push([r.x, r.y, 160, performance.now()]);
       say(`You spot ${r.name}, ${r.inTree ? "hanging in a tree" : kind === WATER ? "lying in the shallows" : `lying in ${KIND_NAMES[kind]}`}, ${meters(d)} to the ${compass(bearing(r.x - you.x, r.y - you.y))}.`);
     } else if (live && d < 900 && (!r.homing || Math.hypot(you.x - r.homing[0], you.y - r.homing[1]) > 80)) {
       if (!r.homing) say(`You can hear ${r.name}'s beacon.`);
@@ -1465,9 +1478,12 @@ function drawMap() {
   view.cx = state.you.x;
   view.cy = state.you.y;
   const mine = elevAt(state.you.x, state.you.y);
-  if (shownStale || !(Math.abs(mine - reliefAt) < 3)) {
+  keepLooking();
+  if ((shownStale && !looking) || !(Math.abs(mine - reliefAt) < 3)) {
     if (shownStale) refreshShown();
+    const r0 = performance.now();
     drawRelief(mine);
+    perf.relief = performance.now() - r0;
     landWanted = true;
   }
   // The land is drawn again when it has to be: at once if the screen would show past its edge, otherwise a few times a second.
@@ -1499,6 +1515,8 @@ function drawMap() {
     Object.assign(landView, view);
     landStale = landWanted = false;
     landDrawn = performance.now();
+    perf.land = landDrawn - now;
+    for (const k of ["see", "shown", "relief", "land"] as const) perf.worst[k] = Math.max(perf.worst[k], perf[k]);
     // Where drawing is slow, it is done less often.
     landEvery = clamp((landDrawn - now) * 4, 160, 500);
     land.style.transform = "none";
@@ -2025,7 +2043,7 @@ function workbenchHTML() {
   const cost = draftCost(d);
   return `
     <h3>Workbench</h3>
-    <div class="row"><span>Start from</span><div>
+    <div class="row"><span>Start from</span><div class="many">
       ${choice("base", "new", "A new kit", d.base === null, `$${KIT_COST}`)}
       ${fit.map((r) => choice("base", r.id, r.name, d.base === r.id, "refit")).join("")}
     </div></div>
@@ -2071,7 +2089,7 @@ function panelHTML(): string {
   const next = MARKS.find((mark) => state.best < mark);
   const prize = MOTORS.find((m) => m.needs === next);
   let html = `<p class="mark">${next
-    ? `<b>Next mark: ${meters(next)}.</b> Fly an altimeter that high and bring it home${prize ? ` to be let fly ${prize.name.toLowerCase()} motors` : ""}.`
+    ? `<b>Next mark: ${meters(next)}.</b> Fly an altimeter that high and bring it home${prize ? `, and the club will sell you ${prize.name.toLowerCase()} motors` : ""}.`
     : `<b>Every mark reached.</b>`} ${state.best ? `Best measured so far: ${meters(state.best)}.` : "Nothing measured yet."}</p>
     <div class="row"><span>Walk to</span><div>
       ${act("walk", "hut", "The workshop", atHut() ? "disabled" : "")}${act("walk", "pad", "The pad", atPad() ? "disabled" : "")}
@@ -2213,7 +2231,7 @@ function render() {
   if (up) {
     const f = up.fl!;
     drawSky(f);
-    setHTML($("flight-text"), `<div class="row"><span>${up.name}, ${Math.floor(f.t)} s</span><div>${[1, 4, 16].map((x) => choice("warp", x, `${x}x`, state.warp === x)).join("")}</div></div>
+    setHTML($("flight-text"), `<div class="row"><span class="clock">${up.name}<br>${Math.floor(f.t)} s</span><div>${[1, 4, 16, 64].map((x) => choice("warp", x, `${x}x`, state.warp === x)).join("")}</div></div>
       <p class="dim">The sky from where you stand, north at the top, straight up in the middle.${f.beacon !== null ? ` The antenna hears the beacon toward ${bearingText(Math.round(f.beacon / 5) * 5)}.` : ""}</p>
       <ul>${f.said.map((line) => `<li>${line}</li>`).join("")}</ul>`);
   } else setHTML($("flight-text"), "");

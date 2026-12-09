@@ -306,3 +306,12 @@ canvas.diagram {
   border: 1px solid #cfc5ab;
   border-radius: 4px;
 }
+
+.row > div.many {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.row .clock {
+  font-variant-numeric: tabular-nums;
+}

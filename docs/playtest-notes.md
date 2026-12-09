@@ -661,3 +661,15 @@ After 49fcabf (played), stepping back:
 After c77d540, design discussion:
 - Scale is a worry: "we have a cool world at walkable scale", and large rockets will soon stop being walkably recoverable. Looked at how real teams handle it (limit drift, track, drive, stop recovering and receive data instead, guided return); "it doesn't seem as hopeless as one would think".
 - Chose to try the reach loop: altitude marks proven by a recovered altimeter, each earning the next motor size. First step built: marks at 100 m, 300 m, 1 km and 3 km, an extra-large motor, a two-stage parachute, heavier nose weight.
+
+After a955678 (played about 30 minutes):
+- The goal was a real motivator: "very simple (min altitude, altimetry only) and i just had to figure out the rest". Each target motivated different designs and more learning about stability. After the marks ran out at 3 km, set own goals (what the camera sees from the big rocket, an altitude record), hoping "to be surprised by a result i couldn't exactly predict yet"; after doing that once or twice, felt done.
+- Every mark was overshot by far (100 m to 250 m, 300 m to 961 m); expected them to be harder. Switching to small fins to save money and getting 1.1 km felt great ("my evil plan to minimize cost worked out").
+- Stability was interesting to learn from flights and the string test. One crash stayed unexplained; may have skimmed a warning.
+- Recovery never felt harder as rockets went higher, partly from launching only in light wind (prior knowledge), partly because the red dashed line is very reliable. Never lost a rocket, even without a beacon. Suggests winds aloft could differ from the surface.
+- A cracked body "hurt me personally, like seeing your creation in pieces"; often left cracked rockets on the shelf instead of refitting. Wanted to move the altimeter from a cracked rocket into a new one and keep the cracked one.
+- Money is sleep: matters only as friction (taking rockets off the pad, walking to the shed to sleep).
+- Waiting out the wind until evening, calling it off, launching at 8 the next morning, hiking across the river valley and finding the rocket intact: "elation". The film revealing new land is "awesome", but can't zoom out far enough to see it.
+- Too many options on the very first rocket (two-stage, camera, beacon, nose weight that doubles the mass). Odd to build a rocket at the workshop but add the motor at the pad. Motors only have names, which forces trial and error; wants "some number" to extrapolate from.
+- Sky view at launch is confusing: is it looking up, which way is the head turned, shouldn't one axis be flipped? Asked what other launch views could make sense.
+- Stopping when something is spotted is confusing. Refit then "Build it" flow is confusing. Walking through forest and uphill should take some effort.
