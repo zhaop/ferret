@@ -161,6 +161,7 @@ type State = {
   pins: { x: number; y: number; color: string; name: string }[];
   wall: Still[];
   wire?: number; // meters of launch wire you own
+  coast?: boolean; // the world has its sea
   pad?: number[] | null; // where the launch pad stands; null while you carry it; [0, 0] if never moved
   flights: Past[];
   firsts: string[];
@@ -200,6 +201,7 @@ function freshState(): State {
     notes: [],
     best: 0,
     draft: freshDraft(),
+    coast: true,
   };
 }
 /** Carries a game from the first version of this prototype into the world version. */
@@ -231,6 +233,24 @@ try {
   else if (old && !fresh) state = migrate(JSON.parse(old));
 } catch {
   // A broken save starts a new game.
+}
+if (!state.coast) {
+  // The plot has moved to the coast: the land is new, and what lay out on it was brought home.
+  state.coast = true;
+  state.know = undefined;
+  state.reveals = [];
+  state.pins = [];
+  state.flags = [];
+  state.masts = state.masts.slice(0, 1);
+  state.pad = [0, 0];
+  state.you = { ...state.you, x: -24, y: 0, to: null };
+  for (const r of state.rockets) {
+    if (r.where === "ground" || r.where === "air" || r.where === "carried") {
+      r.where = "shelf";
+      r.clues = [];
+      r.homing = null;
+    }
+  }
 }
 const save = () => {
   if (knowStale) {
@@ -341,7 +361,9 @@ function makeNoise(seed: number) {
     return (at(i, j) * (1 - sx) + at(i + 1, j) * sx) * (1 - sy) + (at(i, j + 1) * (1 - sx) + at(i + 1, j + 1) * sx) * sy;
   };
 }
-const elev = new Float32Array(N * N); // meters above the lakes
+const elev = new Float32Array(N * N); // meters above the sea
+const sea = new Uint8Array(N * N); // open sea, too deep to wade
+const COAST = 1000; // meters from the plot to the shore, give or take its bays
 // How well you know each cell of the land, from 0 not at all and 1 a far glimpse up to 5 well.
 const know = new Uint8Array(N * N);
 // Ground you have looked toward and not seen, because something stood in the way of land you did see beyond it.
@@ -396,8 +418,8 @@ function makeLand() {
   const fbm = (n: (x: number, y: number) => number, x: number, y: number) =>
     (n(x, y) * 8 + n(x * 2 + 17, y * 2 + 31) * 4 + n(x * 4 + 5, y * 4 + 3) * 1.2 + n(x * 8 + 9, y * 8 + 1) * 0.3) / 13.5;
 
-  // The land is shaped by water. One river runs the length of it, past the plot and down to a
-  // lake; streams join it from both sides, and smaller ones join those. The ground rises away
+  // The land is shaped by water. One river runs the length of it, past the plot and out to the
+  // sea; streams join it from both sides, and smaller ones join those. The ground rises away
   // from each of them, so that ridges stand wherever two valleys meet.
   // Each reach: from x, y to x, y, the water's height at each end, then how the valley side rises:
   // the width of the flat floor, how high the side goes, and over what distance.
@@ -410,7 +432,7 @@ function makeLand() {
   const p2 = rnd() * 7;
   const mainAt = (t: number) => {
     const off = 700 + (Math.sin(t / 1700 + p1) * 750 + Math.sin(t / 800 + p2) * 300) * clamp((Math.abs(t) - 500) / 2500, 0, 1);
-    return [ux * t - uy * off, uy * t + ux * off, (t + 3500) * 0.011];
+    return [ux * t - uy * off, uy * t + ux * off, Math.max(0, (t + COAST) * 0.011)];
   };
   const stream = (x: number, y: number, base: number, length: number, h: number, grade: number, depth: number) => {
     let wander = 0;
@@ -429,8 +451,8 @@ function makeLand() {
     }
   };
   let side = rnd() < 0.5 ? 1 : -1;
-  let next = -2600 + rnd() * 800;
-  for (let t = -3500; t < 8600; t += 300) {
+  let next = -COAST + 500 + rnd() * 800;
+  for (let t = -COAST - 1500; t < 8600; t += 300) {
     const [ax, ay, ha] = mainAt(t);
     const [bx, by, hb] = mainAt(t + 300);
     reaches.push([ax, ay, bx, by, ha, hb, 140, 700, 4500]);
@@ -441,14 +463,11 @@ function makeLand() {
       stream(bx, by, Math.atan2(by - ay, bx - ax) + side * (1 + rnd() * 0.4), 3500 + rnd() * 3500, hb, 0.025, 1);
     }
   }
-  const [mx, my] = mainAt(-3500);
-  const lakeX = mx - ux * 1500;
-  const lakeY = my - uy * 1500;
   const shore = (x: number, y: number) => {
-    // Below zero in the lake, which lies along the valley and has bays and points.
-    const along = (x - lakeX) * ux + (y - lakeY) * uy;
-    const across = -(x - lakeX) * uy + (y - lakeY) * ux;
-    return Math.hypot(along / 1.35, across / 0.85) - 1700 * (0.1 + 1.8 * fbm(rough, x / 1300 + 11, y / 1300 + 11));
+    // Meters inland from the shore, below zero out at sea. The coast runs across the river's way, with gentle bays.
+    const along = x * ux + y * uy;
+    const across = -x * uy + y * ux;
+    return along + COAST + (fbm(rough, across / 2600 + 11, 3.7) - 0.5) * 900 + (fbm(rough, across / 700 + 5, 8.1) - 0.5) * 160;
   };
   // Heights are worked out on a coarser grid, then filled in.
   const M = N / 4;
@@ -457,7 +476,10 @@ function makeLand() {
     for (let i = 0; i < M; i++) {
       const x = -WORLD / 2 + (i + 0.5) * CELL * 4;
       const y = WORLD / 2 - (j + 0.5) * CELL * 4;
-      let low = 600 * (1 - Math.exp(-Math.max(0, shore(x, y)) / 4000));
+      // A flat strip along the sea, and the hills rising behind it.
+      const d = Math.max(0, shore(x, y));
+      const foot = d - 1300 - 2000 * fbm(wood, x / 3000 + 3, y / 3000 + 3); // where the hills begin, nearer in some places than others
+      let low = 3 + 22 * (1 - Math.exp(-d / 1500)) + 620 * (1 - Math.exp(-Math.max(0, foot) / 3500)) * clamp(foot / 1500, 0, 1);
       for (const [ax, ay, bx, by, ha, hb, floor, rise, run] of reaches) {
         if (ha >= low) continue;
         const t = clamp(((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / 90000, 0, 1);
@@ -489,7 +511,9 @@ function makeLand() {
       const k = j * N + i;
       // A little unevenness, least on the valley floors.
       const bumps = (fbm(rough, x / 1500 + 40, y / 1500 + 40) - 0.5) * 110 * clamp(rounded[k] / 120, 0, 1);
-      elev[k] = shore(x, y) < 0 ? 0 : Math.max(1, rounded[k] + bumps);
+      const d = shore(x, y);
+      elev[k] = d < 0 ? 0 : Math.max(1, rounded[k] + bumps);
+      sea[k] = d < -60 ? 1 : 0;
     }
   }
   for (let j = 0; j < N; j++) {
@@ -498,7 +522,8 @@ function makeLand() {
       const y = WORLD / 2 - (j + 0.5) * CELL;
       const k = j * N + i;
       const steep = Math.hypot(elev[j * N + Math.min(N - 1, i + 1)] - elev[j * N + Math.max(0, i - 1)], elev[Math.min(N - 1, j + 1) * N + i] - elev[Math.max(0, j - 1) * N + i]) / (2 * CELL);
-      const trees = fbm(wood, x / 1500 + 7, y / 1500 + 7) + clamp((steep - 0.1) * 3, -0.25, 0.2);
+      // Few trees grow in the salt wind near the shore.
+      const trees = fbm(wood, x / 1500 + 7, y / 1500 + 7) + clamp((steep - 0.1) * 3, -0.25, 0.2) - 0.3 * clamp(1 - shore(x, y) / 2200, 0, 1);
       // Meadow on the flat valley floors, woods on the slopes, bare rock on the heights.
       kinds[k] =
         elev[k] === 0 ? WATER
@@ -610,7 +635,7 @@ function packKnow() {
 }
 
 /**
- * Adds to the map what can be seen from a point `eye` meters above the lakes, out to `reach`.
+ * Adds to the map what can be seen from a point `eye` meters above the sea, out to `reach`.
  * Land is seen if nothing nearer along the way stands higher against the eye. The farther off
  * it is, the less well it is known. Eyes look out across the land, so flat ground far away
  * tells little and ground looked down on from a height tells more. A camera looks down.
@@ -675,7 +700,7 @@ function see(ox: number, oy: number, eye: number, camera: boolean, reach: number
     dirty = [Math.min(dirty[0], Math.floor(ci - r)), Math.min(dirty[1], Math.floor(cj - r)), Math.max(dirty[2], Math.ceil(ci + r)), Math.max(dirty[3], Math.ceil(cj + r))];
   }
 }
-/** Whether a straight line between two points clears the land and the trees. Heights are above the lakes. */
+/** Whether a straight line between two points clears the land and the trees. Heights are above the sea. */
 function clear(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number) {
   const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 25);
   for (let i = 1; i < n; i++) {
@@ -705,7 +730,7 @@ function keepLooking() {
 }
 
 // Land from a film just developed goes onto the map picture by picture, once the report is closed.
-let fresh: number[][] = []; // [x, y, height above the lakes, reach] for each picture
+let fresh: number[][] = []; // [x, y, height above the sea, reach] for each picture
 let unveiling = false;
 let unveilAt = 0;
 const flashes: number[][] = []; // [x, y, radius, time]
@@ -957,6 +982,12 @@ function tick(dt: number, walk: boolean) {
     const grade = d > 1 ? (elevAt(you.x + ((you.to[0] - you.x) / d) * ahead, you.y + ((you.to[1] - you.y) / d) * ahead) - elevAt(you.x, you.y)) / Math.max(ahead, 12) : 0;
     const pace = (kindAt(you.x, you.y) === FOREST ? 0.75 : kindAt(you.x, you.y) === WATER ? 0.35 : 1) / (1 + Math.max(0, grade) * 6 + Math.max(0, -grade) * 1.5);
     const step = (WALK / 60) * dt * pace;
+    if (d > 1 && sea[cellOf(you.x + ((you.to[0] - you.x) / d) * 8, you.y + ((you.to[1] - you.y) / d) * 8)]) {
+      you.to = null;
+      say("The water gets deep here.");
+      lookAround();
+      return;
+    }
     if (d <= step) {
       you.x = you.to[0];
       you.y = you.to[1];
@@ -1231,6 +1262,17 @@ function stepFlight(r: Rocket, f: Fl, dt: number) {
   if (f.p[2] <= ground && f.t > 0.3 && (f.v[2] <= 0 || f.p[2] < ground - 15)) {
     f.p[2] = ground;
     f.land = { x: f.p[0], y: f.p[1], speed: len(f.v), kind: kindAt(f.p[0], f.p[1]) };
+    if (sea[cellOf(f.p[0], f.p[1])]) {
+      // Out at sea it is gone: the waves take it under.
+      f.parts = null;
+      r.fl = null;
+      file(r, f, false);
+      state.rockets = state.rockets.filter((q) => q !== r);
+      r.where = "ground";
+      if (f.visible) f.said.push("It came down in the sea.");
+      say(`${r.name} came down in the sea, ${meters(Math.hypot(...fromLaunch(f, f.p[0], f.p[1])))} out, and sank.`);
+      return;
+    }
     assess(r, f);
     r.parts = f.parts!;
     r.where = "ground";
@@ -2584,7 +2626,7 @@ map.addEventListener("pointermove", (e) => {
   const inside = Math.abs(px) < WORLD / 2 && Math.abs(py) < WORLD / 2;
   const level = inside ? know[cellOf(px, py)] : 0;
   $("hint").textContent =
-    (level >= 2 ? `${KIND_NAMES[kindAt(px, py)]}, about ${Math.round(elevAt(px, py) / 10) * 10} m above the lake${level < 4 ? ", known roughly" : ""}`
+    (level >= 2 ? `${KIND_NAMES[kindAt(px, py)]}, about ${Math.round(elevAt(px, py) / 10) * 10} m above the sea${level < 4 ? ", known roughly" : ""}`
     : level === 1 ? "seen only from far off" : inside && hid[cellOf(px, py)] ? "out of sight from where you have stood" : "unknown land") + ". Click to walk there. Scroll to zoom.";
   if (!drag) return;
   const dx = e.clientX - drag.x;
