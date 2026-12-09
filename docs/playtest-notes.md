@@ -673,3 +673,7 @@ After a955678 (played about 30 minutes):
 - Too many options on the very first rocket (two-stage, camera, beacon, nose weight that doubles the mass). Odd to build a rocket at the workshop but add the motor at the pad. Motors only have names, which forces trial and error; wants "some number" to extrapolate from.
 - Sky view at launch is confusing: is it looking up, which way is the head turned, shouldn't one axis be flipped? Asked what other launch views could make sense.
 - Stopping when something is spotted is confusing. Refit then "Build it" flow is confusing. Walking through forest and uphill should take some effort.
+- Correction on the sky view: it showed north up and east right, like the map, which is not what you see lying on your back with your head to the north (west would be on your right). Agreed to try a side view toward the rocket during flight, with the map for searching.
+- The money point is not "attachment beats money" but that attachment to rockets is stronger than the current money, which is not really scarce.
+- Wants the loop to aim at space, not 3 km: "we want to go to space today (ok not literally today; and maybe not to orbit yet)", because it will break or add to a big part of the experience and raise many new design questions. Water should slow walking too.
+- The UI gives off "text adventure vibes" with growing lists of text (shelf, lately, flights, logbook); feels like a different genre than intended, though hard to describe what is wanted. Not to change yet.

@@ -1755,84 +1755,130 @@ function drawMap() {
 // ---------- Drawing: the sky from the pad ----------
 
 const sky = $<HTMLCanvasElement>("sky");
+// The launch as you see it: you face the rocket, the land's skyline along the bottom, and you turn
+// and look up to follow it.
+const SKY_W = 300;
+const SKY_H = 200;
+const view3 = { yaw: NaN, pitch: 0 };
+let skyline: { x: number; y: number; rise: Float32Array } | null = null;
+/** How high the land and the trees stand against the sky from where you are, in degrees, for each degree of bearing. */
+function skylineFrom(x: number, y: number) {
+  const eye = elevAt(x, y) + 1.7;
+  const rise = new Float32Array(360);
+  for (let a = 0; a < 360; a++) {
+    const dx = Math.sin(a * DEG);
+    const dy = Math.cos(a * DEG);
+    let top = -2;
+    for (let d = 20; d < 6000; d += d < 300 ? 10 : 30) {
+      const k = cellOf(x + dx * d, y + dy * d);
+      const h = elev[k] + (kinds[k] === FOREST ? TREES : 0) - eye;
+      top = Math.max(top, Math.atan2(h, d) / DEG);
+    }
+    rise[a] = top;
+  }
+  return { x, y, rise };
+}
 function drawSky(f: Fl) {
   const g = sky.getContext("2d")!;
-  const R = 132;
-  const c = 150;
-  g.clearRect(0, 0, 300, 300);
-  const grad = g.createRadialGradient(c, c, 10, c, c, R);
-  grad.addColorStop(0, "#7fb2de");
-  grad.addColorStop(1, "#cfe3f1");
-  g.fillStyle = grad;
-  g.beginPath();
-  g.arc(c, c, R, 0, 7);
-  g.fill();
-  g.strokeStyle = "#3f6b3a";
-  g.lineWidth = 6;
-  g.beginPath();
-  g.arc(c, c, R - 3, 0, 7);
-  g.stroke();
-  g.strokeStyle = "rgba(255,255,255,0.5)";
-  g.lineWidth = 1;
-  for (const el of [30, 60]) {
-    g.beginPath();
-    g.arc(c, c, R * (1 - el / 90), 0, 7);
-    g.stroke();
-  }
-  g.fillStyle = "#2b2a26";
-  g.font = "12px system-ui";
-  g.textAlign = "center";
-  g.fillText("N", c, 13);
-  g.fillText("S", c, 297);
-  g.fillText("E", 293, c + 4);
-  g.fillText("W", 8, c + 4);
-  const at = (az: number, el: number): [number, number] => {
-    const r = R * (1 - clamp(el, 0, 90) / 90);
-    return [c + r * Math.sin(az * DEG), c - r * Math.cos(az * DEG)];
+  const you = state.you;
+  if (!skyline || Math.hypot(skyline.x - you.x, skyline.y - you.y) > 40) skyline = skylineFrom(you.x, you.y);
+  // Turn toward the rocket, and look up at it, without jerking about.
+  const last = f.trail[f.trail.length - 1];
+  const wantYaw = last ? last[0] : state.rail.az;
+  if (Number.isNaN(view3.yaw) || f.t < 0.2) view3.yaw = wantYaw;
+  // Turn more slowly the higher it is: straight overhead its bearing means little.
+  const turn = ((wantYaw - view3.yaw + 540) % 360) - 180;
+  const steady = last ? Math.cos(last[1] * DEG) ** 2 : 1;
+  view3.yaw = (view3.yaw + turn * 0.06 * steady + 360) % 360;
+  // A panorama: bearing across, from 50 degrees left to 50 right, and height above the horizon up to overhead.
+  const horizon = SKY_H - 34;
+  const at = (az: number, el: number): [number, number] | null => {
+    const off = ((az - view3.yaw + 540) % 360) - 180;
+    if (Math.abs(off) > 58) return null;
+    return [SKY_W / 2 + (off / 50) * (SKY_W / 2), horizon - (clamp(el, -5, 90) / 90) * (horizon - 8)];
   };
+  const sky0 = g.createLinearGradient(0, 0, 0, SKY_H);
+  sky0.addColorStop(0, "#6fa3d2");
+  sky0.addColorStop(1, "#d6e7f2");
+  g.fillStyle = sky0;
+  g.fillRect(0, 0, SKY_W, SKY_H);
+  // The skyline, and the compass along it.
+  const half = 50;
+  g.fillStyle = "#56704c";
+  g.beginPath();
+  let started = false;
+  for (let o = -half; o <= half; o++) {
+    const az = (view3.yaw + o + 360) % 360;
+    const p = at(az, skyline.rise[Math.round(az) % 360]);
+    if (!p) continue;
+    if (started) g.lineTo(p[0], p[1]);
+    else g.moveTo(p[0], p[1]);
+    started = true;
+  }
+  g.lineTo(SKY_W + 10, SKY_H + 10);
+  g.lineTo(-10, SKY_H + 10);
+  g.fill();
+  g.fillStyle = "#f4f1e8";
+  g.font = "11px system-ui";
+  g.textAlign = "center";
+  for (let c = 0; c < 8; c++) {
+    const az = c * 45;
+    if (Math.abs(((az - view3.yaw + 540) % 360) - 180) > half) continue;
+    const p = at(az, 0);
+    if (p) g.fillText(["N", "NE", "E", "SE", "S", "SW", "W", "NW"][c], p[0], SKY_H - 8);
+  }
+  // Where you have seen it go.
   g.strokeStyle = "rgba(255,255,255,0.9)";
   g.lineWidth = 2;
   g.beginPath();
   let pen = false;
   for (const [az, el, seen] of f.trail) {
-    if (!seen) {
+    const p = seen ? at(az, el) : null;
+    if (!p) {
       pen = false;
       continue;
     }
-    const [x, y] = at(az, el);
-    if (pen) g.lineTo(x, y);
-    else g.moveTo(x, y);
+    if (pen) g.lineTo(p[0], p[1]);
+    else g.moveTo(p[0], p[1]);
     pen = true;
   }
   g.stroke();
-  const last = f.trail[f.trail.length - 1];
-  if (last && last[2]) {
-    const [x, y] = at(last[0], last[1]);
+  const p = last && last[2] ? at(last[0], last[1]) : null;
+  if (p) {
+    const [x, y] = p;
     const r = rocketOf(f.rocket);
     if (f.t < MOTORS[f.motor].burn) {
       g.fillStyle = "#ffb02e";
       g.beginPath();
-      g.arc(x, y, 6, 0, 7);
+      g.arc(x, y + 5, 5, 0, 7);
       g.fill();
     }
-    if (f.chute === "open") {
+    if (f.chute === "open" || f.chute === "drogue") {
       g.strokeStyle = r.color;
       g.lineWidth = 2;
       g.beginPath();
-      g.arc(x, y - 3, r.chute === 1 ? 4 : 8, Math.PI, 0);
+      g.arc(x, y - 3, f.chute === "drogue" || r.chute === 1 ? 4 : 8, Math.PI, 0);
       g.stroke();
     }
     g.fillStyle = r.color;
     g.beginPath();
     g.arc(x, y, 3, 0, 7);
     g.fill();
+  } else if (last) {
+    // Out of view: an arrow at the edge toward where it was last.
+    const off = ((last[0] - view3.yaw + 540) % 360) - 180;
+    g.fillStyle = "#2b2a26";
+    g.textAlign = off < 0 ? "left" : "right";
+    g.fillText(off < 0 ? "\u2190" : "\u2192", off < 0 ? 6 : SKY_W - 6, 20);
   }
   if (f.beacon !== null) {
-    const [x, y] = at(f.beacon, 0);
-    g.fillStyle = "#2f6fb0";
-    g.beginPath();
-    g.arc(x, y, 5, 0, 7);
-    g.fill();
+    const q = at(f.beacon, 0);
+    if (q) {
+      g.fillStyle = "#2f6fb0";
+      g.beginPath();
+      g.arc(q[0], q[1], 5, 0, 7);
+      g.fill();
+    }
   }
 }
 
