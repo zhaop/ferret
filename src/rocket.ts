@@ -1700,6 +1700,21 @@ function drawMap() {
     ctx.arc(sx(you.to[0]), sy(you.to[1]), 3, 0, 7);
     ctx.stroke();
   }
+  if (flying().length && !Number.isNaN(view3.yaw)) {
+    // The part of the sky the launch view shows, as a wedge from where you stand.
+    const reach = 140;
+    const from = (view3.yaw - 50 - 90) * DEG;
+    const to = (view3.yaw + 50 - 90) * DEG;
+    ctx.fillStyle = "rgba(255, 255, 255, 0.28)";
+    ctx.strokeStyle = "rgba(43, 42, 38, 0.45)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(sx(you.x), sy(you.y));
+    ctx.arc(sx(you.x), sy(you.y), reach, from, to);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
   ctx.fillStyle = ink;
   ctx.strokeStyle = "#fff";
   ctx.lineWidth = 2;
@@ -1785,17 +1800,31 @@ function drawSky(f: Fl) {
   // Turn toward the rocket, and look up at it, without jerking about.
   const last = f.trail[f.trail.length - 1];
   const wantYaw = last ? last[0] : state.rail.az;
-  if (Number.isNaN(view3.yaw) || f.t < 0.2) view3.yaw = wantYaw;
-  // Turn more slowly the higher it is: straight overhead its bearing means little.
+  const el0 = last ? last[1] : 0;
+  if (Number.isNaN(view3.yaw) || f.t < 0.2) {
+    view3.yaw = wantYaw;
+    view3.pitch = 0;
+  }
+  // You turn toward it, quickly when it is near the edge; high up you look up at it instead,
+  // and turn less, since near overhead its bearing swings about while it hardly moves.
   const turn = ((wantYaw - view3.yaw + 540) % 360) - 180;
-  const steady = last ? Math.cos(last[1] * DEG) ** 2 : 1;
-  view3.yaw = (view3.yaw + turn * 0.06 * steady + 360) % 360;
-  // A panorama: bearing across, from 50 degrees left to 50 right, and height above the horizon up to overhead.
-  const horizon = SKY_H - 34;
+  const steady = Math.max(0.15, Math.cos(el0 * DEG));
+  view3.yaw = (view3.yaw + turn * (Math.abs(turn) > 35 ? 0.3 : 0.12) * steady + 360) % 360;
+  view3.pitch += (clamp(el0 - 35, 0, 70) - view3.pitch) * 0.1;
+  const yaw = view3.yaw * DEG;
+  const pitch = view3.pitch * DEG;
+  const fwd = [Math.sin(yaw) * Math.cos(pitch), Math.cos(yaw) * Math.cos(pitch), Math.sin(pitch)];
+  const right = [Math.cos(yaw), -Math.sin(yaw), 0];
+  const upv = [-Math.sin(yaw) * Math.sin(pitch), -Math.cos(yaw) * Math.sin(pitch), Math.cos(pitch)];
+  const focal = SKY_W / 2 / Math.tan(50 * DEG);
+  const cy = SKY_H * 0.82; // where the middle of your gaze falls: low, so that more sky shows
   const at = (az: number, el: number): [number, number] | null => {
-    const off = ((az - view3.yaw + 540) % 360) - 180;
-    if (Math.abs(off) > 58) return null;
-    return [SKY_W / 2 + (off / 50) * (SKY_W / 2), horizon - (clamp(el, -5, 90) / 90) * (horizon - 8)];
+    const d = [Math.sin(az * DEG) * Math.cos(el * DEG), Math.cos(az * DEG) * Math.cos(el * DEG), Math.sin(el * DEG)];
+    const ahead = d[0] * fwd[0] + d[1] * fwd[1] + d[2] * fwd[2];
+    if (ahead < 0.1) return null;
+    const x = SKY_W / 2 + (focal * (d[0] * right[0] + d[1] * right[1])) / ahead;
+    const y = cy - (focal * (d[0] * upv[0] + d[1] * upv[1] + d[2] * upv[2])) / ahead;
+    return x < -40 || x > SKY_W + 40 || y < -40 || y > SKY_H + 300 ? null : [x, y];
   };
   const sky0 = g.createLinearGradient(0, 0, 0, SKY_H);
   sky0.addColorStop(0, "#6fa3d2");
@@ -1803,7 +1832,7 @@ function drawSky(f: Fl) {
   g.fillStyle = sky0;
   g.fillRect(0, 0, SKY_W, SKY_H);
   // The skyline, and the compass along it.
-  const half = 50;
+  const half = 62;
   g.fillStyle = "#56704c";
   g.beginPath();
   let started = false;
@@ -1825,7 +1854,7 @@ function drawSky(f: Fl) {
     const az = c * 45;
     if (Math.abs(((az - view3.yaw + 540) % 360) - 180) > half) continue;
     const p = at(az, 0);
-    if (p) g.fillText(["N", "NE", "E", "SE", "S", "SW", "W", "NW"][c], p[0], SKY_H - 8);
+    if (p && p[1] < SKY_H + 4) g.fillText(["N", "NE", "E", "SE", "S", "SW", "W", "NW"][c], p[0], Math.min(SKY_H - 8, p[1] + 16));
   }
   // Where you have seen it go.
   g.strokeStyle = "rgba(255,255,255,0.9)";
@@ -1866,10 +1895,33 @@ function drawSky(f: Fl) {
     g.fill();
   } else if (last) {
     // Out of view: an arrow at the edge toward where it was last.
+    g.font = "16px system-ui";
     const off = ((last[0] - view3.yaw + 540) % 360) - 180;
     g.fillStyle = "#2b2a26";
     g.textAlign = off < 0 ? "left" : "right";
     g.fillText(off < 0 ? "\u2190" : "\u2192", off < 0 ? 6 : SKY_W - 6, 20);
+  }
+  // Straight overhead, marked once you look up far enough to see it.
+  const top = at(0, 90);
+  if (top && top[1] > 0) {
+    g.strokeStyle = "rgba(255,255,255,0.8)";
+    g.lineWidth = 1;
+    g.beginPath();
+    g.moveTo(top[0] - 7, top[1]);
+    g.lineTo(top[0] + 7, top[1]);
+    g.moveTo(top[0], top[1] - 7);
+    g.lineTo(top[0], top[1] + 7);
+    g.stroke();
+    g.fillStyle = "rgba(255,255,255,0.9)";
+    g.font = "11px system-ui";
+    g.textAlign = "left";
+    g.fillText("straight up", top[0] + 9, top[1] + 4);
+  }
+  if (view3.pitch > 20) {
+    g.fillStyle = "rgba(43,42,38,0.7)";
+    g.font = "11px system-ui";
+    g.textAlign = "left";
+    g.fillText("Looking up", 6, SKY_H - 8);
   }
   if (f.beacon !== null) {
     const q = at(f.beacon, 0);
