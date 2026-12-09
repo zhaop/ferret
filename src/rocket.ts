@@ -30,6 +30,20 @@ const MOTORS = [
 ]; // thrust in newtons, burn in seconds, mass in kilograms; needs: the height in meters you must have measured before the club sells it to you
 // The marks to reach: a height counts once an altimeter that measured it is back at the workshop.
 const MARKS = [100, 300, 1000, 3000];
+// Parts, like motors, are sold once a mark is reached: the height in meters each needs.
+const CHUTE_NEEDS = [0, 0, 0, 100, 1000];
+const CARGO_NEEDS: Record<string, number> = { alt: 0, bea: 300, cam: 1000 };
+const BALLASTS = [[0, 0], [100, 0], [200, 300], [400, 1000]]; // grams, and the height that needs
+/** What the club starts selling once a mark is reached. */
+function unlockedAt(mark: number) {
+  return [
+    ...MOTORS.filter((m) => m.needs === mark).map((m) => `${m.name.toLowerCase()} motors`),
+    ...CHUTES.filter((_, i) => CHUTE_NEEDS[i] === mark).map((c) => c.name === "Two-stage" ? "two-stage parachutes" : `${c.name.toLowerCase()}s`),
+    ...CARGO_KEYS.filter((k) => CARGO_NEEDS[k] === mark).map((k) => `${CARGO[k].name.toLowerCase()}s`),
+    ...BALLASTS.filter(([, n]) => n === mark).map(([g]) => `${g} g nose weights`),
+  ];
+}
+const listText = (items: string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
 const MAIN_AT = 250; // meters above the ground at which a two-stage parachute opens its main
 const FINS = [
   { name: "Small", mass: 0.03, cost: 5, limit: 450, drag: 1 },
@@ -99,6 +113,7 @@ type Fl = {
   wind: number;
   windDir: number;
   veer: number;
+  up?: number[]; // the wind high up: speed in m/s and the direction it blows from
   margin: number;
   chute: "none" | "packed" | "drogue" | "open" | "torn";
   finsLost: boolean;
@@ -261,10 +276,15 @@ function windAt(clock: number) {
   const dir = r() * 360;
   const veer = (r() - 0.5) * 70; // degrees per kilometer of height
   const h = clock / 60;
+  // High up the wind has a mind of its own: often stronger, from another quarter, and calm at the ground says little about it.
+  const upBase = 4 + r() * r() * 30;
+  const upDir = r() * 360;
   return {
     speed: Math.max(0.3, base * (0.8 + 0.3 * Math.sin(h * 1.3 + day) + 0.12 * Math.sin(h * 3.1))),
     dir: (dir + 25 * Math.sin(h * 0.7 + day * 2) + 360) % 360,
     veer,
+    upSpeed: Math.max(1, upBase * (0.85 + 0.2 * Math.sin(h * 0.5 + day * 3))),
+    upDir: (upDir + 15 * Math.sin(h * 0.4 + day) + 360) % 360,
   };
 }
 const COMPASS = ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"];
@@ -908,7 +928,7 @@ function tick(dt: number, walk: boolean) {
     const d = Math.hypot(you.to[0] - you.x, you.to[1] - you.y);
     const ahead = Math.min(d, 25);
     const grade = d > 1 ? (elevAt(you.x + ((you.to[0] - you.x) / d) * ahead, you.y + ((you.to[1] - you.y) / d) * ahead) - elevAt(you.x, you.y)) / Math.max(ahead, 12) : 0;
-    const pace = (kindAt(you.x, you.y) === FOREST ? 0.75 : 1) / (1 + Math.max(0, grade) * 6 + Math.max(0, -grade) * 1.5);
+    const pace = (kindAt(you.x, you.y) === FOREST ? 0.75 : kindAt(you.x, you.y) === WATER ? 0.35 : 1) / (1 + Math.max(0, grade) * 6 + Math.max(0, -grade) * 1.5);
     const step = (WALK / 60) * dt * pace;
     if (d <= step) {
       you.x = you.to[0];
@@ -1012,9 +1032,9 @@ function openUp(r: Rocket) {
     if (top > state.best * 1.02 && state.best > 0) state.firsts.push(`${day}: highest yet measured, ${meters(top)} by ${r.name}`);
     for (const mark of MARKS) {
       if (top < mark || state.best >= mark) continue;
-      const earned = MOTORS.find((m) => m.needs === mark);
-      state.firsts.push(`${day}: reached the ${meters(mark)} mark with ${r.name}${earned ? `, and may now fly ${earned.name.toLowerCase()} motors` : ""}`);
-      say(`${meters(mark)} reached and proven.${earned ? ` The club will now sell you ${earned.name.toLowerCase()} motors.` : ""}`);
+      const earned = unlockedAt(mark);
+      state.firsts.push(`${day}: reached the ${meters(mark)} mark with ${r.name}`);
+      say(`${meters(mark)} reached and proven.${earned.length ? ` The club will now sell you ${listText(earned)}.` : ""}`);
     }
     state.best = Math.max(state.best, top);
     if (Math.max(...f.samples.map((s) => s[4])) > 340) first(`first flight measured faster than sound, ${r.name}`, "faster than sound");
@@ -1052,7 +1072,7 @@ function launch() {
   r.fl = {
     n: state.launches, rocket: r.id, motor: r.motor, t: 0, p: [0, 0, 0], v: [0, 0, 0], dist: 0,
     rail: [Math.sin(tilt) * Math.sin(az), Math.sin(tilt) * Math.cos(az), Math.cos(tilt)],
-    dry: dryMass(r), wind: w.speed, windDir: w.dir, veer: w.veer, margin: marginOf(r, r.motor),
+    dry: dryMass(r), wind: w.speed, windDir: w.dir, veer: w.veer, up: [w.upSpeed, w.upDir], margin: marginOf(r, r.motor),
     chute: r.chute ? "packed" : "none", finsLost: false, tumbling: false, apogee: false,
     defects: { ...r.defects }, samples: [], trail: [], visible: true, beacon: null, heard: [],
     said: ["Ignition."], land: null, parts: null, altData: false, film: false, inTree: false, stills: [],
@@ -1069,9 +1089,15 @@ function stepFlight(r: Rocket, f: Fl, dt: number) {
   const m = MOTORS[f.motor];
   const z = f.p[2];
   const rho = 1.225 * Math.exp(-z / 8500);
-  const ws = f.wind * Math.min(2.5, (1 + z / 250) ** 0.45);
-  const wd = (f.windDir + (f.veer * z) / 1000) * DEG;
-  const rel = [f.v[0] + ws * Math.sin(wd), f.v[1] + ws * Math.cos(wd), f.v[2]];
+  // Near the ground the wind you feel, turning with height; higher up the wind aloft takes over, and grows toward ten kilometers.
+  const ws = f.wind * Math.min(2.5, (1 + Math.min(z, 1500) / 250) ** 0.45);
+  const wd = (f.windDir + (f.veer * Math.min(z, 1500)) / 1000) * DEG;
+  const [us, ud] = f.up ?? [ws, f.windDir];
+  const high = 1 - Math.exp(-Math.max(0, z) / 900);
+  const jet = us * (1 + 0.6 * Math.min(1, Math.max(0, z - 1500) / 8500));
+  const wx = (1 - high) * ws * Math.sin(wd) + high * jet * Math.sin(ud * DEG);
+  const wy = (1 - high) * ws * Math.cos(wd) + high * jet * Math.cos(ud * DEG);
+  const rel = [f.v[0] + wx, f.v[1] + wy, f.v[2]];
   const speed = len(rel);
   const burning = f.t < m.burn;
   const onRail = f.dist < 2.5;
@@ -2052,9 +2078,9 @@ function workbenchHTML() {
       ${COLORS.map((c) => `<button class="swatch ${d.color === c ? "on" : ""}" style="background:${c}" data-act="color" data-v="${c}"></button>`).join("")}
     </div></div>
     <div class="row"><span>Fins</span><div>${FINS.map((f, i) => choice("fins", i, f.name, d.fins === i, `$${f.cost}`)).join("")}</div></div>
-    <div class="row"><span>Recovery</span><div>${CHUTES.map((c, i) => choice("chute", i, c.name, d.chute === i, c.cost ? `$${c.cost}` : "")).join("")}</div></div>
-    <div class="row"><span>Carries</span><div>${CARGO_KEYS.map((k) => choice("cargo", k, CARGO[k].name, d[k], `$${CARGO[k].cost}`)).join("")}</div></div>
-    <div class="row"><span>Nose weight</span><div>${[0, 100, 200, 400].map((b) => choice("ballast", b, b ? `${b} g` : "None", d.ballast === b)).join("")}</div></div>
+    <div class="row"><span>Recovery</span><div>${CHUTES.map((c, i) => state.best >= CHUTE_NEEDS[i] || d.chute === i ? choice("chute", i, c.name, d.chute === i, c.cost ? `$${c.cost}` : "") : "").join("")}</div></div>
+    <div class="row"><span>Carries</span><div>${CARGO_KEYS.map((k) => state.best >= CARGO_NEEDS[k] || d[k] ? choice("cargo", k, CARGO[k].name, d[k], `$${CARGO[k].cost}`) : "").join("")}</div></div>
+    <div class="row"><span>Nose weight</span><div>${BALLASTS.map(([b, n]) => state.best >= n || d.ballast === b ? choice("ballast", b, b ? `${b} g` : "None", d.ballast === b) : "").join("")}</div></div>
     <p class="dim">Weighs ${Math.round(dryMass(d) * 1000)} g without a motor. Parts still good from a refit cost nothing.</p>
     <button class="go" data-act="build" ${cost > state.money ? "disabled" : ""}>${d.base === null ? "Build" : "Refit"} it: $${cost}, ${duration(draftTime(d))}</button>`;
 }
@@ -2087,9 +2113,9 @@ function panelHTML(): string {
   const hands = carried();
   const full = hands.length >= 2;
   const next = MARKS.find((mark) => state.best < mark);
-  const prize = MOTORS.find((m) => m.needs === next);
+  const prize = next ? unlockedAt(next) : [];
   let html = `<p class="mark">${next
-    ? `<b>Next mark: ${meters(next)}.</b> Fly an altimeter that high and bring it home${prize ? `, and the club will sell you ${prize.name.toLowerCase()} motors` : ""}.`
+    ? `<b>Next mark: ${meters(next)}.</b> Fly an altimeter that high and bring it home${prize.length ? `, and the club will sell you ${listText(prize)}` : ""}.`
     : `<b>Every mark reached.</b>`} ${state.best ? `Best measured so far: ${meters(state.best)}.` : "Nothing measured yet."}</p>
     <div class="row"><span>Walk to</span><div>
       ${act("walk", "hut", "The workshop", atHut() ? "disabled" : "")}${act("walk", "pad", "The pad", atPad() ? "disabled" : "")}
@@ -2213,7 +2239,7 @@ function changed(el: HTMLElement, html: string) {
 }
 function render() {
   const w = windAt(state.clock);
-  setHTML($("head"), `<b>Day ${dayOf(state.clock)}, ${clockText(state.clock)}</b><span>$${Math.round(state.money)}</span><span>Wind ${w.speed.toFixed(0)} m/s from the ${compass(w.dir)}</span>`);
+  setHTML($("head"), `<b>Day ${dayOf(state.clock)}, ${clockText(state.clock)}</b><span>$${Math.round(state.money)}</span><span>Wind ${w.speed.toFixed(0)} m/s from the ${compass(w.dir)}</span><span>${dark() ? "Too dark to see the clouds" : `High clouds ${w.upSpeed < 8 ? "drift" : w.upSpeed < 18 ? "move" : "race"} from the ${compass(w.upDir)}`}</span>`);
   $("where").textContent = `You are ${whereText()}${state.you.to ? ", walking" : ""}.`;
   if (changed($("panel"), panelHTML())) {
     const name = document.getElementById("name") as HTMLInputElement | null;
