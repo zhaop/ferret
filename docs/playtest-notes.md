@@ -677,3 +677,9 @@ After a955678 (played about 30 minutes):
 - The money point is not "attachment beats money" but that attachment to rockets is stronger than the current money, which is not really scarce.
 - Wants the loop to aim at space, not 3 km: "we want to go to space today (ok not literally today; and maybe not to orbit yet)", because it will break or add to a big part of the experience and raise many new design questions. Water should slow walking too.
 - The UI gives off "text adventure vibes" with growing lists of text (shelf, lately, flights, logbook); feels like a different genre than intended, though hard to describe what is wanted. Not to change yet.
+
+Side chat on the launch view, after 8da337f (played):
+- The panorama launch view is "cool". Wanted the direction it faces shown on the map too, rather than reading "SW" and "SE"; it lagged behind the rocket and showed an arrow with a slow pan. With faster turning, looking up at high rockets and a wedge on the map: "came out much better than i'd imagine. like i'm really looking at it in 3d (combined with the map wedge)".
+- The rocket used to appear halfway up the sky because you stood at the pad. A moment on the pad before ignition helps: "watching it ignite in the launch view is really nice". A long countdown and an automatic step back felt arbitrary; real launches use a wire, so you now walk the wire out past the motor's blast area and launch from there.
+- The pad was "suspiciously close to our base infra", so it can be picked up and set down elsewhere.
+- Idea, not built: allow launching from inside the blast area, with a chance of injury that costs money to treat, maybe death with large motors, for the feeling of an embodied presence.
