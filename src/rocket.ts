@@ -270,7 +270,37 @@ const rocketOf = (id: number | null) => state.rockets.find((r) => r.id === id)!;
 function say(text: string) {
   state.notes.unshift(`${clockText(state.clock)} ${text}`);
   state.notes.length = Math.min(state.notes.length, 6);
+  record("say", { text });
 }
+
+// ---------- Telemetry (development only) ----------
+// While the lead plays on the dev server, what they do and how it turns out is written to
+// telemetry/rocket-<session>.jsonl by the server (see vite.config.ts), for agents to read afterwards.
+// Nothing is recorded in a built game or in a browser driven by a script.
+const TRACKING = import.meta.env.DEV && !navigator.webdriver;
+const SESSION = "rocket-" + new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+const outbox: object[] = [];
+function record(type: string, data: object = {}) {
+  if (!TRACKING) return;
+  outbox.push({
+    type, real: Math.round(performance.now() / 1000), clock: Math.round(state.clock), day: dayOf(state.clock),
+    time: clockText(state.clock), money: Math.round(state.money), at: [Math.round(state.you.x), Math.round(state.you.y)], ...data,
+  });
+}
+if (TRACKING) {
+  const send = () => {
+    if (outbox.length === 0) return;
+    const body = JSON.stringify({ session: SESSION, events: outbox.splice(0) });
+    fetch("/telemetry", { method: "POST", body, keepalive: true }).catch(() => {});
+  };
+  setInterval(send, 5000);
+  addEventListener("pagehide", send);
+}
+const r1 = (x: number) => Math.round(x * 10) / 10;
+const specOf = (r: Pick<Rocket, "name" | "fins" | "chute" | "cam" | "alt" | "bea" | "ballast">) => ({
+  name: r.name, fins: FINS[r.fins].name, chute: CHUTES[r.chute].name, ballast: r.ballast,
+  cargo: CARGO_KEYS.filter((k) => r[k]),
+});
 
 // ---------- Time, money, wind ----------
 
@@ -286,6 +316,17 @@ const dark = () => hourOf(state.clock) >= 20 || hourOf(state.clock) < 6;
 function advance(mins: number) {
   const before = state.clock;
   state.clock += mins;
+  if (TRACKING && Math.floor(state.clock / 60) > Math.floor(before / 60)) {
+    let seen = 0;
+    let well = 0;
+    for (let k = 0; k < know.length; k++) {
+      if (know[k]) seen++;
+      if (know[k] >= 4) well++;
+    }
+    const where: Record<string, number> = {};
+    for (const r of state.rockets) where[r.where] = (where[r.where] ?? 0) + 1;
+    record("hour", { best: Math.round(state.best), rockets: where, knownPct: r1((100 * seen) / know.length), wellKnownPct: r1((100 * well) / know.length), warp: state.warp });
+  }
   if (Math.floor(state.clock / (7 * 1440)) > Math.floor(before / (7 * 1440))) {
     state.money += 60;
     say("The club's dues came in: $60.");
@@ -910,6 +951,8 @@ function build() {
   rocket.tests = { swing: "", eject: "", elec: "", fins: "" };
   rocket.ready = true;
   if (rocket.where !== "carried" && carried().length < 2) rocket.where = "carried";
+  record("build", { id: rocket.id, refit: d.base !== null, cost, ...specOf(rocket), dryKg: r1(dryMass(rocket) * 100) / 100,
+    margins: MOTORS.map((_, i) => r1(marginOf(rocket, i) * 100) / 100) });
   state.draft = freshDraft();
   skip(time);
   say(`${rocket.name} is ready to fly${rocket.where === "carried" ? ", and under your arm" : ", on the shelf"}.`);
@@ -1108,6 +1151,7 @@ function openUp(r: Rocket) {
     first(`first pictures from the air, ${r.name}`, "first pictures from the air");
     if (f.stills.some((s) => s.z > 1000)) first(`first picture from more than a kilometer up, ${r.name}`, "more than a kilometer up");
   }
+  record("opened", { n: f.n, name: r.name, top: Math.round(Math.max(...f.samples.map((q) => q[3]))), altData: f.altData, film: f.film, best: Math.round(state.best), parts: r.parts });
   r.fl = null;
   r.flights++;
   r.where = "shelf";
@@ -1144,6 +1188,14 @@ function launch() {
     defects: { ...r.defects }, samples: [], trail: [], visible: true, beacon: null, heard: [],
     said: [], wait: 1.5, land: null, parts: null, altData: false, film: false, inTree: false, stills: [],
   };
+  const bl = state.balloon;
+  record("launch", {
+    n: state.launches, id: r.id, ...specOf(r), motor: m.name, margin: r1(r.fl.margin * 100) / 100,
+    lean: state.rail.tilt, leanToward: state.rail.az, pad: (padSpot() ?? [0, 0]).map(Math.round), wireOut: Math.round(d),
+    wind: { speed: r1(w.speed), from: Math.round(w.dir), upSpeed: r1(w.upSpeed), upFrom: Math.round(w.upDir) },
+    balloonAgeMin: bl && dayOf(bl.clock) === dayOf(state.clock) ? Math.round(state.clock - bl.clock) : null,
+    tests: Object.entries(r.tests).filter(([, t]) => t).map(([k]) => k), defects: r.defects,
+  });
   r.where = "air";
   r.ready = false;
   r.clues = [];
@@ -1297,6 +1349,15 @@ function stepFlight(r: Rocket, f: Fl, dt: number) {
   if (f.p[2] <= ground && f.t > 0.3 && (f.v[2] <= 0 || f.p[2] < ground - 15)) {
     f.p[2] = ground;
     f.land = { x: f.p[0], y: f.p[1], speed: len(f.v), kind: kindAt(f.p[0], f.p[1]) };
+    {
+      const [dx, dy] = fromLaunch(f, f.p[0], f.p[1]);
+      record("landed", {
+        n: f.n, id: r.id, name: r.name, flightS: Math.round(f.t), top: Math.round(Math.max(...f.samples.map((q) => q[3]))),
+        topSpeed: Math.round(Math.max(...f.samples.map((q) => q[4]))), x: Math.round(f.p[0]), y: Math.round(f.p[1]),
+        fromPad: Math.round(Math.hypot(dx, dy)), bearing: Math.round(bearing(dx, dy)), kind: KIND_NAMES[f.land.kind],
+        sea: !!sea[cellOf(f.p[0], f.p[1])], speed: r1(f.land.speed), chute: f.chute, finsLost: f.finsLost, tumbling: f.tumbling, seen: f.visible,
+      });
+    }
     if (sea[cellOf(f.p[0], f.p[1])]) {
       // Out at sea it is gone: the waves take it under.
       f.parts = null;
@@ -1344,6 +1405,7 @@ function assess(r: Rocket, f: Fl) {
     parts[k] = f.defects.elec === k ? "dead" : hit > CARGO[k].breaks ? "smashed" : kind === WATER ? "soaked" : "ok";
   }
   f.parts = parts;
+  record("damage", { n: f.n, name: r.name, parts, inTree: f.inTree });
   f.altData = parts.alt === "ok";
   f.film = parts.cam === "ok" || (parts.cam === "smashed" && Math.random() < 0.4);
   if (r.cam && f.defects.elec !== "cam") {
@@ -2608,6 +2670,7 @@ document.addEventListener("pointerdown", (e) => {
   const d = state.draft;
   const you = state.you;
   const r = rocketOf(Number(v));
+  record("act", { act: name, v, ...(r ? { rocket: r.name, rocketAt: r.where === "ground" ? [Math.round(r.x), Math.round(r.y)] : r.where } : {}) });
   if (name !== "new") confirmNew = false;
   if (name === "walk") {
     const spot = padSpot();
@@ -2697,6 +2760,10 @@ document.addEventListener("pointerdown", (e) => {
   e.preventDefault();
   render();
 });
+document.addEventListener("change", (e) => {
+  const el = e.target as HTMLInputElement;
+  if (el.id === "rail-az" || el.id === "rail-tilt") record("rail", { lean: state.rail.tilt, leanToward: state.rail.az });
+});
 document.addEventListener("input", (e) => {
   const el = e.target as HTMLInputElement;
   if (el.id === "name") state.draft.name = el.value;
@@ -2730,6 +2797,7 @@ map.addEventListener("pointerup", (e) => {
     const y = view.cy - (e.clientY - H / 2) / view.s;
     const edge = WORLD / 2 - 50;
     state.you.to = [clamp(x, -edge, edge), clamp(y, -edge, edge)];
+    record("walk", { to: state.you.to.map(Math.round), known: know[cellOf(x, y)], zoom: r1(view.s * 1000) / 1000 });
   }
   drag = null;
 });
@@ -2790,6 +2858,8 @@ function frame(now: number) {
 });
 
 makeLand();
+record("start", { fresh: new URLSearchParams(location.search).has("new"), seed: state.seed, best: Math.round(state.best), launches: state.launches,
+  rockets: state.rockets.map((r) => `${r.name}: ${r.where}`), screen: [innerWidth, innerHeight] });
 resize();
 lookAround();
 $("hint").textContent = "Click the map to walk there. Scroll to zoom.";

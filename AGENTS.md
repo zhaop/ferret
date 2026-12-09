@@ -50,7 +50,7 @@ The repository holds two separate games. Neither imports from the other.
   find them; the record and the film are read back at the workshop. Rockets, antennas and
   flags are objects that stay where they are left. On the dev server it is
   at `/rocket.html` (http://127.0.0.1:23350/rocket.html on the lead's Mac); `?new` starts a
-  fresh game. It is not part of the itch.io build and records no telemetry.
+  fresh game. It is not part of the itch.io build. It records telemetry too (see below).
 
 ## Commands
 
@@ -85,7 +85,11 @@ Chromium.
 While the lead plays on the dev server, the game records what they do and how it turns out:
 launches with their orbit, stations, contract decisions, speed changes, each delivered and
 missed request, and a snapshot every game day. The dev server appends it to
-`telemetry/<session start time>.jsonl`, one file per page load, not committed. Read the latest
+`telemetry/<session start time>.jsonl`, one file per page load, not committed.
+Rocket field writes `telemetry/rocket-<session start time>.jsonl`: every button pressed and
+map click, builds with their stability margins, launches with the lean, wind and balloon
+reading, each landing (where, how hard, land or sea), damage, what was read at the workshop,
+the game's messages, and a snapshot every game hour. Read the latest
 file alongside the lead's notes to check for surprises. Nothing is recorded in a built game or
 in a browser driven by Playwright.
 
