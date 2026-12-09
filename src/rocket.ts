@@ -1863,7 +1863,9 @@ function drawSky(f: Fl) {
   // Turn toward the rocket, and look up at it, without jerking about.
   // Before ignition it stands on the pad, low on the skyline.
   const [fx, fy] = f.from ?? [0, 0];
-  const last = f.wait ? [bearing(fx - you.x, fy - you.y), (Math.atan2(fromElev(f) + 1 - elevAt(you.x, you.y) - 1.7, Math.max(1, Math.hypot(fx - you.x, fy - you.y))) / DEG), 1] : f.trail[f.trail.length - 1];
+  // Until it has climbed clear of the pad, it is seen standing on the pad.
+  const onThePad = !!f.wait || !f.trail.length;
+  const last = onThePad ? [bearing(fx - you.x, fy - you.y), (Math.atan2(fromElev(f) + 1 - elevAt(you.x, you.y) - 1.7, Math.max(1, Math.hypot(fx - you.x, fy - you.y))) / DEG), 1] : f.trail[f.trail.length - 1];
   const wantYaw = last ? last[0] : state.rail.az;
   const el0 = last ? last[1] : 0;
   if (Number.isNaN(view3.yaw) || f.t < 0.2) {
@@ -1954,10 +1956,21 @@ function drawSky(f: Fl) {
       g.arc(x, y - 3, f.chute === "drogue" || r.chute === 1 ? 4 : 8, Math.PI, 0);
       g.stroke();
     }
+    // Outlined in white, so that a dark or green rocket shows against the trees.
     g.fillStyle = r.color;
+    g.strokeStyle = "#fff";
+    g.lineWidth = 1.5;
     g.beginPath();
-    g.arc(x, y, 3, 0, 7);
+    if (onThePad) g.rect(x - 2, y - 11, 4, 12);
+    else g.arc(x, y, 3.5, 0, 7);
     g.fill();
+    g.stroke();
+    if (onThePad) {
+      g.fillStyle = "rgba(255,255,255,0.9)";
+      g.font = "11px system-ui";
+      g.textAlign = "center";
+      g.fillText("on the pad", x, y - 16);
+    }
   } else if (last) {
     // Out of view: an arrow at the edge toward where it was last.
     g.font = "16px system-ui";
