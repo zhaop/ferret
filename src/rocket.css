@@ -306,6 +306,44 @@ canvas.diagram {
   border: 1px solid #cfc5ab;
   border-radius: 4px;
 }
+.mark-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+.mark-head span {
+  font-size: 12px;
+  color: #7a7260;
+}
+.cards {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 5px;
+  margin: 7px 0 5px;
+}
+.card {
+  background: #fffdf6;
+  border: 1px solid #cfc5ab;
+  border-left: 3px solid #c7482b;
+  border-radius: 3px;
+  padding: 4px 6px;
+  font-size: 12px;
+  line-height: 1.25;
+}
+.card b {
+  display: block;
+}
+.card span {
+  color: #7a7260;
+}
+.card.none {
+  color: #7a7260;
+  border-left-color: #cfc5ab;
+}
+.mark .how {
+  font-size: 12px;
+  color: #7a7260;
+}
 
 .row > div.many {
   display: grid;

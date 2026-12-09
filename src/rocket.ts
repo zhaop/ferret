@@ -39,16 +39,17 @@ const CHUTE_NEEDS = [0, 0, 0, 100, 1000];
 const CARGO_NEEDS: Record<string, number> = { alt: 0, bea: 300, cam: 1000 };
 const BALLASTS = [[0, 0], [100, 0], [200, 300], [400, 1000]]; // grams, and the height that needs
 /** What the club starts selling once a mark is reached. */
-function unlockedAt(mark: number) {
+function unlocksAt(mark: number) {
   return [
-    ...MOTORS.filter((m) => m.needs === mark).map((m) => `${m.name.toLowerCase()} motors`),
-    ...CHUTES.filter((_, i) => CHUTE_NEEDS[i] === mark).map((c) => c.name === "Two-stage" ? "two-stage parachutes" : `${c.name.toLowerCase()}s`),
-    ...CARGO_KEYS.filter((k) => CARGO_NEEDS[k] === mark).map((k) => `${CARGO[k].name.toLowerCase()}s`),
-    ...BALLASTS.filter(([, n]) => n === mark).map(([g]) => `${g} g nose weights`),
-    ...(mark === 300 ? ["long launch wires"] : []),
-    ...(mark === BALLOON_NEEDS ? ["weather balloons"] : []),
+    ...MOTORS.filter((m) => m.needs === mark).map((m) => ({ name: `${m.name} motor`, plain: `${m.name.toLowerCase()} motors`, detail: `${m.thrust} N, ${m.burn} s, $${m.cost}` })),
+    ...CHUTES.filter((_, i) => CHUTE_NEEDS[i] === mark).map((c) => ({ name: c.name === "Two-stage" ? "Two-stage parachute" : c.name, plain: c.name === "Two-stage" ? "two-stage parachutes" : `${c.name.toLowerCase()}s`, detail: `$${c.cost}` })),
+    ...CARGO_KEYS.filter((k) => CARGO_NEEDS[k] === mark).map((k) => ({ name: CARGO[k].name, plain: `${CARGO[k].name.toLowerCase()}s`, detail: `$${CARGO[k].cost}` })),
+    ...BALLASTS.filter(([, n]) => n === mark).map(([g]) => ({ name: `${g} g nose weight`, plain: `${g} g nose weights`, detail: "free" })),
+    ...(mark === 300 ? [{ name: `${LONG_WIRE} m launch wire`, plain: "long launch wires", detail: `$${LONG_WIRE_COST}` }] : []),
+    ...(mark === BALLOON_NEEDS ? [{ name: "Weather balloon", plain: "weather balloons", detail: `$${BALLOON_COST}` }] : []),
   ];
 }
+const unlockedAt = (mark: number) => unlocksAt(mark).map((u) => u.plain);
 const listText = (items: string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
 const MAIN_AT = 250;
 // You launch from a controller on a wire run out from the pad, standing at least `keep` meters back for the motor.
@@ -2396,10 +2397,12 @@ function panelHTML(): string {
   const hands = carried();
   const full = hands.length >= 2;
   const next = MARKS.find((mark) => state.best < mark);
-  const prize = next ? unlockedAt(next) : [];
-  let html = `<p class="mark">${next
-    ? `<b>Next mark: ${meters(next)}.</b> Fly an altimeter that high and bring it home${prize.length ? `, and the club will sell you ${listText(prize)}` : ""}.`
-    : `<b>Every mark reached.</b>`} ${state.best ? `Best measured so far: ${meters(state.best)}.` : "Nothing measured yet."}</p>
+  const prize = next ? unlocksAt(next) : [];
+  let html = `<div class="mark">
+      <div class="mark-head"><b>${next ? `Next mark: ${meters(next)}` : "Every mark reached"}</b><span>best ${state.best ? meters(state.best) : "none yet"}</span></div>
+      ${next ? `<div class="cards">${prize.length ? prize.map((u) => `<div class="card"><b>${u.name}</b><span>${u.detail}</span></div>`).join("") : `<div class="card none">Nothing new yet</div>`}</div>
+      <div class="how">Bring home an altimeter that measured it.</div>` : ""}
+    </div>
     <div class="row"><span>Walk to</span><div>
       ${act("walk", "hut", "The workshop", atHut() ? "disabled" : "")}${act("walk", "pad", "The pad", atPad() || !padSpot() ? "disabled" : "")}
     </div></div>`;
