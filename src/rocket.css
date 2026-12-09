@@ -315,3 +315,22 @@ canvas.diagram {
 .row .clock {
   font-variant-numeric: tabular-nums;
 }
+
+table.aloft {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  margin-bottom: 8px;
+}
+table.aloft td {
+  padding: 1px 4px 1px 0;
+}
+table.aloft td:first-child {
+  width: 60px;
+}
+table.aloft .arrow {
+  display: inline-block;
+  color: #2f6fb0;
+  font-weight: bold;
+}

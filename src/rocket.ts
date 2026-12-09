@@ -29,7 +29,11 @@ const MOTORS = [
   { name: "Extra large", thrust: 130, burn: 13, mass: 1.4, cost: 220, needs: 1000, keep: 80 },
 ]; // thrust in newtons, burn in seconds, mass in kilograms; needs: the height in meters you must have measured before the club sells it to you
 // The marks to reach: a height counts once an altimeter that measured it is back at the workshop.
-const MARKS = [100, 300, 1000, 3000];
+const MARKS = [100, 300, 1000, 3000, 5000];
+const BALLOON_NEEDS = 3000;
+const BALLOON_COST = 8;
+const BALLOON_RISE = 5; // meters per second
+const BALLOON_BURST = 10000;
 // Parts, like motors, are sold once a mark is reached: the height in meters each needs.
 const CHUTE_NEEDS = [0, 0, 0, 100, 1000];
 const CARGO_NEEDS: Record<string, number> = { alt: 0, bea: 300, cam: 1000 };
@@ -42,6 +46,7 @@ function unlockedAt(mark: number) {
     ...CARGO_KEYS.filter((k) => CARGO_NEEDS[k] === mark).map((k) => `${CARGO[k].name.toLowerCase()}s`),
     ...BALLASTS.filter(([, n]) => n === mark).map(([g]) => `${g} g nose weights`),
     ...(mark === 300 ? ["long launch wires"] : []),
+    ...(mark === BALLOON_NEEDS ? ["weather balloons"] : []),
   ];
 }
 const listText = (items: string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
@@ -162,6 +167,7 @@ type State = {
   wall: Still[];
   wire?: number; // meters of launch wire you own
   coast?: boolean; // the world has its sea
+  balloon?: { clock: number; x: number; y: number; air: Air } | null; // the last weather balloon let go
   pad?: number[] | null; // where the launch pad stands; null while you carry it; [0, 0] if never moved
   flights: Past[];
   firsts: string[];
@@ -1145,18 +1151,46 @@ function launch() {
   if (!state.firsts.length) state.firsts.push(`Day ${dayOf(state.clock)}: first launch, ${r.name}`);
 }
 
+type Air = { wind: number; windDir: number; veer: number; up?: number[] };
+const airOf = (clock: number): Air => {
+  const w = windAt(clock);
+  return { wind: w.speed, windDir: w.dir, veer: w.veer, up: [w.upSpeed, w.upDir] };
+};
+/**
+ * The wind `z` meters above the pad, as the way it pushes on something still: x and y point to where it blows from.
+ * Near the ground the wind you feel, turning with height; higher up the wind aloft takes over, and grows toward ten kilometers.
+ */
+function airAt(a: Air, z: number) {
+  const ws = a.wind * Math.min(2.5, (1 + Math.min(z, 1500) / 250) ** 0.45);
+  const wd = (a.windDir + (a.veer * Math.min(z, 1500)) / 1000) * DEG;
+  const [us, ud] = a.up ?? [ws, a.windDir];
+  const high = 1 - Math.exp(-Math.max(0, z) / 900);
+  const jet = us * (1 + 0.6 * Math.min(1, Math.max(0, z - 1500) / 8500));
+  return [(1 - high) * ws * Math.sin(wd) + high * jet * Math.sin(ud * DEG), (1 - high) * ws * Math.cos(wd) + high * jet * Math.cos(ud * DEG)];
+}
+
+/** Where a weather balloon has drifted by each half minute of its climb: [x, y, height]. */
+function balloonTrack(b: NonNullable<State["balloon"]>) {
+  const out = [[b.x, b.y, 0]];
+  let [x, y] = [b.x, b.y];
+  for (let z = 0; z < BALLOON_BURST; ) {
+    const [wx, wy] = airAt(b.air, z);
+    x -= wx * 30;
+    y -= wy * 30;
+    z += BALLOON_RISE * 30;
+    out.push([x, y, z]);
+  }
+  return out;
+}
+const balloonHeight = (b: NonNullable<State["balloon"]>) => clamp((state.clock - b.clock) * 60 * BALLOON_RISE, 0, BALLOON_BURST);
+const BALLOON_ROWS = [0, 300, 1000, 2000, 3500, 5000, 7500, 10000];
+
 function stepFlight(r: Rocket, f: Fl, dt: number) {
   const m = MOTORS[f.motor];
   const z = f.p[2];
   const rho = 1.225 * Math.exp(-z / 8500);
   // Near the ground the wind you feel, turning with height; higher up the wind aloft takes over, and grows toward ten kilometers.
-  const ws = f.wind * Math.min(2.5, (1 + Math.min(z, 1500) / 250) ** 0.45);
-  const wd = (f.windDir + (f.veer * Math.min(z, 1500)) / 1000) * DEG;
-  const [us, ud] = f.up ?? [ws, f.windDir];
-  const high = 1 - Math.exp(-Math.max(0, z) / 900);
-  const jet = us * (1 + 0.6 * Math.min(1, Math.max(0, z - 1500) / 8500));
-  const wx = (1 - high) * ws * Math.sin(wd) + high * jet * Math.sin(ud * DEG);
-  const wy = (1 - high) * ws * Math.cos(wd) + high * jet * Math.cos(ud * DEG);
+  const [wx, wy] = airAt(f, z);
   const rel = [f.v[0] + wx, f.v[1] + wy, f.v[2]];
   const speed = len(rel);
   const burning = f.t < m.burn;
@@ -1270,7 +1304,7 @@ function stepFlight(r: Rocket, f: Fl, dt: number) {
       state.rockets = state.rockets.filter((q) => q !== r);
       r.where = "ground";
       if (f.visible) f.said.push("It came down in the sea.");
-      say(`${r.name} came down in the sea, ${meters(Math.hypot(...fromLaunch(f, f.p[0], f.p[1])))} out, and sank.`);
+      say(`${r.name} came down in the sea, ${meters(Math.hypot(...fromLaunch(f, f.p[0], f.p[1])))} from the pad, and sank.`);
       return;
     }
     assess(r, f);
@@ -1702,6 +1736,37 @@ function drawMap() {
     ctx.fill();
     ctx.fillStyle = ink;
     ctx.fillText(flag.label, x + 11, y - 6);
+  }
+
+  // The weather balloon's drift, marked by height: where the wind at each height would carry anything hanging in it.
+  if (state.balloon && dayOf(state.balloon.clock) === dayOf(state.clock)) {
+    const b = state.balloon;
+    const top = balloonHeight(b);
+    const track = balloonTrack(b).filter((q) => q[2] <= top + 1);
+    ctx.strokeStyle = "rgba(47, 111, 176, 0.9)";
+    ctx.lineWidth = 2;
+    ctx.setLineDash([2, 4]);
+    ctx.beginPath();
+    track.forEach(([x, y], i) => (i ? ctx.lineTo(sx(x), sy(y)) : ctx.moveTo(sx(x), sy(y))));
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = "#2f6fb0";
+    for (const z of [1000, 2000, 5000, 10000]) {
+      const q = track.find((p) => p[2] >= z);
+      if (!q) continue;
+      ctx.beginPath();
+      ctx.arc(sx(q[0]), sy(q[1]), 3, 0, 7);
+      ctx.fill();
+      ctx.fillText(meters(z), sx(q[0]) + 6, sy(q[1]) + 4);
+    }
+    const last = track[track.length - 1];
+    if (top < BALLOON_BURST) {
+      ctx.strokeStyle = "#fff";
+      ctx.beginPath();
+      ctx.arc(sx(last[0]), sy(last[1]), 5, 0, 7);
+      ctx.fill();
+      ctx.stroke();
+    }
   }
 
   // Lines toward rockets you have not found, and the rockets you know about.
@@ -2339,6 +2404,23 @@ function panelHTML(): string {
       ${act("walk", "hut", "The workshop", atHut() ? "disabled" : "")}${act("walk", "pad", "The pad", atPad() || !padSpot() ? "disabled" : "")}
     </div></div>`;
 
+  const b = state.balloon;
+  if (b && dayOf(b.clock) === dayOf(state.clock)) {
+    const top = balloonHeight(b);
+    const rows = BALLOON_ROWS.filter((z) => z <= top);
+    html += `<h3>Winds aloft</h3><p class="dim">${top < BALLOON_BURST ? `The balloon let go at ${clockText(b.clock)} is ${meters(top)} up and climbing.` : `From the balloon let go at ${clockText(b.clock)}, until it burst at ${meters(BALLOON_BURST)}.`}</p>
+      <table class="aloft">${rows.map((z) => {
+        const [wx, wy] = airAt(b.air, z);
+        const speed = Math.hypot(wx, wy);
+        const from = bearing(wx, wy);
+        return `<tr><td>${z ? meters(z) : "Ground"}</td><td><span class="arrow" style="transform:rotate(${Math.round(from + 90)}deg)">&#8594;</span></td><td>${speed.toFixed(0)} m/s</td><td>from the ${compass(from)}</td></tr>`;
+      }).join("")}</table>`;
+  }
+  if (state.best >= BALLOON_NEEDS) {
+    const up = b && dayOf(b.clock) === dayOf(state.clock) && balloonHeight(b) < BALLOON_BURST;
+    html += act("balloon", 0, up ? "A balloon is still climbing" : dark() ? "Too dark to follow a balloon" : `Let go a weather balloon: $${BALLOON_COST}`, `class="wide" ${up || dark() || state.money < BALLOON_COST ? "disabled" : ""}`);
+  }
+
   if (hands.length || you.masts || you.flags || !padSpot()) {
     const nearHut = Math.hypot(you.x - HUT[0], you.y - HUT[1]) < 40;
     html += `<h3>You are carrying</h3><ul>
@@ -2426,7 +2508,7 @@ function reportHTML(f: Past) {
   const saw = `<h3>What was seen from the ground</h3><ul>${f.said.map((line) => `<li>${line}</li>`).join("")}</ul>`;
   const title = `Flight ${f.n || ""}: ${r.name}`;
   if (!f.found) {
-    return `<h1>${title}, never found</h1>
+    return `<h1>${title}, ${f.land && sea[cellOf(f.land.x, f.land.y)] ? "lost at sea" : "never found"}</h1>
       <p>Day ${f.day}, on a ${MOTORS[f.motor].name.toLowerCase()} motor.</p>${saw}
       <button class="go" data-act="close">Close</button>`;
   }
@@ -2578,6 +2660,10 @@ document.addEventListener("pointerdown", (e) => {
   else if (name === "build") build();
   else if (name === "sleep") sleep();
   else if (name === "wait") skip(60);
+  else if (name === "balloon") {
+    state.money -= BALLOON_COST;
+    state.balloon = { clock: state.clock, x: you.x, y: you.y, air: airOf(state.clock) };
+  }
   else if (name === "motor" && state.best >= MOTORS[Number(v)].needs) {
     onPad()!.motor = Number(v);
     onPad()!.tests.swing = "";
@@ -2683,6 +2769,7 @@ function frame(now: number) {
     shownStale = true;
   },
   perf,
+  seaAt: (x: number, y: number) => sea[cellOf(x, y)],
   making: making.size,
   cheat: (best: number) => {
     state.best = best;
