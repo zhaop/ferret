@@ -372,3 +372,10 @@ table.aloft .arrow {
   color: #2f6fb0;
   font-weight: bold;
 }
+
+button.go:disabled {
+  background: #c7482b;
+  border-color: #8f2f18;
+  color: #fff;
+  opacity: 0.55;
+}
