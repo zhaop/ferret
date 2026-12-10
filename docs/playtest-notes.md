@@ -758,3 +758,6 @@ locked parts.
   would likely play it until I get all the marks", which happens pretty quickly.
 - Suspects it will get old quickly after that: "definitely not as replayable as the imaging
   business yet". Time to throw around ideas for the loop again.
+- On the fantasy: "we're letting the player build a space enterprise." The student rocketry
+  team is a good start, but the lead is no longer sure it can sustain all the way to space.
+  Look to real small space companies and fledgling national agencies for inspiration instead.
