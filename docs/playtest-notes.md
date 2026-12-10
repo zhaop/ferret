@@ -750,3 +750,11 @@ locked parts.
   action should not look like a button. Things in the same color read as related (the lean
   rings and the blast area were not). The path in the launch view is expected to be "in the
   world", not tied to where the viewer walked.
+
+### 0bff27d, the same loop seen in the world (2026-12-10)
+
+- "This game is much more pleasant to play when I can see all these things." The same loop
+  (hit marks, get unlocks, build bigger rockets) with the visual upgrade: "I am loving it and
+  would likely play it until I get all the marks", which happens pretty quickly.
+- Suspects it will get old quickly after that. Not as replayable as the imaging business yet.
+  So presentation was a real part of the earlier flatness, and the loop is the other part.
