@@ -170,6 +170,7 @@ type State = {
   wire?: number; // meters of launch wire you own
   coast?: boolean | number; // which shape of the coast this game was played on
   balloon?: { clock: number; x: number; y: number; air: Air } | null; // the last weather balloon let go
+  last?: Partial<Draft>; // the last rocket built, which the next kit copies
   fresh?: string[]; // parts unlocked and not yet looked at, as the buttons that choose them
   pad?: number[] | null; // where the launch pad stands; null while you carry it; [0, 0] if never moved
   flights: Past[];
@@ -919,13 +920,40 @@ const dryMass = (r: Pick<Rocket, "fins" | "chute" | "cam" | "alt" | "bea" | "bal
 const marginOf = (r: Pick<Rocket, "fins" | "ballast" | CargoKey>, motor: number) =>
   (r.fins ? 1.0 : 0.45) + (r.ballast / 1000 + CARGO_KEYS.reduce((sum, k) => sum + (r[k] ? CARGO[k].mass : 0), 0)) / 0.3 - MOTORS[motor].mass / 0.9;
 
-function draftCost(d: Draft) {
+/** Whether the rocket on the bench already has this part, in working order, so that it costs nothing. */
+function has(d: Draft, group: string, v: number | string) {
   const base = d.base === null ? null : rocketOf(d.base);
-  let cost = base ? (base.parts.body === "cracked" ? 10 : 0) : KIT_COST;
-  if (!(base && base.fins === d.fins && base.parts.fins === "ok")) cost += FINS[d.fins].cost;
-  if (!(base && base.chute === d.chute && base.parts.chute === "ok")) cost += CHUTES[d.chute].cost;
-  for (const k of CARGO_KEYS) if (d[k] && !(base && base[k] && base.parts[k] === "ok")) cost += CARGO[k].cost;
-  return cost + MOTORS[d.motor].cost;
+  if (!base) return false;
+  if (group === "fins") return base.fins === v && base.parts.fins === "ok";
+  if (group === "chute") return base.chute === v && (v === 0 || base.parts.chute === "ok");
+  if (group === "cargo") return base[v as CargoKey] && base.parts[v as CargoKey] === "ok";
+  if (group === "motor") return base.ready && base.motor === v;
+  return false;
+}
+/** What building or refitting the draft pays for, item by item. */
+function bill(d: Draft) {
+  const base = d.base === null ? null : rocketOf(d.base);
+  const items: [string, number][] = [];
+  if (!base) items.push(["kit", KIT_COST]);
+  else if (base.parts.body === "cracked") items.push(["body mended", 10]);
+  if (!has(d, "motor", d.motor)) items.push([`${MOTORS[d.motor].name.toLowerCase()} motor`, MOTORS[d.motor].cost]);
+  if (!has(d, "fins", d.fins)) items.push([`${FINS[d.fins].name.toLowerCase()} fins`, FINS[d.fins].cost]);
+  if (d.chute && !has(d, "chute", d.chute)) items.push([CHUTES[d.chute].name.toLowerCase(), CHUTES[d.chute].cost]);
+  for (const k of CARGO_KEYS) if (d[k] && !has(d, "cargo", k)) items.push([CARGO[k].name.toLowerCase(), CARGO[k].cost]);
+  return items;
+}
+const draftCost = (d: Draft) => bill(d).reduce((sum, [, c]) => sum + c, 0);
+const draftOf = (r: Rocket): Draft => ({ base: r.id, name: r.name, color: r.color, fins: r.fins, chute: r.chute, cam: r.cam && r.parts.cam === "ok", alt: r.alt && r.parts.alt === "ok", bea: r.bea && r.parts.bea === "ok", ballast: r.ballast, motor: state.best >= MOTORS[r.motor].needs ? r.motor : 0 });
+const kitDraft = (): Draft => ({ ...freshDraft(), ...(state.last ?? {}), base: null });
+/** The rocket on the bench, if it is still here to be worked on. */
+function benched() {
+  const d = state.draft;
+  const r = d.base === null ? null : state.rockets.find((q) => q.id === d.base);
+  if (d.base !== null && (!r || (r.where !== "shelf" && r.where !== "carried"))) {
+    state.draft = kitDraft();
+    return null;
+  }
+  return r ?? null;
 }
 const draftTime = (d: Draft) => (d.base === null ? 180 : 60);
 
@@ -941,6 +969,7 @@ function build() {
   };
   const spec = { name: d.name.trim() || "Nameless", color: d.color, fins: d.fins, chute: d.chute, cam: d.cam, alt: d.alt, bea: d.bea, ballast: d.ballast, motor: d.motor, parts };
   let rocket: Rocket;
+  if (d.base !== null && !benched()) return;
   if (d.base === null) {
     rocket = { id: state.nextId++, flights: 0, where: "shelf", ...blankRocket(), ...spec } as Rocket;
     state.rockets.push(rocket);
@@ -957,7 +986,8 @@ function build() {
   record("build", { id: rocket.id, refit: d.base !== null, cost, ...specOf(rocket), dryKg: r1(dryMass(rocket) * 100) / 100,
     margins: MOTORS.map((_, i) => r1(marginOf(rocket, i) * 100) / 100) });
   const numbered = /^(.*?)(?: (\d+))?$/.exec(rocket.name)!;
-  state.draft = { ...freshDraft(), fins: d.fins, chute: d.chute, cam: d.cam, alt: d.alt, bea: d.bea, ballast: d.ballast, motor: d.motor, color: d.color, name: `${numbered[1]} ${Number(numbered[2] ?? 1) + 1}` };
+  state.last = { fins: d.fins, chute: d.chute, cam: d.cam, alt: d.alt, bea: d.bea, ballast: d.ballast, motor: d.motor, color: d.color, name: `${numbered[1]} ${Number(numbered[2] ?? 1) + 1}` };
+  state.draft = draftOf(rocket); // it stays on the bench
   skip(time);
   say(`${rocket.name} is ready to fly${rocket.where === "carried" ? ", and under your arm" : ", on the shelf"}.`);
 }
@@ -1350,6 +1380,7 @@ function stepFlight(r: Rocket, f: Fl, dt: number) {
     }
     if (f.visible && burning && f.t + 0.2 >= m.burn) f.said.push("Burnout.");
     f.visible = visible;
+    f.samples[f.samples.length - 1][5] = visible ? 1 : 0;
     if (f.p[2] > 4 || f.trail.length) f.trail.push([az, el, visible ? 1 : 0]);
     if (r.bea && f.defects.elec !== "bea") {
       state.masts.forEach(([mx, my], i) => {
@@ -1728,19 +1759,22 @@ function worldTags(): Tag[] {
   if (waiting && spot && !inAir) {
     const m = MOTORS[waiting.motor];
     const d = Math.hypot(you.x - spot[0], you.y - spot[1]);
-    if (m.keep >= wireLength()) mine.push(`<button disabled>The ${wireLength()} m wire is too short: this motor needs ${m.keep} m</button>`);
+    if (m.keep >= wireLength()) mine.push(`<span class="note">Your ${wireLength()} m wire ends inside the ${m.keep} m blast area of this motor</span>`);
     else if (d >= m.keep && d <= wireLength() + 0.5) mine.push(dark() ? `<button class="go" disabled>Too dark to launch</button>` : `<button class="go launch" data-act="launch">Launch</button>`);
     if (atPad() && !you.to) mine.push(act("unpad", waiting.id, "Take it off the pad", full ? "disabled" : ""));
   }
   for (const r of state.rockets) {
     if (r.where === "ground" && r.known && nearYou(r.x, r.y, 14)) mine.push(act("pickup", r.id, `${dotOf(r)}${r.inTree ? `Climb for ${r.name} (20 min)` : `Pick up ${r.name}`}`, full ? "disabled" : ""));
   }
+  if (atPad() && !waiting && !inAir && !you.to) {
+    for (const r of carried()) if (r.ready) mine.push(act("set", r.id, `${dotOf(r)}Set ${r.name} on the pad`));
+  }
   if (!you.to && !inAir && !atHut()) {
     if (atPad() && !waiting && !carried().some((r) => r.ready)) mine.push(act("takepad", 0, "Take the pad down (30 min)"));
     if (atPad() && state.best >= BALLOON_NEEDS) {
       const b = state.balloon;
       const climbing = !!b && dayOf(b.clock) === dayOf(state.clock) && balloonHeight(b) < BALLOON_BURST;
-      if (!climbing) mine.push(act("balloon", 0, `Let go a weather balloon${state.fresh?.includes("balloon:0") ? `<i class="new">new</i>` : ""}<em> $${BALLOON_COST}</em>`, dark() || state.money < BALLOON_COST ? "disabled" : ""));
+      if (!climbing) mine.push(act("balloon", 0, `Let go a weather balloon${state.fresh?.includes("balloon:0") ? `<i class="new"></i>` : ""}<em> $${BALLOON_COST}</em>`, dark() || state.money < BALLOON_COST ? "disabled" : ""));
     }
     state.flags.forEach((flag, i) => {
       if (nearYou(flag.x, flag.y, 14)) mine.push(act("unflag", i, "Take up the flag"));
@@ -1753,13 +1787,14 @@ function worldTags(): Tag[] {
   return tags;
 }
 let shopShut = false; // you are at the workshop, with its door closed behind you
+let wasHere = false;
 /** What you carry, with what can be done with each thing where you stand. */
 function handsHTML() {
   const you = state.you;
   const still = !you.to && !flying().length;
   const items: string[] = [];
   for (const r of carried()) {
-    const can = !still ? "" : atHut() ? act("drop", r.id, "Shelve") : atPad() && !onPad() && r.ready ? act("set", r.id, "Set on the pad", `class="on"`) : act("drop", r.id, "Put down");
+    const can = !still ? "" : atHut() ? act("drop", r.id, "Shelve") : act("drop", r.id, "Put down");
     items.push(`<div class="held"><div class="mini">${rocketSVG(r, { parts: r.parts })}</div><b>${r.name}</b><span class="${r.ready ? "good" : "dim"}">${r.fl ? "flown" : r.ready ? "ready" : "needs a refit"}</span>${can}</div>`);
   }
   if (!padSpot()) {
@@ -2062,20 +2097,20 @@ function drawMap() {
       const [px, py] = padSpot() ?? [0, 0];
       const hold = atPad() && !flying().length;
       if (hold) {
-        ctx.strokeStyle = "rgba(199, 72, 43, 0.35)";
+        ctx.strokeStyle = "rgba(88, 62, 150, 0.4)";
         ctx.lineWidth = 1;
         for (const deg of [5, 10, 15]) {
           ctx.beginPath();
           ctx.arc(sx(px), sy(py), deg * LEAN_PX, 0, 7);
           ctx.stroke();
         }
-        ctx.fillStyle = "rgba(160, 55, 30, 0.8)";
+        ctx.fillStyle = "rgba(70, 48, 125, 0.9)";
         ctx.font = "10px system-ui";
         ctx.fillText("15°", sx(px) + 15 * LEAN_PX + 3, sy(py) + 3);
         ctx.font = "12px system-ui";
       }
       if (state.rail.tilt) {
-        ctx.strokeStyle = "#c7482b";
+        ctx.strokeStyle = "#5b3f9c";
         ctx.lineWidth = 2.5;
         ctx.beginPath();
         ctx.moveTo(sx(px), sy(py));
@@ -2083,14 +2118,14 @@ function drawMap() {
         ctx.stroke();
       }
       if (hold) {
-        ctx.fillStyle = "#c7482b";
+        ctx.fillStyle = "#5b3f9c";
         ctx.strokeStyle = "#fff";
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.arc(hx, hy, 7, 0, 7);
         ctx.fill();
         ctx.stroke();
-        ctx.fillStyle = "#7a2a17";
+        ctx.fillStyle = "#3f2a73";
         ctx.fillText(state.rail.tilt ? `leans ${state.rail.tilt}°` : "pull to lean the rail", hx + 11, hy - 8);
       }
     }
@@ -2200,7 +2235,7 @@ function drawMap() {
         ctx.arc(sx(px), sy(py), wireLength() * view.s, 0, 7);
         ctx.stroke();
       }
-      ctx.fillStyle = "rgba(199, 72, 43, 0.07)";
+      ctx.fillStyle = `rgba(199, 72, 43, ${d > 3 ? 0.07 + 0.09 * (0.5 + 0.5 * Math.sin(performance.now() / 420)) : 0.07})`;
       ctx.strokeStyle = "rgba(199, 72, 43, 0.5)";
       ctx.setLineDash([4, 4]);
       ctx.beginPath();
@@ -2405,8 +2440,11 @@ function drawSky(f: Fl) {
   g.lineWidth = 2;
   g.beginPath();
   let pen = false;
-  for (const [az, el, seen] of f.trail) {
-    const p = seen ? at(az, el) : null;
+  let lastPt: [number, number] | null = null;
+  const eyeZ = elevAt(you.x, you.y) + 1.7 - fromElev(f);
+  for (const q of onThePad ? [] : f.samples) {
+    const p = q[5] ? at(bearing(q[1] - you.x, q[2] - you.y), Math.atan2(q[3] - eyeZ, Math.max(1, Math.hypot(q[1] - you.x, q[2] - you.y))) / DEG) : null;
+    lastPt = p;
     if (!p) {
       pen = false;
       continue;
@@ -2421,8 +2459,7 @@ function drawSky(f: Fl) {
     const q = at(now[0], now[1]);
     if (q && pen) {
       g.beginPath();
-      const t = f.trail[f.trail.length - 1];
-      const r0 = at(t[0], t[1]);
+      const r0 = lastPt;
       if (r0) {
         g.moveTo(r0[0], r0[1]);
         g.lineTo(q[0], q[1]);
@@ -2826,52 +2863,59 @@ function swingSVG(m: number) {
 }
 
 function shopHTML() {
+  const base = benched();
   const d = state.draft;
+  const items = bill(d);
   const cost = draftCost(d);
   const full = carried().length >= 2;
   const mini = (r: Rocket) => `<div class="mini">${rocketSVG(r, { parts: r.parts })}</div>`;
   const state1 = (r: Rocket) => r.fl ? "flown, not opened" : r.parts.body === "crushed" ? "a wreck" : r.ready ? "ready" : "needs a refit";
-  const slot = (r: Rocket, held: boolean) => `<div class="slot pick ${d.base === r.id ? "on" : ""}" ${r.fl ? `data-act="open" data-v="${r.id}"` : r.parts.body === "crushed" ? "" : `data-act="base" data-v="${r.id}"`}>
-      ${mini(r)}<b>${r.name}</b><span class="${r.ready ? "good" : "dim"}">${state1(r)}</span>
-      ${r.fl ? `<span class="open">Open it up<em>30 min</em></span>` : ""}
-      ${held ? act("drop", r.id, "Shelve") : r.fl ? "" : act("take", r.id, "Take", full ? "disabled" : "")}
-    </div>`;
+  const slot = (r: Rocket) => `<div class="slot pick ${d.base === r.id ? "on" : ""}" data-act="base" data-v="${r.id}">
+      ${mini(r)}<b>${r.name}</b><span class="${r.ready ? "good" : "dim"}">${state1(r)}</span></div>`;
   const shelf = state.rockets.filter((r) => r.where === "shelf");
+  // A part the rocket already has costs nothing; a part just unlocked carries a small dot.
   const chip = (group: string, v: number | string, label: string, on: boolean, price = "") =>
-    choice(group, v, `${label}${state.fresh?.includes(`${group}:${v}`) ? `<i class="new">new</i>` : ""}`, on, price);
-  const base = d.base === null ? null : rocketOf(d.base);
+    choice(group, v, `${label}${state.fresh?.includes(`${group}:${v}`) ? `<i class="new"></i>` : ""}`, on, has(d, group, v) ? (group === "motor" ? "fitted" : "have it") : price);
+  const sealed = !!base && (!!base.fl || base.parts.body === "crushed");
+  const ready = !!base && base.ready && !cost;
   return `
     <div class="shop-col shelf">
       <h3>In your hands</h3>
-      <div class="slots">${carried().map((r) => slot(r, true)).join("") || `<span class="dim">Nothing</span>`}</div>
+      <div class="slots">${carried().map(slot).join("") || `<span class="dim">Nothing</span>`}</div>
       <h3>Shelf</h3>
-      <div class="slots">${shelf.map((r) => slot(r, false)).join("")}
+      <div class="slots">${shelf.map(slot).join("")}
         ${state.rockets.filter((r) => r.where === "ground" && !r.known).map((r) => `<div class="slot lost"><div class="mini">${rocketSVG(r)}</div><b>${r.name}</b><span class="dim">out there, not found</span>${act("stop", r.id, "Give it up")}</div>`).join("")}
         <div class="slot pick ${d.base === null ? "on" : ""}" data-act="base" data-v="new"><div class="mini kit">kit</div><b>New kit</b><span class="dim">$${KIT_COST}</span></div>
       </div>
     </div>
     <div class="shop-col bench">
-      <div class="paint"><input type="text" id="name" maxlength="18">
-        ${COLORS.map((c) => `<button class="swatch ${d.color === c ? "on" : ""}" style="background:${c}" data-act="color" data-v="${c}"></button>`).join("")}</div>
-      <div class="rocket">${rocketSVG(d, { marks: true, parts: base && !base.ready ? { ...base.parts, fins: "ok", body: base.parts.body } : undefined })}
+      <div class="paint"><input type="text" id="name" maxlength="18" ${sealed ? "disabled" : ""}>
+        ${sealed ? "" : COLORS.map((c) => `<button class="swatch ${d.color === c ? "on" : ""}" style="background:${c}" data-act="color" data-v="${c}"></button>`).join("")}</div>
+      <div class="rocket">${rocketSVG(sealed ? base! : d, { marks: !sealed, parts: base && !base.ready ? base.parts : undefined })}
+        ${sealed ? `<div class="chips" style="top:30%"><p class="dim">${base!.fl ? "Back from its flight, and not opened yet. Open it up to read what it recorded and see what the landing did to it." : "A wreck. It will not fly again."}</p></div>` : `
         <div class="chips" style="top:6%">${BALLASTS.map(([b, n]) => state.best >= n || d.ballast === b ? chip("ballast", b, b ? `${b} g` : "No weight", d.ballast === b) : "").join("")}</div>
         <div class="chips" style="top:23%">${CARGO_KEYS.map((k) => state.best >= CARGO_NEEDS[k] || d[k] ? chip("cargo", k, CARGO[k].name, d[k], `$${CARGO[k].cost}`) : "").join("")}</div>
         <div class="chips" style="top:40%">${CHUTES.map((c, i) => state.best >= CHUTE_NEEDS[i] || d.chute === i ? chip("chute", i, c.name, d.chute === i, c.cost ? `$${c.cost}` : "") : "").join("")}</div>
         <div class="chips" style="top:66%">${FINS.map((f, i) => chip("fins", i, `${f.name} fins`, d.fins === i, `$${f.cost}`)).join("")}</div>
-        <div class="chips" style="top:82%">${MOTORS.map((x, i) => state.best >= x.needs ? chip("motor", i, x.name, d.motor === i, `${x.thrust} N for ${x.burn} s, $${x.cost}`) : "").join("")}</div>
+        <div class="chips" style="top:82%">${MOTORS.map((x, i) => state.best >= x.needs ? chip("motor", i, x.name, d.motor === i, `${x.thrust} N for ${x.burn} s, $${x.cost}`) : "").join("")}</div>`}
       </div>
     </div>
     <div class="shop-col till">
-      <div class="swing-box" title="Swung on a string: does it point straight?">${swingSVG(marginOf(d, d.motor))}</div>
-      <div class="scale">${Math.round((dryMass(d) + MOTORS[d.motor].mass) * 1000)} g</div>
-      <button class="go" data-act="build" ${cost > state.money ? "disabled" : ""}>${d.base === null ? "Build" : "Refit"}<em>$${cost}, ${duration(draftTime(d))}</em></button>
+      ${sealed ? "" : `<div class="swing-box" title="Swung on a string: does it point straight?">${swingSVG(marginOf(d, d.motor))}</div>
+      <div class="scale">${Math.round((dryMass(d) + MOTORS[d.motor].mass) * 1000)} g</div>`}
+      ${base?.fl ? `<button class="go" data-act="open" data-v="${base.id}">Open it up<em>30 min</em></button>`
+        : sealed ? ""
+        : ready ? `<button class="go" disabled>Ready to fly</button>`
+        : `<button class="go" data-act="build" ${cost > state.money ? "disabled" : ""}>${base ? "Refit" : "Build"}<em>$${cost}, ${duration(draftTime(d))}</em></button>
+           <ul class="bill">${items.map(([label, c]) => `<li><span>${label}</span><span>$${c}</span></li>`).join("")}</ul>`}
+      ${base ? (base.where === "carried" ? act("drop", base.id, "Put it on the shelf") : act("take", base.id, "Take it with you", full ? "disabled" : "")) : ""}
       <h3>Stores</h3>
       ${act("buy", "flag", "Flag<em>$2</em>", state.money < 2 ? "disabled" : "")}
-      ${state.best >= 300 && wireLength() < LONG_WIRE ? act("buy", "wire", `${LONG_WIRE} m launch wire${state.fresh?.includes("buy:wire") ? `<i class="new">new</i>` : ""}<em>$${LONG_WIRE_COST}</em>`, state.money < LONG_WIRE_COST ? "disabled" : "") : ""}
+      ${state.best >= 300 && wireLength() < LONG_WIRE ? act("buy", "wire", `${LONG_WIRE} m launch wire${state.fresh?.includes("buy:wire") ? `<i class="new"></i>` : ""}<em>$${LONG_WIRE_COST}</em>`, state.money < LONG_WIRE_COST ? "disabled" : "") : ""}
       <h3>Bed</h3>
       ${act("sleep", 0, "Sleep until morning")}
     </div>
-    <button class="shut" data-act="outside" title="Close">&times;</button>
+    <button class="shut" data-act="outside" title="Close (Esc)">&times;</button>
     <div class="shop-log">${historyHTML()}</div>`;
 }
 
@@ -2999,8 +3043,10 @@ function reportHTML(f: Past) {
   return `
     <button class="shut" data-act="close" title="Close">&times;</button>
     <h1>${dotOf(r)}${r.name}<span class="dim"> flight ${f.n || ""}, day ${f.day}</span></h1>
+    <p>What the flight left behind, now that ${r.name} is open on the bench: the state of its parts${r.alt ? ", what the altimeter recorded" : ""}${r.cam ? ", the film from the camera" : ""}, and where it came down.</p>
     <div class="cols">
       <div>
+        <h3>What came back</h3>
         <canvas class="diagram" id="wreck" width="300" height="330"></canvas>
         <div class="parts">
           ${part("Body", p.body, p.body !== "ok")}
@@ -3008,20 +3054,24 @@ function reportHTML(f: Past) {
           ${r.chute ? part(CHUTES[r.chute].name, p.chute === "packed" ? "never came out" : "torn", p.chute !== "ok") : ""}
           ${CARGO_KEYS.filter((k) => r[k]).map((k) => part(CARGO[k].name, p[k], p[k] !== "ok")).join("")}
         </div>
+        <p class="dim">${Object.entries(p).some(([k, v]) => v !== "ok" && v !== "none" && (k !== "chute" || r.chute)) ? "Broken parts are paid for again at the next refit." : "Nothing broke. A refit needs only a new motor."}</p>
       </div>
       <div>
+        <h3>How high</h3>
         <div class="height">
           ${f.altData
             ? `<b>${meters(top[3])}</b><div class="rungs">${MARKS.map((m) => `<span class="${top[3] >= m ? "hit" : ""}">${meters(m)}</span>`).join("")}</div>`
             : `<b class="dim">? m</b><span class="dim">${r.alt ? "the altimeter gave nothing" : "no altimeter on board"}</span>`}
         </div>
-        ${f.altData ? `<canvas class="trace" id="trace" width="520" height="210"></canvas>` : ""}
-        <div class="found"><canvas id="rose" width="190" height="190"></canvas>
-          <ul class="seen">${f.said.map((line) => `<li>${line}</li>`).join("")}</ul></div>
+        ${f.altData ? `<canvas class="trace" id="trace" width="520" height="210"></canvas>
+          <p class="dim">From the altimeter: height in black and speed in red, from ignition to landing. Only a height read back here counts toward a mark.</p>` : `<p class="dim">Without a working altimeter nobody knows how high it went, and it cannot count toward a mark.</p>`}
+        <div class="found"><div><h3>Where it came down</h3><canvas id="rose" width="190" height="190"></canvas>
+          <p class="dim">Seen from above, the pad in the middle. The dashed arrow is the wind at the ground that day.</p></div>
+          <div><h3>What you saw</h3><ul class="seen">${f.said.map((line) => `<li>${line}</li>`).join("")}</ul></div></div>
       </div>
     </div>
     ${f.film && f.stills.length
-      ? `<div class="film">${f.stills.map((q, i) => `<figure><canvas width="220" height="220" data-still="${i}"></canvas>${Math.round(q.t)} s${f.altData ? `, ${meters(q.z)} up` : ""}<br><button data-act="keep" data-v="${i}" ${state.wall.some((k) => k.t === q.t && k.label === q.label) ? "disabled" : ""}>Pin to the wall</button></figure>`).join("")}</div>`
+      ? `<h3>The film</h3><p class="dim">Pictures looking straight down. The land in them goes onto your map.</p><div class="film">${f.stills.map((q, i) => `<figure><canvas width="220" height="220" data-still="${i}"></canvas>${Math.round(q.t)} s${f.altData ? `, ${meters(q.z)} up` : ""}<br><button data-act="keep" data-v="${i}" ${state.wall.some((k) => k.t === q.t && k.label === q.label) ? "disabled" : ""}>Pin to the wall</button></figure>`).join("")}</div>`
       : r.cam ? `<p class="dim">The camera gave up nothing.</p>` : ""}`;
 }
 
@@ -3111,8 +3161,15 @@ function render() {
       ${m === next ? `<div class="cards"><span class="for">reach ${meters(m)} to get</span>${unlocksAt(m).map((u) => `<div class="card"><b>${u.name}</b><span>${u.detail}</span></div>`).join("")}</div>` : ""}</div>`).join("")}
     ${state.best ? `<div class="rung best" style="top:${clamp(rung(state.best), 0, 100)}%"><b>${meters(state.best)}</b></div>` : ""}`);
 
-  if (!atHut()) shopShut = false;
-  const inside = atHut() && !shopShut && !state.you.to && viewing === null && !flying().length;
+  // The door opens as you arrive, unless a rocket is waiting on the pad: then you are out here to launch it.
+  const here = atHut() && !state.you.to;
+  if (here && !wasHere) {
+    shopShut = !!onPad();
+    const back = carried().find((r) => r.fl) ?? carried()[0];
+    if (back) state.draft = draftOf(back); // what you bring in goes onto the bench
+  }
+  wasHere = here;
+  const inside = here && !shopShut && viewing === null && !flying().length;
   $("shop").style.display = inside ? "grid" : "none";
   if (inside && changed($("shop"), shopHTML())) {
     const name = document.getElementById("name") as HTMLInputElement | null;
@@ -3186,7 +3243,10 @@ document.addEventListener("pointerdown", (e) => {
     you.to = [px + Math.sin(az) * out, py + Math.cos(az) * out];
   }
   else if (name === "unpad") r.where = "carried";
-  else if (name === "open") openUp(r);
+  else if (name === "open") {
+    openUp(r);
+    state.draft = draftOf(r);
+  }
   else if (name === "stop") stopLooking(r);
   else if (name === "takepad" && atPad() && !onPad() && !flying().length) {
     state.pad = null;
@@ -3217,8 +3277,8 @@ document.addEventListener("pointerdown", (e) => {
     if (v === "mast") you.masts++;
     else you.flags++;
   } else if (name === "base") {
-    if (v === "new") state.draft = freshDraft();
-    else state.draft = { base: r.id, name: r.name, color: r.color, fins: r.fins, chute: r.chute, cam: r.cam && r.parts.cam === "ok", alt: r.alt && r.parts.alt === "ok", bea: r.bea && r.parts.bea === "ok", ballast: r.ballast, motor: state.best >= MOTORS[r.motor].needs ? r.motor : 0 };
+    if (v === "new") state.draft = kitDraft();
+    else state.draft = draftOf(r);
     const input = document.getElementById("name") as HTMLInputElement | null;
     if (input) input.value = state.draft.name;
   } else if (name === "color") d.color = v;
@@ -3266,6 +3326,13 @@ document.addEventListener("input", (e) => {
   if (el.id === "rail-tilt") state.rail.tilt = Number(el.value);
 });
 
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  if (viewing !== null) {
+    viewing = null;
+    unveil();
+  } else if (atHut()) shopShut = !shopShut;
+});
 let drag: { x: number; y: number; moved: number } | null = null;
 let leaning = false;
 function leanTo(e: PointerEvent) {

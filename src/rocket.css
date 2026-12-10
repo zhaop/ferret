@@ -1030,3 +1030,75 @@ canvas.trace {
 #report-body .film {
   margin-top: 14px;
 }
+
+/* A part just unlocked: a small amber dot at the corner, nothing more. */
+i.new {
+  position: relative;
+  top: -6px;
+  width: 7px;
+  height: 7px;
+  margin-left: 3px;
+  padding: 0;
+  border-radius: 4px;
+  animation: none;
+}
+/* The swing ends each showing in the pose it rests in, so nothing snaps. */
+.swing .wobble {
+  animation: wobble2 1s ease-in-out 4;
+  transform: rotate(24deg);
+}
+.swing .tumble {
+  animation: tumble2 0.6s linear 8;
+  transform: rotate(100deg);
+}
+@keyframes wobble2 {
+  0%,
+  100% {
+    transform: rotate(24deg);
+  }
+  50% {
+    transform: rotate(-24deg);
+  }
+}
+@keyframes tumble2 {
+  from {
+    transform: rotate(100deg);
+  }
+  to {
+    transform: rotate(-260deg);
+  }
+}
+.swing-box:hover .wobble {
+  animation: wobble2 1s ease-in-out infinite;
+}
+.swing-box:hover .tumble {
+  animation: tumble2 0.6s linear infinite;
+}
+.bill {
+  margin: 0;
+  padding: 0;
+  font-size: 12px;
+  color: #5d5543;
+}
+.bill li {
+  display: flex;
+  justify-content: space-between;
+  padding: 1px 2px;
+  border: 0;
+}
+.tag .note {
+  max-width: 230px;
+  white-space: normal;
+  text-align: center;
+  font-size: 12px;
+  font-style: italic;
+  color: #7a2a17;
+  text-shadow: 0 0 3px #f6f1e3, 0 0 3px #f6f1e3, 0 0 6px #f6f1e3;
+}
+.tag .note::before {
+  content: "\26A0  ";
+  font-style: normal;
+}
+.found > div {
+  min-width: 0;
+}
