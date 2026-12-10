@@ -2586,7 +2586,25 @@ function drawTrace(canvas: HTMLCanvasElement, f: Fl) {
   g.fillText(`${Math.round(fast)} m/s`, w - 44, 20);
   g.fillStyle = "#2b2a26";
   g.textAlign = "center";
-  g.fillText(`height (black) and speed (red) over ${Math.round(end)} seconds`, w / 2, h - 8);
+  g.fillText(`${Math.round(end)} s`, w - 48, h - 8);
+  g.fillText("0 s", 44, h - 8);
+  const peak = f.samples.reduce((best, q) => (q[3] > best[3] ? q : best));
+  const quick = f.samples.reduce((best, q) => (q[4] > best[4] ? q : best));
+  g.beginPath();
+  g.arc(x(peak[0]), y(peak[3], top), 4, 0, 7);
+  g.fill();
+  g.textAlign = x(peak[0]) > w - 150 ? "right" : "left";
+  g.fillText(`top, ${Math.round(peak[0])} s`, x(peak[0]) + (g.textAlign === "left" ? 8 : -8), y(peak[3], top) + 4);
+  g.fillStyle = "#c7482b";
+  g.beginPath();
+  g.arc(x(quick[0]), y(quick[4], fast), 3.5, 0, 7);
+  g.fill();
+  g.textAlign = "left";
+  g.fillText(`fastest, ${Math.round(quick[4])} m/s`, x(quick[0]) + 8, y(quick[4], fast) + 30);
+  if (f.land) {
+    g.textAlign = "right";
+    g.fillText(`hit the ground at ${Math.round(f.land.speed)} m/s`, w - 54, h - 34);
+  }
 }
 
 function drawWreck(canvas: HTMLCanvasElement, r: Rocket, p: Parts) {
@@ -2976,38 +2994,97 @@ function reportHTML(f: Past) {
       <button class="go" data-act="close">Close</button>`;
   }
   const p = f.parts!;
-  const { x, y, kind, speed } = f.land!;
-  const top = f.samples.reduce((best, s) => (s[3] > best[3] ? s : best));
-  const partLine = (label: string, value: string, bad: boolean) => `<li>${label}: <span class="${bad ? "bad" : "good"}">${value}</span></li>`;
+  const top = f.samples.reduce((best, q) => (q[3] > best[3] ? q : best));
+  const part = (label: string, value: string, bad: boolean) => `<span class="part ${bad ? "bad" : "ok"}">${bad ? "&#10007;" : "&#10003;"} ${label}${bad ? `: ${value}` : ""}</span>`;
   return `
-    <h1>${title}</h1>
-    <p>Day ${f.day}, on a ${MOTORS[f.motor].name.toLowerCase()} motor. Found ${meters(Math.hypot(...fromLaunch(f, x, y)))} from the pad toward ${bearingText(bearing(...fromLaunch(f, x, y)))}, ${f.inTree ? "hanging from a tree by its parachute" : kind === WATER ? "lying in the shallows" : `lying in ${KIND_NAMES[kind]}`}.</p>
+    <button class="shut" data-act="close" title="Close">&times;</button>
+    <h1>${dotOf(r)}${r.name}<span class="dim"> flight ${f.n || ""}, day ${f.day}</span></h1>
     <div class="cols">
       <div>
         <canvas class="diagram" id="wreck" width="300" height="330"></canvas>
-        ${saw}
+        <div class="parts">
+          ${part("Body", p.body, p.body !== "ok")}
+          ${part("Fins", p.fins === "missing" ? "one torn off" : "cracked", p.fins !== "ok")}
+          ${r.chute ? part(CHUTES[r.chute].name, p.chute === "packed" ? "never came out" : "torn", p.chute !== "ok") : ""}
+          ${CARGO_KEYS.filter((k) => r[k]).map((k) => part(CARGO[k].name, p[k], p[k] !== "ok")).join("")}
+        </div>
       </div>
       <div>
-        <h3>What was left of it</h3>
-        <ul>
-          ${partLine("Body", p.body === "ok" ? "whole" : p.body, p.body !== "ok")}
-          ${partLine("Fins", p.fins === "ok" ? "all there" : p.fins === "missing" ? "one missing, torn off at the root" : "cracked", p.fins !== "ok")}
-          ${r.chute ? partLine(CHUTES[r.chute].name, p.chute === "ok" ? "whole" : p.chute === "packed" ? "still packed inside the body" : "torn", p.chute !== "ok") : ""}
-          ${CARGO_KEYS.filter((k) => r[k]).map((k) => partLine(CARGO[k].name, p[k] === "ok" ? "working" : p[k] === "dead" ? "dead, battery clip loose" : p[k], p[k] !== "ok")).join("")}
-        </ul>
-        <h3>What the altimeter recorded</h3>
-        ${f.altData
-          ? `<canvas class="trace" id="trace" width="520" height="190"></canvas>
-             <p>Highest point ${meters(top[3])}, ${Math.round(top[0])} seconds after ignition. Fastest ${Math.round(Math.max(...f.samples.map((s) => s[4])))} m/s. Hit the ground at ${Math.round(speed)} m/s.</p>`
-          : `<p class="dim">${r.alt ? "Nothing can be read from it." : "There was no altimeter on board, so nobody knows how high it went."}</p>`}
+        <div class="height">
+          ${f.altData
+            ? `<b>${meters(top[3])}</b><div class="rungs">${MARKS.map((m) => `<span class="${top[3] >= m ? "hit" : ""}">${meters(m)}</span>`).join("")}</div>`
+            : `<b class="dim">? m</b><span class="dim">${r.alt ? "the altimeter gave nothing" : "no altimeter on board"}</span>`}
+        </div>
+        ${f.altData ? `<canvas class="trace" id="trace" width="520" height="210"></canvas>` : ""}
+        <div class="found"><canvas id="rose" width="190" height="190"></canvas>
+          <ul class="seen">${f.said.map((line) => `<li>${line}</li>`).join("")}</ul></div>
       </div>
     </div>
-    <h3>The film</h3>
     ${f.film && f.stills.length
-      ? `<div class="film">${f.stills.map((s, i) => `<figure><canvas width="220" height="220" data-still="${i}"></canvas>${Math.round(s.t)} s${f.altData ? `, ${meters(s.z)} up` : ""}<br><button data-act="keep" data-v="${i}" ${state.wall.some((k) => k.t === s.t && k.label === s.label) ? "disabled" : ""}>Pin to the wall</button></figure>`).join("")}</div>
-         <p class="dim">The land in these pictures goes onto your map.</p>`
-      : `<p class="dim">${r.cam ? "The camera gave up nothing." : "There was no camera on board."}</p>`}
-    <button class="go" data-act="close">Close</button>`;
+      ? `<div class="film">${f.stills.map((q, i) => `<figure><canvas width="220" height="220" data-still="${i}"></canvas>${Math.round(q.t)} s${f.altData ? `, ${meters(q.z)} up` : ""}<br><button data-act="keep" data-v="${i}" ${state.wall.some((k) => k.t === q.t && k.label === q.label) ? "disabled" : ""}>Pin to the wall</button></figure>`).join("")}</div>`
+      : r.cam ? `<p class="dim">The camera gave up nothing.</p>` : ""}`;
+}
+
+/** Where it was found, seen from above the pad: the way and the distance, the wind that day, the ground it lay on. */
+function drawRose(canvas: HTMLCanvasElement, f: Past) {
+  const g = canvas.getContext("2d")!;
+  const c = canvas.width / 2;
+  const [dx, dy] = fromLaunch(f, f.land!.x, f.land!.y);
+  const d = Math.hypot(dx, dy);
+  const ring = [100, 300, 1000, 3000, 10000].find((m) => m >= d) ?? 10000;
+  const R = c - 22;
+  g.clearRect(0, 0, canvas.width, canvas.height);
+  g.font = "11px system-ui";
+  g.textAlign = "center";
+  g.strokeStyle = "#cfc5ab";
+  g.fillStyle = "#fffaf0";
+  g.beginPath();
+  g.arc(c, c, R, 0, 7);
+  g.fill();
+  g.stroke();
+  g.beginPath();
+  g.arc(c, c, R / 2, 0, 7);
+  g.stroke();
+  g.fillStyle = "#7a705a";
+  g.fillText("N", c, 14);
+  g.textAlign = "left";
+  g.fillText(meters(ring), c + R * 0.72, c + R * 0.72 + 12);
+  g.textAlign = "center";
+  // The wind at the ground when it flew.
+  const w = (f.windDir + 180) * DEG;
+  g.strokeStyle = "rgba(47, 111, 176, 0.7)";
+  g.lineWidth = 2;
+  g.setLineDash([4, 3]);
+  g.beginPath();
+  g.moveTo(c - Math.sin(w) * R * 0.9, c + Math.cos(w) * R * 0.9);
+  g.lineTo(c - Math.sin(w) * R * 0.45, c + Math.cos(w) * R * 0.45);
+  g.stroke();
+  g.setLineDash([]);
+  g.beginPath();
+  g.moveTo(c - Math.sin(w - 0.25) * R * 0.56, c + Math.cos(w - 0.25) * R * 0.56);
+  g.lineTo(c - Math.sin(w) * R * 0.45, c + Math.cos(w) * R * 0.45);
+  g.lineTo(c - Math.sin(w + 0.25) * R * 0.56, c + Math.cos(w + 0.25) * R * 0.56);
+  g.stroke();
+  const [x, y] = [c + (dx / ring) * R, c - (dy / ring) * R];
+  g.strokeStyle = "#2b2a26";
+  g.lineWidth = 1.5;
+  g.beginPath();
+  g.moveTo(c, c);
+  g.lineTo(x, y);
+  g.stroke();
+  g.fillStyle = "#9a9a94";
+  g.beginPath();
+  g.arc(c, c, 4, 0, 7);
+  g.fill();
+  g.fillStyle = f.snap.color;
+  g.strokeStyle = "#fff";
+  g.lineWidth = 2;
+  g.beginPath();
+  g.arc(x, y, 6, 0, 7);
+  g.fill();
+  g.stroke();
+  g.fillStyle = "#2b2a26";
+  g.fillText(`${meters(d)} away, ${f.inTree ? "in a tree" : f.land!.kind === WATER ? "in the shallows" : KIND_NAMES[f.land!.kind]}`, c, c + R + 16);
 }
 
 let confirmNew = false;
@@ -3061,6 +3138,7 @@ function render() {
     if (wreck) {
       drawWreck(wreck, past.snap, past.parts!);
       if (past.altData) drawTrace($<HTMLCanvasElement>("trace"), past);
+      drawRose($<HTMLCanvasElement>("rose"), past);
       for (const c of report.querySelectorAll<HTMLCanvasElement>("canvas[data-still]")) drawStill(c, past.stills[Number(c.dataset.still)]);
     }
   }

@@ -941,3 +941,92 @@ i.new {
   font-style: normal;
   opacity: 0.7;
 }
+
+#report-body {
+  position: relative;
+}
+#report-body .shut {
+  position: absolute;
+  right: 10px;
+  top: 10px;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  font-size: 20px;
+  line-height: 1;
+  border-radius: 16px;
+}
+#report-body h1 .dim {
+  font-size: 14px;
+  font-weight: 400;
+}
+.parts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 8px;
+}
+.part {
+  padding: 2px 9px;
+  border-radius: 11px;
+  font-size: 13px;
+}
+.part.ok {
+  background: #dcebd3;
+  color: #2f5a34;
+}
+.part.bad {
+  background: #f3d2c8;
+  color: #8f2f18;
+  font-weight: 600;
+}
+.height {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  margin-bottom: 6px;
+}
+.height > b {
+  font-size: 44px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.rungs {
+  display: flex;
+  gap: 4px;
+}
+.rungs span {
+  padding: 1px 8px;
+  border-radius: 10px;
+  border: 1px solid #cfc5ab;
+  color: #9a917a;
+  font-size: 12px;
+}
+.rungs span.hit {
+  background: #c7482b;
+  border-color: #8f2f18;
+  color: #fff;
+}
+canvas.trace {
+  display: block;
+  width: 100%;
+}
+.found {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  margin-top: 8px;
+}
+.found canvas {
+  width: 190px;
+  height: 190px;
+  flex: none;
+}
+.seen {
+  font-size: 12px;
+  color: #5d5543;
+  margin: 0;
+}
+#report-body .film {
+  margin-top: 14px;
+}
