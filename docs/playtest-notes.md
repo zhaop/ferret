@@ -704,3 +704,26 @@ didn't read the results and saw no purpose in them. Walking to a fallen rocket a
 picking it up was two steps, and they sometimes forgot the second. The launch countdown was
 easy to miss, and the launch view climbed in steps. Locked motors should stay hidden like
 locked parts.
+
+## Rocket field at 43d49f5, on the coast (2026-12-10)
+
+- The sea was "incredibly frustrating": many rockets sank even after checking the ground wind
+  and pointing the rod. No way to check winds aloft before the balloon. The balloon's path on
+  the map was "really interesting" and gave a feeling for the space, but it was unclear how the
+  character knows that track, and waiting for the balloon felt forced. Maybe move the sea a
+  kilometer further out. Also: how does the game know a rocket sank beyond sight?
+- Walking: wants to say "go here, then there" to avoid forest. Never found a use for antennas.
+- The nagging thing: pleasant, but less "addicting" than the imaging game. Three suspects, in
+  the lead's words. (1) The sidebar: constant reading and clicking, remembering a long sequence
+  of similar-looking buttons; rebuilding a lost rocket click by click is tedium. Fun parts:
+  watching the launch with trepidation, looking for the rocket, anticipating and reading the
+  report. Not fun: waiting under the parachute, everything before launch. (2) Presentation: 2D
+  views feel cheap; the map's semantics are at their limit (heights of things, far places).
+  (3) The loop itself: build choices are guesses from a sparse mental model, nothing tells you
+  until you fly, and once flown the flight is "spoiled"; only the next mark matters, and when
+  marks ran out it felt done. The imaging game always had something happening to watch
+  (predictable ground tracks, unpredictable requests, earlier choices playing out). Here
+  nothing happens unless you act, and each response plays out at once.
+- Telemetry from this playthrough: 15 flights, 5 lost at sea. 309 of 591 button presses were
+  "Sleep until morning": money ran out by day 3, and each later rocket was paid for by
+  sleeping 40 to 60 days for club dues (the game ended on day 298).
