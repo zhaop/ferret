@@ -756,5 +756,5 @@ locked parts.
 - "This game is much more pleasant to play when I can see all these things." The same loop
   (hit marks, get unlocks, build bigger rockets) with the visual upgrade: "I am loving it and
   would likely play it until I get all the marks", which happens pretty quickly.
-- Suspects it will get old quickly after that. Not as replayable as the imaging business yet.
-  So presentation was a real part of the earlier flatness, and the loop is the other part.
+- Suspects it will get old quickly after that: "definitely not as replayable as the imaging
+  business yet". Time to throw around ideas for the loop again.
