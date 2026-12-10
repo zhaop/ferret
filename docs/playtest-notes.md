@@ -761,3 +761,10 @@ locked parts.
 - On the fantasy: "we're letting the player build a space enterprise." The student rocketry
   team is a good start, but the lead is no longer sure it can sustain all the way to space.
   Look to real small space companies and fledgling national agencies for inspiration instead.
+- The coastal range (early Rocket Lab, Thumba, Esrange) is compelling. National agencies feel
+  overdone in rocket games. A satellite-first company is intriguing, but it assumes players
+  know what an orbit is and why it is useful. Filling that gap is why the lead keeps thinking
+  about rockets: not to retrace NASA or the Soviet program, but to introduce the concepts one
+  at a time inside a fantasy with a vision to build toward.
+- No sunk costs: find the game loop first, for its own sake. Controls and what the player sees
+  fall out of it, and only then decide whether to build on Rocket field or start again.
