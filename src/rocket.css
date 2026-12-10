@@ -428,7 +428,7 @@ button.go:disabled {
   position: fixed;
   left: 340px;
   right: 0;
-  top: 14px;
+  bottom: 48px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -441,4 +441,176 @@ button.go:disabled {
   background: rgba(43, 42, 38, 0.86);
   color: #f6f1e3;
   font-size: 14px;
+}
+
+#shop {
+  position: fixed;
+  left: 356px;
+  top: 16px;
+  bottom: 44px;
+  width: min(860px, calc(100vw - 372px - 150px));
+  display: none;
+  grid-template-columns: 190px 1fr 170px;
+  gap: 14px;
+  padding: 14px 16px;
+  box-sizing: border-box;
+  overflow-y: auto;
+  background: #f6f1e3;
+  border: 1px solid #8c7f62;
+  border-radius: 8px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.3);
+}
+#shop h3 {
+  margin-top: 0;
+}
+.shop-col {
+  min-width: 0;
+}
+.slots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.slot {
+  width: 86px;
+  padding: 6px 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  border: 1px solid #d4c9ad;
+  border-radius: 6px;
+  background: #fffaf0;
+  font-size: 12px;
+  text-align: center;
+}
+.slot.on {
+  border-color: #2b2a26;
+  box-shadow: inset 0 0 0 1px #2b2a26;
+}
+.slot button {
+  width: 100%;
+  margin: 0;
+  padding: 2px 4px;
+  font-size: 12px;
+}
+.slot button em,
+.till button em {
+  display: block;
+  font-style: normal;
+  font-size: 11px;
+  opacity: 0.8;
+}
+.mini {
+  width: 44px;
+  height: 100px;
+}
+.mini svg {
+  width: 100%;
+  height: 100%;
+}
+.mini.kit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 60px;
+  margin: 20px 0;
+  border: 1.5px dashed #8c7f62;
+  background: #e6d9b8;
+  color: #6b6048;
+}
+.bench .paint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.bench .paint input {
+  width: 150px;
+  margin-right: 8px;
+}
+.bench .rocket {
+  position: relative;
+  height: calc(100% - 44px);
+  min-height: 430px;
+}
+.bench .rocket > svg {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 100%;
+  width: auto;
+}
+.bench .chips {
+  position: absolute;
+  left: 44%;
+  right: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.bench .chips::before {
+  content: "";
+  position: absolute;
+  left: -64px;
+  top: 14px;
+  width: 58px;
+  border-top: 1px solid #8c7f62;
+}
+.bench .chips button {
+  padding: 3px 8px;
+  font-size: 13px;
+}
+.bench .chips button em {
+  display: block;
+  font-style: normal;
+  font-size: 11px;
+  opacity: 0.75;
+}
+.till {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.till button {
+  width: 100%;
+  margin: 0;
+}
+.till .scale {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: #5d5543;
+}
+.swing {
+  width: 120px;
+  height: 120px;
+  align-self: center;
+}
+.swing .around {
+  animation: around 2.4s linear infinite;
+}
+.swing .wobble,
+.swing .tumble {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.swing .wobble {
+  animation: wobble 0.5s ease-in-out infinite alternate;
+}
+.swing .tumble {
+  animation: around 0.45s linear infinite reverse;
+}
+@keyframes around {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes wobble {
+  from {
+    transform: rotate(-28deg);
+  }
+  to {
+    transform: rotate(28deg);
+  }
 }

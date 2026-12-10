@@ -953,7 +953,8 @@ function build() {
   if (rocket.where !== "carried" && carried().length < 2) rocket.where = "carried";
   record("build", { id: rocket.id, refit: d.base !== null, cost, ...specOf(rocket), dryKg: r1(dryMass(rocket) * 100) / 100,
     margins: MOTORS.map((_, i) => r1(marginOf(rocket, i) * 100) / 100) });
-  state.draft = freshDraft();
+  const numbered = /^(.*?)(?: (\d+))?$/.exec(rocket.name)!;
+  state.draft = { ...freshDraft(), fins: d.fins, chute: d.chute, cam: d.cam, alt: d.alt, bea: d.bea, ballast: d.ballast, motor: d.motor, color: d.color, name: `${numbered[1]} ${Number(numbered[2] ?? 1) + 1}` };
   skip(time);
   say(`${rocket.name} is ready to fly${rocket.where === "carried" ? ", and under your arm" : ", on the shelf"}.`);
 }
@@ -2574,6 +2575,112 @@ const dotOf = (r: Rocket) => `<span class="dot" style="background:${r.color}"></
 const steadiness = (m: number) =>
   m < 0.25 ? `<span class="bad">Swung on a string, it tumbles: it will cartwheel.</span>` : m < 0.45 ? "Swung on a string, it wobbles: it will fly, but not quite straight." : "Swung on a string, it points straight.";
 
+// ---------- The workshop, as a place: the shelf, the bench with the rocket on it, the stores ----------
+
+type Spec = Pick<Rocket, "color" | "fins" | "chute" | "cam" | "alt" | "bea" | "ballast" | "motor">;
+const INK = "#2b2a26";
+/** A rocket standing nose up, as a drawing 200 wide and 470 tall. */
+function rocketSVG(d: Spec, opts: { marks?: boolean; parts?: Parts } = {}) {
+  const len = [36, 60, 92, 132][d.motor];
+  const wide = [14, 18, 24, 26][d.motor];
+  const p = opts.parts;
+  const crushed = p?.body === "crushed";
+  const finPts = d.fins ? "78,326 40,428 78,404" : "78,358 48,424 78,408";
+  const fins = p?.fins === "missing" ? `<polygon points="${finPts}" fill="${d.color}" stroke="${INK}" stroke-width="2"/>`
+    : `<polygon points="${finPts}" fill="${d.color}" stroke="${INK}" stroke-width="2"/><polygon points="${finPts}" fill="${d.color}" stroke="${INK}" stroke-width="2" transform="translate(200,0) scale(-1,1)"/>`;
+  const cargo = [
+    d.alt ? `<g><circle cx="100" cy="112" r="9" fill="#f6f1e3" stroke="${INK}" stroke-width="1.5"/><line x1="100" y1="112" x2="105" y2="106" stroke="#c7482b" stroke-width="2"/></g>` : "",
+    d.cam ? `<g><rect x="88" y="126" width="24" height="18" rx="2" fill="#3a3a3a" stroke="${INK}"/><circle cx="100" cy="135" r="5.5" fill="#8fb7d6" stroke="#111"/></g>` : "",
+    d.bea ? `<g><rect x="92" y="150" width="16" height="12" fill="#2f6fb0" stroke="${INK}"/><path d="M100 150 v-7 M95 145 q5 -6 10 0" fill="none" stroke="${INK}" stroke-width="1.5"/></g>` : "",
+  ].join("");
+  const chute =
+    d.chute === 0 ? ""
+    : d.chute === 1 ? `<path d="M88 186 q12 8 0 16 q-12 8 0 16 q12 8 0 16" fill="none" stroke="#e0a526" stroke-width="5" stroke-linecap="round"/>`
+    : `<path d="M${100 - 8 - d.chute * 3} 232 a${8 + d.chute * 3} ${22 + d.chute * 5} 0 0 1 ${16 + d.chute * 6} 0 z" fill="#f2efe6" stroke="${INK}" stroke-width="1.5"/>${d.chute === 4 ? `<circle cx="100" cy="186" r="5" fill="#f2efe6" stroke="${INK}"/>` : ""}`;
+  const weight = d.ballast ? `<circle cx="100" cy="${78 - d.ballast / 40}" r="${4 + d.ballast / 45}" fill="#4a4a4a" stroke="${INK}"/>` : "";
+  // The balance: the weight has to sit ahead of where the air pushes, or it tumbles.
+  const m = marginOf(d, d.motor);
+  const push = d.fins ? 330 : 300;
+  const heavy = clamp(push - m * 85, 70, 415);
+  const marks = !opts.marks ? "" : `
+    <g font-family="system-ui" font-size="11">
+      <line x1="40" y1="${push}" x2="78" y2="${push}" stroke="#2f6fb0" stroke-width="1.5"/><circle cx="34" cy="${push}" r="6" fill="none" stroke="#2f6fb0" stroke-width="2"/>
+      <text x="4" y="${push + 18}" fill="#2f6fb0">air</text>
+      <line x1="40" y1="${heavy}" x2="78" y2="${heavy}" stroke="${m < 0.25 ? "#c7482b" : INK}" stroke-width="1.5"/>
+      <circle cx="34" cy="${heavy}" r="6" fill="${m < 0.25 ? "#c7482b" : INK}"/><path d="M34 ${heavy - 6} v12 M28 ${heavy} h12" stroke="#fff" stroke-width="1.5"/>
+      <text x="4" y="${heavy - 10}" fill="${m < 0.25 ? "#c7482b" : INK}">weight</text>
+    </g>`;
+  return `<svg viewBox="0 0 200 470" xmlns="http://www.w3.org/2000/svg">
+    ${fins}
+    <path d="M78 90 Q100 -14 122 90 Z" fill="${d.color}" stroke="${INK}" stroke-width="2"/>
+    <rect x="78" y="90" width="44" height="330" fill="${d.color}" stroke="${INK}" stroke-width="2"/>
+    <rect x="84" y="98" width="32" height="70" rx="3" fill="rgba(255,255,255,0.75)" stroke="${INK}"/>
+    <rect x="84" y="176" width="32" height="64" rx="3" fill="rgba(255,255,255,0.45)" stroke="${INK}" stroke-dasharray="3 3"/>
+    ${cargo}${chute}${weight}
+    <rect x="${100 - wide / 2}" y="${420 - len}" width="${wide}" height="${len}" fill="#5a5750" stroke="${INK}" stroke-width="1.5"/>
+    <path d="M${100 - wide / 2 + 2} 420 l-4 ${10 + d.motor * 3} h${wide + 4} l-4 -${10 + d.motor * 3} z" fill="#3a3834" stroke="${INK}"/>
+    ${p && p.body !== "ok" ? `<path d="M80 ${crushed ? 150 : 270} l14 10 l-8 12 l16 12 l-10 14 l18 10" fill="none" stroke="${INK}" stroke-width="${crushed ? 4 : 2}"/>` : ""}
+    ${marks}
+  </svg>`;
+}
+/** Swung around on a string: a steady rocket points along its path, a poor one wobbles or tumbles. */
+function swingSVG(m: number) {
+  const kind = m < 0.25 ? "tumble" : m < 0.45 ? "wobble" : "steady";
+  return `<svg class="swing" viewBox="-50 -50 100 100"><circle r="36" fill="none" stroke="#b9ae93" stroke-dasharray="2 4"/>
+    <g class="around"><line x1="0" y1="0" x2="0" y2="-36" stroke="${INK}" stroke-width="0.8"/>
+      <g transform="translate(0,-36)"><g class="${kind}"><path d="M-13 0 h20 l6 0 l-6 -3 h-20 z M-13 -3 l-5 -4 v11 l5 -4" fill="${kind === "tumble" ? "#c7482b" : INK}"/></g></g></g>
+    <circle r="2.5" fill="${INK}"/></svg>`;
+}
+
+function shopHTML() {
+  const d = state.draft;
+  const cost = draftCost(d);
+  const full = carried().length >= 2;
+  const mini = (r: Rocket) => `<div class="mini">${rocketSVG(r, { parts: r.parts })}</div>`;
+  const state1 = (r: Rocket) => r.fl ? "flown, not opened" : r.parts.body === "crushed" ? "a wreck" : r.ready ? "ready" : "needs a refit";
+  const slot = (r: Rocket, held: boolean) => `<div class="slot ${d.base === r.id ? "on" : ""}">
+      ${mini(r)}<b>${r.name}</b><span class="${r.ready ? "good" : "dim"}">${state1(r)}</span>
+      ${r.fl ? act("open", r.id, "Open it up<em>30 min</em>", `class="go"`)
+        : r.parts.body === "crushed" ? "" : act("base", r.id, d.base === r.id ? "On the bench" : "To the bench", d.base === r.id ? "disabled" : "")}
+      ${held ? act("drop", r.id, "Shelve") : r.fl ? "" : act("take", r.id, "Take", full ? "disabled" : "")}
+    </div>`;
+  const shelf = state.rockets.filter((r) => r.where === "shelf");
+  const chip = (group: string, v: number | string, label: string, on: boolean, price = "") => choice(group, v, label, on, price);
+  const base = d.base === null ? null : rocketOf(d.base);
+  return `
+    <div class="shop-col shelf">
+      <h3>In your hands</h3>
+      <div class="slots">${carried().map((r) => slot(r, true)).join("") || `<span class="dim">Nothing</span>`}</div>
+      <h3>Shelf</h3>
+      <div class="slots">${shelf.map((r) => slot(r, false)).join("")}
+        <div class="slot ${d.base === null ? "on" : ""}"><div class="mini kit">kit</div><b>New kit</b><span class="dim">$${KIT_COST}</span>${act("base", "new", d.base === null ? "On the bench" : "To the bench", d.base === null ? "disabled" : "")}</div>
+      </div>
+    </div>
+    <div class="shop-col bench">
+      <div class="paint"><input type="text" id="name" maxlength="18">
+        ${COLORS.map((c) => `<button class="swatch ${d.color === c ? "on" : ""}" style="background:${c}" data-act="color" data-v="${c}"></button>`).join("")}</div>
+      <div class="rocket">${rocketSVG(d, { marks: true, parts: base && !base.ready ? { ...base.parts, fins: "ok", body: base.parts.body } : undefined })}
+        <div class="chips" style="top:6%">${BALLASTS.map(([b, n]) => state.best >= n || d.ballast === b ? chip("ballast", b, b ? `${b} g` : "No weight", d.ballast === b) : "").join("")}</div>
+        <div class="chips" style="top:23%">${CARGO_KEYS.map((k) => state.best >= CARGO_NEEDS[k] || d[k] ? chip("cargo", k, CARGO[k].name, d[k], `$${CARGO[k].cost}`) : "").join("")}</div>
+        <div class="chips" style="top:40%">${CHUTES.map((c, i) => state.best >= CHUTE_NEEDS[i] || d.chute === i ? chip("chute", i, c.name, d.chute === i, c.cost ? `$${c.cost}` : "") : "").join("")}</div>
+        <div class="chips" style="top:66%">${FINS.map((f, i) => chip("fins", i, `${f.name} fins`, d.fins === i, `$${f.cost}`)).join("")}</div>
+        <div class="chips" style="top:82%">${MOTORS.map((x, i) => state.best >= x.needs ? chip("motor", i, x.name, d.motor === i, `${x.thrust} N for ${x.burn} s, $${x.cost}`) : "").join("")}</div>
+      </div>
+    </div>
+    <div class="shop-col till">
+      ${swingSVG(marginOf(d, d.motor))}
+      <div class="scale">${Math.round((dryMass(d) + MOTORS[d.motor].mass) * 1000)} g</div>
+      <button class="go" data-act="build" ${cost > state.money ? "disabled" : ""}>${d.base === null ? "Build" : "Refit"}<em>$${cost}, ${duration(draftTime(d))}</em></button>
+      <h3>Stores</h3>
+      ${act("buy", "flag", "Flag<em>$2</em>", state.money < 2 ? "disabled" : "")}
+      ${act("buy", "mast", "Antenna mast<em>$60</em>", state.money < 60 ? "disabled" : "")}
+      ${state.best >= 300 && wireLength() < LONG_WIRE ? act("buy", "wire", `${LONG_WIRE} m launch wire<em>$${LONG_WIRE_COST}</em>`, state.money < LONG_WIRE_COST ? "disabled" : "") : ""}
+      <h3>Bed</h3>
+      ${act("sleep", 0, "Sleep until morning")}
+      ${act("outside", 0, "Step outside")}
+    </div>`;
+}
+
 function workbenchHTML() {
   const d = state.draft;
   const fit = state.rockets.filter((r) => (r.where === "shelf" || r.where === "carried") && !r.fl && r.parts.body !== "crushed");
@@ -2663,23 +2770,6 @@ function panelHTML(): string {
     }
   }
 
-  if (atHut()) {
-    const shelf = state.rockets.filter((r) => r.where === "shelf");
-    const unopened = state.rockets.filter((r) => (r.where === "shelf" || r.where === "carried") && r.fl);
-    html += unopened.map((r) => {
-      const jobs = [r.alt && "read the altimeter", r.cam && "develop the film", "look it over"].filter(Boolean) as string[];
-      return `<button class="go" data-act="open" data-v="${r.id}">Open ${r.name} up: ${listText(jobs)} (30 min)</button>`;
-    }).join("");
-    if (shelf.length) {
-      html += `<h3>On the shelf</h3><ul>${shelf.map((r) => `<li>${dotOf(r)}<b>${r.name}</b>, ${r.flights} flight${r.flights === 1 ? "" : "s"}: ${r.parts.body === "crushed" ? "a wreck, kept" : needs(r)} ${act("take", r.id, "Take", full ? "disabled" : "")}</li>`).join("")}</ul>`;
-    }
-    html += workbenchHTML();
-    html += `<h3>Stores</h3><div class="row"><span>Buy</span><div>
-        ${act("buy", "mast", "Antenna mast<em>$60</em>", state.money < 60 ? "disabled" : "")}${act("buy", "flag", "Flag<em>$2</em>", state.money < 2 ? "disabled" : "")}${state.best >= 300 && wireLength() < LONG_WIRE ? act("buy", "wire", `${LONG_WIRE} m launch wire<em>$${LONG_WIRE_COST}</em>`, state.money < LONG_WIRE_COST ? "disabled" : "") : ""}
-      </div></div>
-      <button class="wide" data-act="sleep">Sleep until morning</button>`;
-  }
-
   const out = state.rockets.filter((r) => r.where === "ground" && !r.known && (r.clues.length || r.homing));
   if (out.length) {
     html += `<h3>Not found yet</h3><ul>${out.map((r) => `<li>${dotOf(r)}<b>${r.name}</b> ${act("stop", r.id, "Stop looking")}</li>`).join("")}</ul>`;
@@ -2764,6 +2854,12 @@ function render() {
     }
   }
 
+  const inside = atHut() && !state.you.to && viewing === null && !flying().length;
+  $("shop").style.display = inside ? "grid" : "none";
+  if (inside && changed($("shop"), shopHTML())) {
+    const name = document.getElementById("name") as HTMLInputElement | null;
+    if (name) name.value = state.draft.name;
+  }
   const up = flying()[0];
   sky.style.display = up ? "block" : "none";
   if (up) {
@@ -2815,6 +2911,7 @@ document.addEventListener("pointerdown", (e) => {
   else if (name === "drop") putDown(r);
   else if (name === "pickup") pickUp(r);
   else if (name === "take") r.where = "carried";
+  else if (name === "outside") you.to = [-4, -10];
   else if (name === "set") {
     r.where = "pad";
     // Look closer: the wire and the blast area are a matter of meters.
