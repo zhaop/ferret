@@ -727,3 +727,10 @@ locked parts.
 - Telemetry from this playthrough: 15 flights, 5 lost at sea. 309 of 591 button presses were
   "Sleep until morning": money ran out by day 3, and each later rocket was paid for by
   sleeping 40 to 60 days for club dues (the game ended on day 298).
+- Follow-up: the lead sees an instinct in these sessions to turn the game into a text game
+  ("need more information? let me add another line in the sidebar"). The most interesting parts
+  are visual: the small launch view, and hiking the map while it is mostly unseen. The most
+  tedious are reading text and buttons and making choices, "almost like a conversation with an
+  AI". "I'm a character in a world, not a character in a novel." Didn't know they had a
+  handheld receiver; thought they were hearing the beacon. Agrees more with treating small
+  rockets as a short prologue and getting to things that stay up.
