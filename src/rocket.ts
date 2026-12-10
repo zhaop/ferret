@@ -268,9 +268,11 @@ const save = () => {
   localStorage.setItem(SAVE_KEY, JSON.stringify(state));
 };
 const rocketOf = (id: number | null) => state.rockets.find((r) => r.id === id)!;
+const toasts: { text: string; at: number }[] = [];
 function say(text: string) {
   state.notes.unshift(`${clockText(state.clock)} ${text}`);
   state.notes.length = Math.min(state.notes.length, 6);
+  toasts.push({ text, at: performance.now() });
   record("say", { text });
 }
 
@@ -1669,6 +1671,95 @@ function drawRelief(mine: number) {
   reliefAt = mine;
 }
 const MIN_SCALE = 0.09; // zoomed all the way out, about 5 km each way
+const LEAN_PX = 6; // pixels on the map for each degree the rail leans
+/** Where on the screen the end of the rail's arrow is. */
+function leanHandle() {
+  const [px, py] = padSpot() ?? [0, 0];
+  const az = state.rail.az * DEG;
+  return [sx(px) + Math.sin(az) * state.rail.tilt * LEAN_PX, sy(py) - Math.cos(az) * state.rail.tilt * LEAN_PX];
+}
+
+// ---------- Things you can act on, shown where they are ----------
+type Tag = { key: string; x: number; y: number; up: number; html: string; far?: string; below?: boolean };
+const tagEls = new Map<string, { el: HTMLElement; html: string }>();
+function worldTags(): Tag[] {
+  const you = state.you;
+  const tags: Tag[] = [];
+  const full = carried().length >= 2;
+  const spot = padSpot();
+  const waiting = onPad();
+  const inAir = flying().length > 0;
+  if (!atHut()) tags.push({ key: "hut", x: HUT[0], y: HUT[1], up: 8, html: act("walk", "hut", "Workshop"), far: "Workshop" });
+  if (spot && !atPad() && !inAir && !(waiting && nearYou(spot[0], spot[1], wireLength() + 10))) tags.push({ key: "pad", x: spot[0], y: spot[1], up: 8, html: act("walk", "pad", waiting ? `${dotOf(waiting)}${waiting.name} on the pad` : "Pad"), far: "Pad" });
+  for (const r of state.rockets) {
+    if (r.where !== "ground" || !r.known || nearYou(r.x, r.y, 14)) continue;
+    tags.push({ key: `r${r.id}`, x: r.x, y: r.y, up: 12, html: act("fetch", r.id, `${dotOf(r)}${full ? `${r.name}` : `Fetch ${r.name}`}`), far: r.name });
+  }
+  // What your hands can do, where you stand.
+  const mine: string[] = [];
+  if (waiting && spot && !inAir) {
+    const m = MOTORS[waiting.motor];
+    const d = Math.hypot(you.x - spot[0], you.y - spot[1]);
+    if (m.keep >= wireLength()) mine.push(`<button disabled>The ${wireLength()} m wire is too short: this motor needs ${m.keep} m</button>`);
+    else if (d >= m.keep && d <= wireLength() + 0.5) mine.push(dark() ? `<button class="go" disabled>Too dark to launch</button>` : `<button class="go launch" data-act="launch">Launch</button>`);
+    else if (atPad() && !you.to) mine.push(act("wireout", 0, "Walk out with the wire"));
+    if (atPad() && !you.to) mine.push(act("unpad", waiting.id, "Take it off the pad", full ? "disabled" : ""));
+  }
+  if (atPad() && !waiting && !inAir && !you.to) {
+    for (const r of carried()) if (r.ready) mine.push(act("set", r.id, `${dotOf(r)}Set ${r.name} on the pad`));
+  }
+  for (const r of state.rockets) {
+    if (r.where === "ground" && r.known && nearYou(r.x, r.y, 14)) mine.push(act("pickup", r.id, `${dotOf(r)}${r.inTree ? `Climb for ${r.name} (20 min)` : `Pick up ${r.name}`}`, full ? "disabled" : ""));
+  }
+  if (mine.length) tags.push({ key: "you", x: you.x, y: you.y, up: -12, html: mine.join(""), below: true });
+  return tags;
+}
+function drawTags() {
+  const layer = $("world");
+  const seen = new Set<string>();
+  for (const t of worldTags()) {
+    let x = sx(t.x);
+    let y = sy(t.y) - t.up;
+    const off = x < 20 || x > W - 20 || y < 20 || y > H - 20;
+    if (off && !t.far) continue;
+    seen.add(t.key);
+    let html = t.html;
+    if (off) {
+      // Out of view: it waits at the edge of the map, in its direction, with how far it is.
+      const d = Math.hypot(t.x - state.you.x, t.y - state.you.y);
+      const a = Math.atan2(sx(t.x) - W / 2, -(sy(t.y) - H / 2)) / DEG;
+      html = html.replace("</button>", ` <span class="away"><i style="transform:rotate(${Math.round(a)}deg)">&#8593;</i>${meters(d < 1000 ? Math.round(d / 10) * 10 : d)}</span></button>`);
+      const k = Math.min((W / 2 - 70) / Math.max(1, Math.abs(x - W / 2)), (H / 2 - 50) / Math.max(1, Math.abs(y - H / 2)));
+      x = W / 2 + (x - W / 2) * k;
+      y = H / 2 + (y - H / 2) * k + 20;
+    }
+    let tag = tagEls.get(t.key);
+    if (!tag) {
+      tag = { el: document.createElement("div"), html: "" };
+      tag.el.className = "tag";
+      layer.append(tag.el);
+      tagEls.set(t.key, tag);
+    }
+    if (tag.html !== html) {
+      tag.el.innerHTML = tag.html = html;
+    }
+    tag.el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px) translate(-50%, ${t.below ? "0" : "-100%"})`;
+  }
+  for (const [key, tag] of tagEls) {
+    if (seen.has(key)) continue;
+    tag.el.remove();
+    tagEls.delete(key);
+  }
+  // What just happened, said over the map for a few seconds.
+  while (toasts.length && performance.now() - toasts[0].at > 7000) toasts.shift();
+  const text = toasts.slice(-3).map((t) => `<div>${t.text}</div>`).join("");
+  const box = $("toasts");
+  if (box.dataset.text !== text) {
+    box.innerHTML = text;
+    box.dataset.text = text;
+  }
+}
+
 function drawMap() {
   const dpr = window.devicePixelRatio || 1;
   // The map stays with you.
@@ -1752,7 +1843,7 @@ function drawMap() {
   const ink = "#2b2a26";
   if (view.s > 0.9) {
     ctx.fillStyle = ink;
-    for (const [label, x, y] of [["workshop", -32, 12], ["antenna", -11, 20], ...(padSpot() ? [["launch pad", padSpot()![0] + 3, padSpot()![1] + 3] as const] : []), ["track to the road", -150, -105]] as const) {
+    for (const [label, x, y] of [...(atHut() ? [["workshop", -32, 12] as const] : []), ["antenna", -11, 20], ["track to the road", -150, -105]] as const) {
       ctx.fillText(label, sx(x) + 4, sy(y) - 4);
     }
   }
@@ -1838,16 +1929,43 @@ function drawMap() {
   // Lines toward rockets you have not found, and the rockets you know about.
   let row = 0;
   for (const r of state.rockets) {
-    if (r.where === "pad" && state.rail.tilt) {
-      const az = state.rail.az * DEG;
-      const reach = 30 + state.rail.tilt * 6;
-      ctx.strokeStyle = "#c7482b";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
+    if (r.where === "pad") {
+      // The rail's lean, as an arrow from the pad: at the pad you take hold of its end and pull.
+      const [hx, hy] = leanHandle();
       const [px, py] = padSpot() ?? [0, 0];
-      ctx.moveTo(sx(px), sy(py));
-      ctx.lineTo(sx(px) + Math.sin(az) * reach, sy(py) - Math.cos(az) * reach);
-      ctx.stroke();
+      const hold = atPad() && !flying().length;
+      if (hold) {
+        ctx.strokeStyle = "rgba(199, 72, 43, 0.35)";
+        ctx.lineWidth = 1;
+        for (const deg of [5, 10, 15]) {
+          ctx.beginPath();
+          ctx.arc(sx(px), sy(py), deg * LEAN_PX, 0, 7);
+          ctx.stroke();
+        }
+        ctx.fillStyle = "rgba(160, 55, 30, 0.8)";
+        ctx.font = "10px system-ui";
+        ctx.fillText("15°", sx(px) + 15 * LEAN_PX + 3, sy(py) + 3);
+        ctx.font = "12px system-ui";
+      }
+      if (state.rail.tilt) {
+        ctx.strokeStyle = "#c7482b";
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(sx(px), sy(py));
+        ctx.lineTo(hx, hy);
+        ctx.stroke();
+      }
+      if (hold) {
+        ctx.fillStyle = "#c7482b";
+        ctx.strokeStyle = "#fff";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(hx, hy, 7, 0, 7);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = "#7a2a17";
+        ctx.fillText(state.rail.tilt ? `leans ${state.rail.tilt}°` : "pull to lean the rail", hx + 11, hy - 8);
+      }
     }
     if (r.where !== "ground" && r.where !== "air") continue;
     const lines = r.known ? [] : [...r.clues, ...(r.homing ? [{ kind: "beacon", x: r.homing[0], y: r.homing[1], az: r.homing[2], label: `${r.name}'s beacon, from here` }] : [])];
@@ -1873,7 +1991,6 @@ function drawMap() {
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = ink;
-      ctx.fillText(r.name, sx(r.x) + 9, sy(r.y) + 4);
     }
   }
 
@@ -1916,9 +2033,20 @@ function drawMap() {
     ctx.moveTo(sx(px), sy(py));
     ctx.lineTo(sx(ex), sy(ey));
     ctx.stroke();
-    if (d <= wireLength() + 0.5) {
-      // The blast area: keep out while it fires.
+    {
+      // Where the wire lets you stand, and the blast area inside it: keep out while it fires.
       const keep = MOTORS[onIt.motor].keep;
+      if (wireLength() > keep) {
+        ctx.fillStyle = d >= keep && d <= wireLength() + 0.5 ? "rgba(61, 138, 85, 0.22)" : "rgba(61, 138, 85, 0.1)";
+        ctx.beginPath();
+        ctx.arc(sx(px), sy(py), wireLength() * view.s, 0, 7);
+        ctx.arc(sx(px), sy(py), keep * view.s, 0, 7, true);
+        ctx.fill();
+        ctx.strokeStyle = "rgba(61, 138, 85, 0.6)";
+        ctx.beginPath();
+        ctx.arc(sx(px), sy(py), wireLength() * view.s, 0, 7);
+        ctx.stroke();
+      }
       ctx.fillStyle = "rgba(199, 72, 43, 0.07)";
       ctx.strokeStyle = "rgba(199, 72, 43, 0.5)";
       ctx.setLineDash([4, 4]);
@@ -2474,10 +2602,7 @@ function padHTML(r: Rocket) {
   return `
     <h3>${dotOf(r)}${r.name} is on the pad</h3>
     <p class="dim">${m.name} motor, ${FINS[r.fins].name.toLowerCase()} fins, ${CHUTES[r.chute].name.toLowerCase()}, carrying ${CARGO_KEYS.filter((k) => r[k]).map((k) => CARGO[k].name.toLowerCase()).join(", ") || "nothing"}${r.ballast ? `, ${r.ballast} g in the nose` : ""}. ${r.flights ? `Flown ${r.flights} time${r.flights > 1 ? "s" : ""}.` : "Never flown."}</p>
-    <div class="row"><span>Lean toward</span><div><input type="range" id="rail-az" min="0" max="355" step="5"></div></div>
-    <div class="row"><span>Lean</span><div><input type="range" id="rail-tilt" min="0" max="15" step="1"></div></div>
-    <p id="rail-text"></p>
-    ${act("unpad", r.id, "Take it off the pad", carried().length >= 2 ? "disabled" : "")}`;
+`;
 }
 
 function panelHTML(): string {
@@ -2491,9 +2616,7 @@ function panelHTML(): string {
       ${next ? `<div class="cards">${prize.length ? prize.map((u) => `<div class="card"><b>${u.name}</b><span>${u.detail}</span></div>`).join("") : `<div class="card none">Nothing new yet</div>`}</div>
       <div class="how">Bring home an altimeter that measured it.</div>` : ""}
     </div>
-    <div class="row"><span>Walk to</span><div>
-      ${act("walk", "hut", "The workshop", atHut() ? "disabled" : "")}${act("walk", "pad", "The pad", atPad() || !padSpot() ? "disabled" : "")}
-    </div></div>`;
+    `;
 
   const b = state.balloon;
   if (b && dayOf(b.clock) === dayOf(state.clock)) {
@@ -2522,31 +2645,11 @@ function panelHTML(): string {
     </ul>`;
   }
 
-  const lying = state.rockets.filter((r) => r.where === "ground" && r.known && nearYou(r.x, r.y, 14));
-  if (lying.length) {
-    html += `<h3>At your feet</h3><ul>${lying.map((r) => `<li>${dotOf(r)}<b>${r.name}</b>${r.inTree ? ", up in a tree" : ""}: ${condition(r, r.parts)} ${act("pickup", r.id, r.inTree ? "Climb for it (20 min)" : "Pick up", full ? "disabled" : "")}</li>`).join("")}</ul>`;
-  }
-
   const flagsHere = state.flags.map((flag, i) => ({ flag, i })).filter(({ flag }) => nearYou(flag.x, flag.y, 14));
   const mastsHere = state.masts.map((m, i) => ({ m, i })).filter(({ m, i }) => i > 0 && nearYou(m[0], m[1], 14));
   if (flagsHere.length || mastsHere.length) {
     html += `<ul>${flagsHere.map(({ flag, i }) => `<li>A flag: ${flag.label} ${act("unflag", i, "Take it up")}</li>`).join("")}
       ${mastsHere.map(({ i }) => `<li>An antenna mast ${act("unmast", i, "Take it down")}</li>`).join("")}</ul>`;
-  }
-
-  // Out on the wire: the launch controller in your hands.
-  const waiting = onPad();
-  const [padX, padY] = padSpot() ?? [0, 0];
-  const wireOut = Math.hypot(you.x - padX, you.y - padY);
-  if (waiting && !flying().length && wireOut < wireLength() + 60) {
-    const m = MOTORS[waiting.motor];
-    const why = dark() ? "Too dark to launch"
-      : wireOut < m.keep ? `Walk out of the blast area to launch: ${m.keep} to ${wireLength()} m from the pad`
-      : wireOut > wireLength() + 0.5 ? `Walk back to launch: the wire reaches ${wireLength()} m`
-      : "";
-    html += `<h3>${dotOf(waiting)}Launch control</h3>
-      <button class="go" data-act="launch" ${why ? "disabled" : ""}>${why || `Launch ${waiting.name}`}</button>
-      <p class="dim">You are ${Math.round(wireOut)} m from the pad.</p>`;
   }
 
   if (atPad()) {
@@ -2577,12 +2680,11 @@ function panelHTML(): string {
       <button class="wide" data-act="sleep">Sleep until morning</button>`;
   }
 
-  const out = state.rockets.filter((r) => r.where === "ground" && !nearYou(r.x, r.y, 14) && (r.known || r.clues.length || r.homing));
+  const out = state.rockets.filter((r) => r.where === "ground" && !r.known && (r.clues.length || r.homing));
   if (out.length) {
-    html += `<h3>Out there</h3><ul>${out.map((r) => `<li>${dotOf(r)}<b>${r.name}</b>: ${r.known ? `lying ${meters(Math.round(Math.hypot(r.x - you.x, r.y - you.y) / 50) * 50)} to the ${compass(bearing(r.x - you.x, r.y - you.y))} ${act("fetch", r.id, carried().length >= 2 ? "Walk there" : "Go and pick it up")}` : `not found ${act("stop", r.id, "Stop looking")}`}</li>`).join("")}</ul>`;
+    html += `<h3>Not found yet</h3><ul>${out.map((r) => `<li>${dotOf(r)}<b>${r.name}</b> ${act("stop", r.id, "Stop looking")}</li>`).join("")}</ul>`;
   }
   html += `<button class="wide" data-act="wait">Wait an hour</button>`;
-  if (state.notes.length) html += `<h3>Lately</h3><ul>${state.notes.map((line) => `<li>${line}</li>`).join("")}</ul>`;
   return html;
 }
 
@@ -2661,8 +2763,6 @@ function render() {
       if (slider) slider.value = String(state.rail[key]);
     }
   }
-  const rail = document.getElementById("rail-text");
-  if (rail) rail.textContent = state.rail.tilt ? `The rail leans ${state.rail.tilt}° toward the ${compass(state.rail.az)}.` : "The rail stands straight up.";
 
   const up = flying()[0];
   sky.style.display = up ? "block" : "none";
@@ -2715,7 +2815,18 @@ document.addEventListener("pointerdown", (e) => {
   else if (name === "drop") putDown(r);
   else if (name === "pickup") pickUp(r);
   else if (name === "take") r.where = "carried";
-  else if (name === "set") r.where = "pad";
+  else if (name === "set") {
+    r.where = "pad";
+    // Look closer: the wire and the blast area are a matter of meters.
+    viewGoal = { cx: 0, cy: 0, s: clamp(170 / Math.max(wireLength(), MOTORS[r.motor].keep + 10), 0.5, 6) };
+  } else if (name === "wireout") {
+    // Walk out with the launch wire, away from the way the rail leans, or else toward the workshop.
+    const [px, py] = padSpot() ?? [0, 0];
+    const m = MOTORS[onPad()!.motor];
+    const az = state.rail.tilt ? (state.rail.az + 180) * DEG : Math.atan2(HUT[0] - px, HUT[1] - py - 12);
+    const out = Math.min(m.keep + 5, wireLength() - 1);
+    you.to = [px + Math.sin(az) * out, py + Math.cos(az) * out];
+  }
   else if (name === "unpad") r.where = "carried";
   else if (name === "open") openUp(r);
   else if (name === "stop") stopLooking(r);
@@ -2798,7 +2909,22 @@ document.addEventListener("input", (e) => {
 });
 
 let drag: { x: number; y: number; moved: number } | null = null;
+let leaning = false;
+function leanTo(e: PointerEvent) {
+  const [px, py] = padSpot() ?? [0, 0];
+  const dx = e.clientX - 340 - sx(px);
+  const dy = e.clientY - sy(py);
+  const tilt = clamp(Math.round(Math.hypot(dx, dy) / LEAN_PX), 0, 15);
+  state.rail.tilt = tilt;
+  if (tilt) state.rail.az = (Math.round(bearing(dx, -dy) / 5) * 5) % 360;
+}
 map.addEventListener("pointerdown", (e) => {
+  const [hx, hy] = leanHandle();
+  if (onPad() && atPad() && !flying().length && Math.hypot(e.clientX - 340 - hx, e.clientY - hy) < 14) {
+    leaning = true;
+    map.setPointerCapture(e.pointerId);
+    return;
+  }
   drag = { x: e.clientX, y: e.clientY, moved: 0 };
   map.setPointerCapture(e.pointerId);
 });
@@ -2810,6 +2936,7 @@ map.addEventListener("pointermove", (e) => {
   $("hint").textContent =
     (level >= 2 ? `${KIND_NAMES[kindAt(px, py)]}, about ${Math.round(elevAt(px, py) / 10) * 10} m above the sea${level < 4 ? ", known roughly" : ""}`
     : level === 1 ? "seen only from far off" : inside && hid[cellOf(px, py)] ? "out of sight from where you have stood" : "unknown land") + ". Click to walk there. Scroll to zoom.";
+  if (leaning) leanTo(e);
   if (!drag) return;
   const dx = e.clientX - drag.x;
   const dy = e.clientY - drag.y;
@@ -2818,6 +2945,11 @@ map.addEventListener("pointermove", (e) => {
   drag.y = e.clientY;
 });
 map.addEventListener("pointerup", (e) => {
+  if (leaning) {
+    leaning = false;
+    record("rail", { lean: state.rail.tilt, leanToward: state.rail.az });
+    return;
+  }
   if (drag && drag.moved <= 4) {
     const x = view.cx + (e.clientX - 340 - W / 2) / view.s;
     const y = view.cy - (e.clientY - H / 2) / view.s;
@@ -2852,10 +2984,12 @@ function frame(now: number) {
   // Time runs at its own pace while something is in the air, fast while you walk, and slowly otherwise.
   // Time runs at its own pace while something flies; a countdown always at the pace of a clock.
   const counting = flying().some((r) => r.fl!.wait);
-  tick(real * (flying().length ? (counting ? 1 : state.warp) : state.you.to ? 150 : 1), true);
+  const drifting = flying().every((r) => r.fl!.apogee);
+  tick(real * (flying().length ? (counting ? 1 : drifting && state.you.to ? Math.max(state.warp, 60) : state.warp) : state.you.to ? 150 : 1), true);
   render();
   unveilStep(now);
   drawMap();
+  drawTags();
   requestAnimationFrame(frame);
 }
 
@@ -2880,7 +3014,7 @@ function frame(now: number) {
     for (let x = -2500; x <= 2500; x += 50) for (let y = -2500; y <= 2500; y += 50) if (elevAt(x, y) > best[2] && kindAt(x, y) !== FOREST) best = [x, y, elevAt(x, y)];
     return best;
   })(),
-  view, W, H, you: state.you, atHut: atHut(), atPad: atPad(), money: state.money, clock: state.clock,
+  view, W, H, pad: padSpot(), rail: state.rail, you: state.you, atHut: atHut(), atPad: atPad(), money: state.money, clock: state.clock,
   rockets: state.rockets.map((r) => ({ id: r.id, name: r.name, where: r.where, x: r.x, y: r.y, known: r.known, parts: r.parts, top: r.fl ? Math.max(0, ...r.fl.samples.map((s) => s[3])) : 0 })),
 });
 
