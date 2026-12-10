@@ -696,3 +696,11 @@ The lead loved the middle way for the launch site: keep the current land, but pu
 flat coastal strip with the sea on one side and the hills behind. They don't mind a rocket
 sometimes coming down in the hills. They chose to try the coast and the weather balloon (the
 first planning tool) together.
+
+Feedback on the flow around a flight (2026-12-09): "in good shape" hid that a flown rocket needs
+a refit, and the pad didn't say what was wrong. Buying the motor at the pad felt like a weird
+concept. The ground tests felt like a button to remember and "reading a novel"; the lead
+didn't read the results and saw no purpose in them. Walking to a fallen rocket and then
+picking it up was two steps, and they sometimes forgot the second. The launch countdown was
+easy to miss, and the launch view climbed in steps. Locked motors should stay hidden like
+locked parts.
