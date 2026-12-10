@@ -4,6 +4,9 @@ This brief records the vision and the ideas discussed before development started
 steers the game by playing it; treat everything below as a starting point, not a specification.
 Ideas marked as candidates were brainstormed and have not been tried.
 
+The lead's direction has moved on since this was written, starting with "After the weekend"
+(2026-12-07) in [playtest-notes.md](playtest-notes.md), which also led to Rocket field.
+
 ## The fantasy
 
 You run a small space startup. You plan and operate space missions that bring in revenue, so

@@ -4,8 +4,10 @@ Ferret is a fast prototype of a browser game about running a small space company
 (the project's owner) is building it with AI agents in focused, interactive sessions, in the
 spirit of a game jam.
 
-Read [docs/brief.md](docs/brief.md) for the game's vision and what this prototype is meant to
-find out.
+The lead's vision and direction change as they play. They are recorded in the lead's own words
+in [docs/playtest-notes.md](docs/playtest-notes.md), newest at the bottom; read it before
+proposing a direction. [docs/brief.md](docs/brief.md) is background written before development
+started.
 
 ## Why this project exists
 
@@ -43,13 +45,8 @@ The repository holds two separate games. Neither imports from the other.
 
 - **Ferret**, the imaging business: `index.html`, `src/main.ts`, `src/style.css`. This is what
   the release workflow builds and uploads.
-- **Rocket field**, started 2026-12-07 after the lead found that Ferret's loop was only about
-  profit (see the end of [docs/playtest-notes.md](docs/playtest-notes.md)): `rocket.html`,
-  `src/rocket.ts`, `src/rocket.css`. You are a person on a map of your plot and the land around
-  it. You build small rockets at the workshop, carry them to the pad, fly them, and walk out to
-  find them; the record and the film are read back at the workshop. Rockets, antennas and
-  flags are objects that stay where they are left. On the dev server it is
-  at `/rocket.html` (http://127.0.0.1:23350/rocket.html on the lead's Mac); `?new` starts a
+- **Rocket field**, started 2026-12-07: `rocket.html`, `src/rocket.ts`, `src/rocket.css`,
+  `src/rocket-tiles.ts`. On the dev server it is at `/rocket.html` (http://127.0.0.1:23350/rocket.html on the lead's Mac); `?new` starts a
   fresh game. It is not part of the itch.io build. It records telemetry too (see below).
 
 ## Commands
