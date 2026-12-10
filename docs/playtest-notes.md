@@ -745,3 +745,8 @@ locked parts.
   is carried, with its actions. Fast dark cloud shadows were very distracting.
 - The height ladder was not understood: why those heights, and why parts sit next to it.
 - Wants to see when a mark was just reached and which buttons are new unlocks.
+- Follow-up at 6facfe4: the flight report had become too spartan for someone who doesn't know
+  what to expect there: "I'm not completely anti-text!" On-map information that is not an
+  action should not look like a button. Things in the same color read as related (the lean
+  rings and the blast area were not). The path in the launch view is expected to be "in the
+  world", not tied to where the viewer walked.
