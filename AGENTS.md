@@ -39,15 +39,22 @@ feedback.
   small tweaks. Keep it short enough to stay readable.
 - Taking screenshots for your own iteration is fine. The lead does not need them in the chat.
 
-## Two prototypes
+## Three prototypes
 
-The repository holds two separate games. Neither imports from the other.
+The repository holds three separate games. Neither imports from the other.
 
 - **Ferret**, the imaging business: `index.html`, `src/main.ts`, `src/style.css`. This is what
   the release workflow builds and uploads.
 - **Rocket field**, started 2026-12-07: `rocket.html`, `src/rocket.ts`, `src/rocket.css`,
   `src/rocket-tiles.ts`. On the dev server it is at `/rocket.html` (http://127.0.0.1:23350/rocket.html on the lead's Mac); `?new` starts a
   fresh game. It is not part of the itch.io build. It records telemetry too (see below).
+- **The range**, started 2026-12-10 after the lead found that Rocket field's loop ran out once
+  the height marks were reached: `range.html`, `src/range.ts`, `src/range.css`. You run a small
+  rocket outfit on a strip of coast, seen from above. Customers pay for instruments carried up
+  and brought back; later for data, time above the air, and things that stay up. The plan for
+  its first hour is in [docs/range-first-hour.md](docs/range-first-hour.md). On the dev server
+  it is at `/range.html` (http://127.0.0.1:23350/range.html); `?new` starts a fresh game. It is
+  not part of the itch.io build. Its telemetry goes to `telemetry/range-<session start time>.jsonl`.
 
 ## Commands
 

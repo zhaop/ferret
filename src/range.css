@@ -1,0 +1,61 @@
+html, body { margin: 0; height: 100%; overflow: hidden; font: 13px/1.35 system-ui, sans-serif; color: #222; background: #5fa8c0; }
+#map { position: fixed; inset: 0; }
+button { font: inherit; padding: 4px 9px; border: 1px solid #b9b4a6; border-radius: 6px; background: #fff; cursor: pointer; }
+button:hover { background: #f3efe4; }
+button.on { background: #2f2f2f; color: #fff; border-color: #2f2f2f; }
+button.go { background: #c8372d; color: #fff; border-color: #a52a22; font-weight: 600; }
+.row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
+.small { font-size: 12px; color: #555; }
+.card, #hud, .job, .toast { background: rgba(255, 255, 255, 0.94); border-radius: 9px; box-shadow: 0 1px 5px rgba(0, 0, 0, 0.25); }
+
+#hud { position: fixed; left: 12px; top: 12px; width: 236px; padding: 9px 11px; }
+#hud .date { font-weight: 700; font-size: 15px; }
+#hud .money { font-size: 20px; font-weight: 700; }
+#hud .money span { font-size: 12px; font-weight: 500; color: #666; margin-left: 4px; }
+
+#strip { position: fixed; left: 50%; top: 10px; transform: translateX(-50%); text-align: center; }
+#strip .cap { display: inline-block; font-size: 11px; color: #333; background: rgba(255, 255, 255, 0.8); border-radius: 6px; padding: 1px 8px; margin-bottom: 4px; }
+#strip .days { display: flex; gap: 4px; justify-content: center; }
+.day { width: 60px; padding: 4px 0 3px; border-radius: 8px; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25); border: 2px solid transparent; position: relative; }
+.day b { display: block; font-size: 11px; }
+.day span { font-size: 11px; color: #444; }
+.day svg { display: block; margin: 0 auto; }
+.day.today { border-color: rgba(0, 0, 0, 0.35); }
+.day.pick { cursor: pointer; }
+.day.pick:hover { border-color: #c8372d; }
+.day.closed { opacity: 0.55; }
+.marks { height: 10px; display: flex; gap: 3px; justify-content: center; }
+.marks i { width: 8px; height: 8px; display: block; opacity: 0.55; }
+.marks i.mine { opacity: 1; }
+.marks i.fly { background: #c8372d; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.marks i.due { background: #222; border-radius: 50%; }
+
+#jobs { position: fixed; left: 12px; top: 172px; width: 258px; display: flex; flex-direction: column; gap: 7px; max-height: calc(100% - 190px); overflow: auto; padding-bottom: 4px; }
+.job { padding: 7px 10px; cursor: pointer; border: 2px solid transparent; }
+.job.sel { border-color: #c8372d; }
+.job.routine { background: rgba(236, 244, 250, 0.95); }
+.who { font-weight: 700; }
+.what { color: #555; font-size: 12px; }
+.want { margin-top: 3px; }
+.want span { color: #666; font-size: 12px; }
+.want span.soon { color: #b3261e; font-weight: 600; }
+.pay { float: right; color: #1c6b2c; }
+.status { font-size: 12px; color: #555; font-style: italic; }
+.motors { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: 6px; }
+.motors button { flex: 1; padding: 4px 2px; font-size: 12px; line-height: 1.25; }
+.motors button span { font-size: 10.5px; color: #1c6b2c; }
+.motors button.short span { color: #b3261e; }
+.motors button.on span { color: #bfe8c6; }
+.motors button.on.short span { color: #ffb4ab; }
+.tip { font-size: 11.5px; color: #555; margin-top: 4px; }
+
+#offer { position: fixed; transform: translate(-50%, -100%); width: 290px; }
+#offer .card::after { content: ""; position: absolute; left: 50%; bottom: -8px; margin-left: -8px; border: 8px solid transparent; border-top-color: rgba(255, 255, 255, 0.94); border-bottom: 0; }
+.card { padding: 10px 13px; position: relative; }
+.card p { margin: 6px 0 2px; }
+#ask { position: fixed; left: 50%; bottom: 54px; transform: translateX(-50%); width: 340px; }
+#toasts { position: fixed; right: 12px; bottom: 12px; width: 300px; display: flex; flex-direction: column; gap: 6px; }
+.toast { padding: 7px 10px; }
+#hint { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); background: rgba(30, 30, 30, 0.78); color: #fff; padding: 5px 12px; border-radius: 14px; font-size: 12.5px; max-width: 70%; text-align: center; }
+#over { position: fixed; inset: 0; background: rgba(20, 30, 40, 0.5); display: flex; align-items: center; justify-content: center; }
+#over .card { width: 340px; }
