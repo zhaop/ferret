@@ -734,3 +734,14 @@ locked parts.
   AI". "I'm a character in a world, not a character in a novel." Didn't know they had a
   handheld receiver; thought they were hearing the beacon. Agrees more with treating small
   rockets as a short prologue and getting to things that stay up.
+
+## Rocket field at 7fc0880, the in-world rework (2026-12-10)
+
+- "Oh that looks quite good!" Likes the sun for the time of day and the wind streaks (read as
+  rain). The string-swing picture is interesting, "a pic is really worth a lot of words", but
+  distracting when it never stops. Seeing the balance instead of reading it worked.
+- Buttons on the map get in the way of clicking to walk, and take a lot of room; "Walk out
+  with the wire" was unnecessary since walking is already a click. Wants a small panel for what
+  is carried, with its actions. Fast dark cloud shadows were very distracting.
+- The height ladder was not understood: why those heights, and why parts sit next to it.
+- Wants to see when a mark was just reached and which buttons are new unlocks.
