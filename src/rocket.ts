@@ -108,6 +108,7 @@ type Rocket = {
   fl: Fl | null; // its flight in progress, or its last one until it is opened up at the workshop
   clues: Clue[];
   homing: number[] | null; // [x, y, bearing]: where you last heard its beacon while walking
+  sunk?: boolean; // it went into the sea unseen: still looked for, never to be found
 };
 type Draft = Pick<Rocket, "name" | "color" | "fins" | "chute" | "cam" | "alt" | "bea" | "ballast" | "motor"> & { base: number | null };
 type Speck = { x: number; y: number; color: string; big: boolean };
@@ -157,7 +158,7 @@ type State = {
   rockets: Rocket[];
   nextId: number;
   launches: number;
-  you: { x: number; y: number; to: number[] | null; masts: number; flags: number; fetch?: number | null };
+  you: { x: number; y: number; to: number[] | null; masts: number; flags: number; fetch?: number | null; path?: number[][] };
   masts: number[][]; // antennas: the one on the plot first, then any you have set up
   flags: { x: number; y: number; label: string }[];
   rail: { az: number; tilt: number };
@@ -167,8 +168,9 @@ type State = {
   pins: { x: number; y: number; color: string; name: string }[];
   wall: Still[];
   wire?: number; // meters of launch wire you own
-  coast?: boolean; // the world has its sea
+  coast?: boolean | number; // which shape of the coast this game was played on
   balloon?: { clock: number; x: number; y: number; air: Air } | null; // the last weather balloon let go
+  fresh?: string[]; // parts unlocked and not yet looked at, as the buttons that choose them
   pad?: number[] | null; // where the launch pad stands; null while you carry it; [0, 0] if never moved
   flights: Past[];
   firsts: string[];
@@ -208,7 +210,7 @@ function freshState(): State {
     notes: [],
     best: 0,
     draft: freshDraft(),
-    coast: true,
+    coast: 2,
   };
 }
 /** Carries a game from the first version of this prototype into the world version. */
@@ -242,9 +244,10 @@ try {
   // A broken save starts a new game.
 }
 if (state.draft.motor === undefined) state.draft.motor = 0;
-if (!state.coast) {
+if (state.coast !== 2) {
   // The plot has moved to the coast: the land is new, and what lay out on it was brought home.
-  state.coast = true;
+  state.coast = 2;
+  state.balloon = null;
   state.know = undefined;
   state.reveals = [];
   state.pins = [];
@@ -414,7 +417,7 @@ function makeNoise(seed: number) {
 }
 const elev = new Float32Array(N * N); // meters above the sea
 const sea = new Uint8Array(N * N); // open sea, too deep to wade
-const COAST = 1000; // meters from the plot to the shore, give or take its bays
+const COAST = 2000; // meters from the plot to the shore, give or take its bays
 // How well you know each cell of the land, from 0 not at all and 1 a far glimpse up to 5 well.
 const know = new Uint8Array(N * N);
 // Ground you have looked toward and not seen, because something stood in the way of land you did see beyond it.
@@ -529,7 +532,7 @@ function makeLand() {
       const y = WORLD / 2 - (j + 0.5) * CELL * 4;
       // A flat strip along the sea, and the hills rising behind it.
       const d = Math.max(0, shore(x, y));
-      const foot = d - 1300 - 2000 * fbm(wood, x / 3000 + 3, y / 3000 + 3); // where the hills begin, nearer in some places than others
+      const foot = d - 2300 - 2000 * fbm(wood, x / 3000 + 3, y / 3000 + 3); // where the hills begin, nearer in some places than others
       let low = 3 + 22 * (1 - Math.exp(-d / 1500)) + 620 * (1 - Math.exp(-Math.max(0, foot) / 3500)) * clamp(foot / 1500, 0, 1);
       for (const [ax, ay, bx, by, ha, hb, floor, rise, run] of reaches) {
         if (ha >= low) continue;
@@ -574,7 +577,7 @@ function makeLand() {
       const k = j * N + i;
       const steep = Math.hypot(elev[j * N + Math.min(N - 1, i + 1)] - elev[j * N + Math.max(0, i - 1)], elev[Math.min(N - 1, j + 1) * N + i] - elev[Math.max(0, j - 1) * N + i]) / (2 * CELL);
       // Few trees grow in the salt wind near the shore.
-      const trees = fbm(wood, x / 1500 + 7, y / 1500 + 7) + clamp((steep - 0.1) * 3, -0.25, 0.2) - 0.3 * clamp(1 - shore(x, y) / 2200, 0, 1);
+      const trees = fbm(wood, x / 1500 + 7, y / 1500 + 7) + clamp((steep - 0.1) * 3, -0.25, 0.2) - 0.3 * clamp(1 - shore(x, y) / 3200, 0, 1);
       // Meadow on the flat valley floors, woods on the slopes, bare rock on the heights.
       kinds[k] =
         elev[k] === 0 ? WATER
@@ -1042,7 +1045,7 @@ function tick(dt: number, walk: boolean) {
     if (d <= step) {
       you.x = you.to[0];
       you.y = you.to[1];
-      you.to = null;
+      you.to = you.path?.shift() ?? null;
       lookAround();
       const r = state.rockets.find((q) => q.id === you.fetch);
       you.fetch = null;
@@ -1067,7 +1070,7 @@ function tick(dt: number, walk: boolean) {
 function look() {
   const you = state.you;
   for (const r of state.rockets) {
-    if (r.where !== "ground" || r.known) continue;
+    if (r.where !== "ground" || r.known || r.sunk) continue;
     const d = Math.hypot(r.x - you.x, r.y - you.y);
     const kind = kindAt(r.x, r.y);
     const live = r.bea && r.parts.bea === "ok";
@@ -1126,6 +1129,7 @@ function file(r: Rocket, f: Fl, found: boolean) {
 }
 
 /** At the workshop: read the altimeter, develop the film, and write the flight up. */
+let markFlash: { mark: number; at: number } | null = null; // a mark just reached, to be shown off
 function openUp(r: Rocket) {
   const f = r.fl!;
   skip(30);
@@ -1148,6 +1152,13 @@ function openUp(r: Rocket) {
     for (const mark of MARKS) {
       if (top < mark || state.best >= mark) continue;
       const earned = unlockedAt(mark);
+      markFlash = { mark, at: performance.now() };
+      state.fresh = [...(state.fresh ?? []),
+        ...MOTORS.flatMap((m, i) => (m.needs === mark ? [`motor:${i}`] : [])),
+        ...CHUTE_NEEDS.flatMap((n, i) => (n === mark ? [`chute:${i}`] : [])),
+        ...CARGO_KEYS.filter((k) => CARGO_NEEDS[k] === mark).map((k) => `cargo:${k}`),
+        ...BALLASTS.filter(([, n]) => n === mark).map(([g]) => `ballast:${g}`),
+        ...(mark === 300 ? ["buy:wire"] : []), ...(mark === BALLOON_NEEDS ? ["balloon:0"] : [])];
       state.firsts.push(`${day}: reached the ${meters(mark)} mark with ${r.name}`);
       say(`${meters(mark)} reached and proven.${earned.length ? ` The club will now sell you ${listText(earned)}.` : ""}`);
     }
@@ -1168,6 +1179,7 @@ function stopLooking(r: Rocket) {
   r.clues = [];
   r.homing = null;
   if (r.fl) file(r, r.fl, false);
+  if (r.sunk) state.rockets = state.rockets.filter((q) => q !== r);
   say(`Stopped looking for ${r.name}. It is still out there somewhere.`);
 }
 
@@ -1192,7 +1204,7 @@ function launch() {
     dry: dryMass(r), wind: w.speed, windDir: w.dir, veer: w.veer, up: [w.upSpeed, w.upDir], margin: marginOf(r, r.motor),
     chute: r.chute ? "packed" : "none", finsLost: false, tumbling: false, apogee: false,
     defects: { ...r.defects }, samples: [], trail: [], visible: true, beacon: null, heard: [],
-    said: [], wait: 3, land: null, parts: null, altData: false, film: false, inTree: false, stills: [],
+    said: [], wait: 1.5, land: null, parts: null, altData: false, film: false, inTree: false, stills: [],
   };
   const bl = state.balloon;
   record("launch", {
@@ -1363,6 +1375,20 @@ function stepFlight(r: Rocket, f: Fl, dt: number) {
         fromPad: Math.round(Math.hypot(dx, dy)), bearing: Math.round(bearing(dx, dy)), kind: KIND_NAMES[f.land.kind],
         sea: !!sea[cellOf(f.p[0], f.p[1])], speed: r1(f.land.speed), chute: f.chute, finsLost: f.finsLost, tumbling: f.tumbling, seen: f.visible,
       });
+    }
+    if (sea[cellOf(f.p[0], f.p[1])] && !f.visible) {
+      // Gone under, and nobody saw: for all you know it is lying out there somewhere.
+      f.parts = null;
+      r.where = "ground";
+      r.x = f.land.x;
+      r.y = f.land.y;
+      r.known = false;
+      r.sunk = true;
+      f.heard.forEach((az, i) => {
+        if (az !== null && az !== undefined) r.clues.push({ kind: "beacon", x: state.masts[i][0], y: state.masts[i][1], az, label: `${r.name}'s beacon, last heard` });
+      });
+      say(`${r.name} must be down by now.`);
+      return;
     }
     if (sea[cellOf(f.p[0], f.p[1])]) {
       // Out at sea it is gone: the waves take it under.
@@ -1691,6 +1717,7 @@ function worldTags(): Tag[] {
   const waiting = onPad();
   const inAir = flying().length > 0;
   if (!atHut()) tags.push({ key: "hut", x: HUT[0], y: HUT[1], up: 8, html: act("walk", "hut", "Workshop"), far: "Workshop" });
+  else if (shopShut && !inAir) tags.push({ key: "hut", x: HUT[0], y: HUT[1], up: 8, html: act("enter", 0, "Go in") });
   if (spot && !atPad() && !inAir && !(waiting && nearYou(spot[0], spot[1], wireLength() + 10))) tags.push({ key: "pad", x: spot[0], y: spot[1], up: 8, html: act("walk", "pad", waiting ? `${dotOf(waiting)}${waiting.name} on the pad` : "Pad"), far: "Pad" });
   for (const r of state.rockets) {
     if (r.where !== "ground" || !r.known || nearYou(r.x, r.y, 14)) continue;
@@ -1703,29 +1730,18 @@ function worldTags(): Tag[] {
     const d = Math.hypot(you.x - spot[0], you.y - spot[1]);
     if (m.keep >= wireLength()) mine.push(`<button disabled>The ${wireLength()} m wire is too short: this motor needs ${m.keep} m</button>`);
     else if (d >= m.keep && d <= wireLength() + 0.5) mine.push(dark() ? `<button class="go" disabled>Too dark to launch</button>` : `<button class="go launch" data-act="launch">Launch</button>`);
-    else if (atPad() && !you.to) mine.push(act("wireout", 0, "Walk out with the wire"));
     if (atPad() && !you.to) mine.push(act("unpad", waiting.id, "Take it off the pad", full ? "disabled" : ""));
-  }
-  if (atPad() && !waiting && !inAir && !you.to) {
-    for (const r of carried()) if (r.ready) mine.push(act("set", r.id, `${dotOf(r)}Set ${r.name} on the pad`));
   }
   for (const r of state.rockets) {
     if (r.where === "ground" && r.known && nearYou(r.x, r.y, 14)) mine.push(act("pickup", r.id, `${dotOf(r)}${r.inTree ? `Climb for ${r.name} (20 min)` : `Pick up ${r.name}`}`, full ? "disabled" : ""));
   }
   if (!you.to && !inAir && !atHut()) {
-    if (!spot) {
-      const nearHut = Math.hypot(you.x - HUT[0], you.y - HUT[1]) < 40;
-      const kind = kindAt(you.x, you.y);
-      mine.push(act("setpad", 0, "Set the pad up here (30 min)", nearHut || (kind !== MEADOW && kind !== ROCK) ? "disabled" : ""));
-    }
     if (atPad() && !waiting && !carried().some((r) => r.ready)) mine.push(act("takepad", 0, "Take the pad down (30 min)"));
     if (atPad() && state.best >= BALLOON_NEEDS) {
       const b = state.balloon;
       const climbing = !!b && dayOf(b.clock) === dayOf(state.clock) && balloonHeight(b) < BALLOON_BURST;
-      if (!climbing) mine.push(act("balloon", 0, `Let go a weather balloon<em> $${BALLOON_COST}</em>`, dark() || state.money < BALLOON_COST ? "disabled" : ""));
+      if (!climbing) mine.push(act("balloon", 0, `Let go a weather balloon${state.fresh?.includes("balloon:0") ? `<i class="new">new</i>` : ""}<em> $${BALLOON_COST}</em>`, dark() || state.money < BALLOON_COST ? "disabled" : ""));
     }
-    if (you.flags) mine.push(act("flag", 0, "Plant a flag"));
-    if (you.masts) mine.push(act("mast", 0, "Set up the antenna mast"));
     state.flags.forEach((flag, i) => {
       if (nearYou(flag.x, flag.y, 14)) mine.push(act("unflag", i, "Take up the flag"));
     });
@@ -1736,6 +1752,26 @@ function worldTags(): Tag[] {
   if (mine.length) tags.push({ key: "you", x: you.x, y: you.y, up: -12, html: mine.join(""), below: true });
   return tags;
 }
+let shopShut = false; // you are at the workshop, with its door closed behind you
+/** What you carry, with what can be done with each thing where you stand. */
+function handsHTML() {
+  const you = state.you;
+  const still = !you.to && !flying().length;
+  const items: string[] = [];
+  for (const r of carried()) {
+    const can = !still ? "" : atHut() ? act("drop", r.id, "Shelve") : atPad() && !onPad() && r.ready ? act("set", r.id, "Set on the pad", `class="on"`) : act("drop", r.id, "Put down");
+    items.push(`<div class="held"><div class="mini">${rocketSVG(r, { parts: r.parts })}</div><b>${r.name}</b><span class="${r.ready ? "good" : "dim"}">${r.fl ? "flown" : r.ready ? "ready" : "needs a refit"}</span>${can}</div>`);
+  }
+  if (!padSpot()) {
+    const nearHut = Math.hypot(you.x - HUT[0], you.y - HUT[1]) < 40;
+    const kind = kindAt(you.x, you.y);
+    items.push(`<div class="held"><div class="mini thing pad"></div><b>Launch pad</b>${still ? act("setpad", 0, "Set up here<em>30 min</em>", nearHut || (kind !== MEADOW && kind !== ROCK) ? "disabled" : "") : ""}</div>`);
+  }
+  if (you.flags) items.push(`<div class="held"><div class="mini thing flag"></div><b>${you.flags} flag${you.flags > 1 ? "s" : ""}</b>${still && !atHut() ? act("flag", 0, "Plant here") : ""}</div>`);
+  if (you.masts) items.push(`<div class="held"><div class="mini thing mast"></div><b>${you.masts} mast${you.masts > 1 ? "s" : ""}</b>${still && !atHut() ? act("mast", 0, "Set up here") : ""}</div>`);
+  return items.join("");
+}
+
 function drawTags() {
   const layer = $("world");
   const seen = new Set<string>();
@@ -1925,10 +1961,10 @@ function drawMap() {
     } else {
       // Shadows of the high clouds, crossing the land the way the wind up there blows.
       const span = 5200;
-      const t = state.clock * 60;
-      const [vx, vy] = [-Math.sin(air.upDir * DEG) * air.upSpeed, -Math.cos(air.upDir * DEG) * air.upSpeed];
+      const t = performance.now() / 1000;
+      const [vx, vy] = [-Math.sin(air.upDir * DEG) * air.upSpeed * 2.5, -Math.cos(air.upDir * DEG) * air.upSpeed * 2.5];
       const rnd = mulberry(state.seed + 77);
-      for (let i = 0; i < 9; i++) {
+      for (let i = 0; i < 6; i++) {
         const bx = rnd() * span + vx * t;
         const by = rnd() * span + vy * t;
         const size = 500 + rnd() * 700;
@@ -1937,7 +1973,7 @@ function drawMap() {
         const r = size * view.s;
         if (sx(x) < -r || sx(x) > W + r || sy(y) < -r || sy(y) > H + r) continue;
         const shade = ctx.createRadialGradient(sx(x), sy(y), r * 0.2, sx(x), sy(y), r);
-        shade.addColorStop(0, "rgba(30, 40, 60, 0.16)");
+        shade.addColorStop(0, "rgba(30, 40, 60, 0.07)");
         shade.addColorStop(1, "rgba(30, 40, 60, 0)");
         ctx.fillStyle = shade;
         ctx.beginPath();
@@ -2104,12 +2140,14 @@ function drawMap() {
     ctx.setLineDash([3, 4]);
     ctx.beginPath();
     ctx.moveTo(sx(you.x), sy(you.y));
-    ctx.lineTo(sx(you.to[0]), sy(you.to[1]));
+    for (const q of [you.to, ...(you.path ?? [])]) ctx.lineTo(sx(q[0]), sy(q[1]));
     ctx.stroke();
     ctx.setLineDash([]);
-    ctx.beginPath();
-    ctx.arc(sx(you.to[0]), sy(you.to[1]), 3, 0, 7);
-    ctx.stroke();
+    for (const q of [you.to, ...(you.path ?? [])]) {
+      ctx.beginPath();
+      ctx.arc(sx(q[0]), sy(q[1]), 3, 0, 7);
+      ctx.stroke();
+    }
   }
   const onIt = onPad();
   const spot = padSpot();
@@ -2118,21 +2156,45 @@ function drawMap() {
     const d = Math.hypot(you.x - px, you.y - py);
     const reach = Math.min(d, wireLength());
     const [ex, ey] = d > 0.5 ? [px + ((you.x - px) / d) * reach, py + ((you.y - py) / d) * reach] : [px, py];
-    ctx.strokeStyle = "rgba(43, 42, 38, 0.7)";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(sx(px), sy(py));
-    ctx.lineTo(sx(ex), sy(ey));
-    ctx.stroke();
+    {
+      // The launch wire: it lies slack on the grass until you have walked it out, and ends in the controller you hold.
+      const slack = clamp(1 - d / wireLength(), 0, 1);
+      const [ax, ay, bx, by] = [sx(px), sy(py), sx(ex), sy(ey)];
+      const long = Math.hypot(bx - ax, by - ay) || 1;
+      const sag = slack * Math.min(40, long * 0.5);
+      const [mx, my] = [(ax + bx) / 2 - ((by - ay) / long) * sag, (ay + by) / 2 + ((bx - ax) / long) * sag];
+      for (const [color, width, dash] of [["#3a2f25", 3, []], ["#e0a526", 1.4, [5, 5]]] as const) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.setLineDash([...dash]);
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.quadraticCurveTo(mx, my, bx, by);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      if (d > 3) {
+        ctx.fillStyle = "#e0a526";
+        ctx.strokeStyle = "#3a2f25";
+        ctx.lineWidth = 1.5;
+        ctx.fillRect(bx - 6, by + 5, 12, 8);
+        ctx.strokeRect(bx - 6, by + 5, 12, 8);
+        ctx.fillStyle = "#c7482b";
+        ctx.beginPath();
+        ctx.arc(bx, by + 9, 2.2, 0, 7);
+        ctx.fill();
+      }
+    }
     {
       // Where the wire lets you stand, and the blast area inside it: keep out while it fires.
       const keep = MOTORS[onIt.motor].keep;
       if (wireLength() > keep) {
         ctx.fillStyle = d >= keep && d <= wireLength() + 0.5 ? "rgba(61, 138, 85, 0.22)" : "rgba(61, 138, 85, 0.1)";
         ctx.beginPath();
-        ctx.arc(sx(px), sy(py), wireLength() * view.s, 0, 7);
-        ctx.arc(sx(px), sy(py), keep * view.s, 0, 7, true);
-        ctx.fill();
+        ctx.arc(sx(px), sy(py), wireLength() * view.s, 0, 2 * Math.PI);
+        ctx.moveTo(sx(px) + keep * view.s, sy(py));
+        ctx.arc(sx(px), sy(py), keep * view.s, 0, 2 * Math.PI, true);
+        ctx.fill("evenodd");
         ctx.strokeStyle = "rgba(61, 138, 85, 0.6)";
         ctx.beginPath();
         ctx.arc(sx(px), sy(py), wireLength() * view.s, 0, 7);
@@ -2157,7 +2219,7 @@ function drawMap() {
   }
   if (flying().length && !Number.isNaN(view3.yaw)) {
     // The part of the sky the launch view shows, as a wedge from where you stand.
-    const reach = 140;
+    const reach = 45 + 110 * Math.cos(view3.pitch * DEG) ** 2;
     const from = (view3.yaw - 50 - 90) * DEG;
     const to = (view3.yaw + 50 - 90) * DEG;
     ctx.fillStyle = "rgba(255, 255, 255, 0.28)";
@@ -2414,8 +2476,8 @@ function drawSky(f: Fl) {
     g.lineWidth = 3;
     g.font = "bold 64px system-ui";
     g.textAlign = "center";
-    g.strokeText(String(Math.ceil(f.wait)), SKY_W / 2, SKY_H * 0.42);
-    g.fillText(String(Math.ceil(f.wait)), SKY_W / 2, SKY_H * 0.42);
+    g.strokeText(String(Math.ceil(f.wait / 0.5)), SKY_W / 2, SKY_H * 0.42);
+    g.fillText(String(Math.ceil(f.wait / 0.5)), SKY_W / 2, SKY_H * 0.42);
   }
   // Straight overhead, marked once you look up far enough to see it.
   const top = at(0, 90);
@@ -2751,14 +2813,14 @@ function shopHTML() {
   const full = carried().length >= 2;
   const mini = (r: Rocket) => `<div class="mini">${rocketSVG(r, { parts: r.parts })}</div>`;
   const state1 = (r: Rocket) => r.fl ? "flown, not opened" : r.parts.body === "crushed" ? "a wreck" : r.ready ? "ready" : "needs a refit";
-  const slot = (r: Rocket, held: boolean) => `<div class="slot ${d.base === r.id ? "on" : ""}">
+  const slot = (r: Rocket, held: boolean) => `<div class="slot pick ${d.base === r.id ? "on" : ""}" ${r.fl ? `data-act="open" data-v="${r.id}"` : r.parts.body === "crushed" ? "" : `data-act="base" data-v="${r.id}"`}>
       ${mini(r)}<b>${r.name}</b><span class="${r.ready ? "good" : "dim"}">${state1(r)}</span>
-      ${r.fl ? act("open", r.id, "Open it up<em>30 min</em>", `class="go"`)
-        : r.parts.body === "crushed" ? "" : act("base", r.id, d.base === r.id ? "On the bench" : "To the bench", d.base === r.id ? "disabled" : "")}
+      ${r.fl ? `<span class="open">Open it up<em>30 min</em></span>` : ""}
       ${held ? act("drop", r.id, "Shelve") : r.fl ? "" : act("take", r.id, "Take", full ? "disabled" : "")}
     </div>`;
   const shelf = state.rockets.filter((r) => r.where === "shelf");
-  const chip = (group: string, v: number | string, label: string, on: boolean, price = "") => choice(group, v, label, on, price);
+  const chip = (group: string, v: number | string, label: string, on: boolean, price = "") =>
+    choice(group, v, `${label}${state.fresh?.includes(`${group}:${v}`) ? `<i class="new">new</i>` : ""}`, on, price);
   const base = d.base === null ? null : rocketOf(d.base);
   return `
     <div class="shop-col shelf">
@@ -2767,7 +2829,7 @@ function shopHTML() {
       <h3>Shelf</h3>
       <div class="slots">${shelf.map((r) => slot(r, false)).join("")}
         ${state.rockets.filter((r) => r.where === "ground" && !r.known).map((r) => `<div class="slot lost"><div class="mini">${rocketSVG(r)}</div><b>${r.name}</b><span class="dim">out there, not found</span>${act("stop", r.id, "Give it up")}</div>`).join("")}
-        <div class="slot ${d.base === null ? "on" : ""}"><div class="mini kit">kit</div><b>New kit</b><span class="dim">$${KIT_COST}</span>${act("base", "new", d.base === null ? "On the bench" : "To the bench", d.base === null ? "disabled" : "")}</div>
+        <div class="slot pick ${d.base === null ? "on" : ""}" data-act="base" data-v="new"><div class="mini kit">kit</div><b>New kit</b><span class="dim">$${KIT_COST}</span></div>
       </div>
     </div>
     <div class="shop-col bench">
@@ -2782,17 +2844,16 @@ function shopHTML() {
       </div>
     </div>
     <div class="shop-col till">
-      ${swingSVG(marginOf(d, d.motor))}
+      <div class="swing-box" title="Swung on a string: does it point straight?">${swingSVG(marginOf(d, d.motor))}</div>
       <div class="scale">${Math.round((dryMass(d) + MOTORS[d.motor].mass) * 1000)} g</div>
       <button class="go" data-act="build" ${cost > state.money ? "disabled" : ""}>${d.base === null ? "Build" : "Refit"}<em>$${cost}, ${duration(draftTime(d))}</em></button>
       <h3>Stores</h3>
       ${act("buy", "flag", "Flag<em>$2</em>", state.money < 2 ? "disabled" : "")}
-      ${act("buy", "mast", "Antenna mast<em>$60</em>", state.money < 60 ? "disabled" : "")}
-      ${state.best >= 300 && wireLength() < LONG_WIRE ? act("buy", "wire", `${LONG_WIRE} m launch wire<em>$${LONG_WIRE_COST}</em>`, state.money < LONG_WIRE_COST ? "disabled" : "") : ""}
+      ${state.best >= 300 && wireLength() < LONG_WIRE ? act("buy", "wire", `${LONG_WIRE} m launch wire${state.fresh?.includes("buy:wire") ? `<i class="new">new</i>` : ""}<em>$${LONG_WIRE_COST}</em>`, state.money < LONG_WIRE_COST ? "disabled" : "") : ""}
       <h3>Bed</h3>
       ${act("sleep", 0, "Sleep until morning")}
-      ${act("outside", 0, "Step outside")}
     </div>
+    <button class="shut" data-act="outside" title="Close">&times;</button>
     <div class="shop-log">${historyHTML()}</div>`;
 }
 
@@ -2910,7 +2971,7 @@ function reportHTML(f: Past) {
   const saw = `<h3>What was seen from the ground</h3><ul>${f.said.map((line) => `<li>${line}</li>`).join("")}</ul>`;
   const title = `Flight ${f.n || ""}: ${r.name}`;
   if (!f.found) {
-    return `<h1>${title}, ${f.land && sea[cellOf(f.land.x, f.land.y)] ? "lost at sea" : "never found"}</h1>
+    return `<h1>${title}, ${f.land && f.visible && sea[cellOf(f.land.x, f.land.y)] ? "lost at sea" : "never found"}</h1>
       <p>Day ${f.day}, on a ${MOTORS[f.motor].name.toLowerCase()} motor.</p>${saw}
       <button class="go" data-act="close">Close</button>`;
   }
@@ -2967,12 +3028,14 @@ function render() {
     ${flying().length ? "" : act("wait", 0, "+1 h")}`);
   const next = MARKS.find((mark) => state.best < mark);
   const rung = (m: number) => 100 - ((Math.log(m) - Math.log(60)) / (Math.log(8000) - Math.log(60))) * 100;
-  setHTML($("ladder"), `<div class="pole"><div class="climbed" style="top:${state.best ? clamp(rung(state.best), 0, 100) : 100}%"></div></div>
-    ${MARKS.map((m) => `<div class="rung ${state.best >= m ? "done" : m === next ? "next" : ""}" style="top:${rung(m)}%"><i></i><b>${meters(m)}</b>
-      ${m === next ? `<div class="cards">${unlocksAt(m).map((u) => `<div class="card"><b>${u.name}</b><span>${u.detail}</span></div>`).join("")}</div>` : ""}</div>`).join("")}
+  const flash = markFlash && performance.now() - markFlash.at < 12000 ? markFlash.mark : 0;
+  setHTML($("ladder"), `<h4>Height marks</h4><div class="pole"><div class="climbed" style="top:${state.best ? clamp(rung(state.best), 0, 100) : 100}%"></div></div>
+    ${MARKS.map((m) => `<div class="rung ${state.best >= m ? "done" : m === next ? "next" : ""} ${m === flash ? "flash" : ""}" style="top:${rung(m)}%"><i></i><b>${m === flash ? "reached! " : ""}${meters(m)}</b>
+      ${m === next ? `<div class="cards"><span class="for">reach ${meters(m)} to get</span>${unlocksAt(m).map((u) => `<div class="card"><b>${u.name}</b><span>${u.detail}</span></div>`).join("")}</div>` : ""}</div>`).join("")}
     ${state.best ? `<div class="rung best" style="top:${clamp(rung(state.best), 0, 100)}%"><b>${meters(state.best)}</b></div>` : ""}`);
 
-  const inside = atHut() && !state.you.to && viewing === null && !flying().length;
+  if (!atHut()) shopShut = false;
+  const inside = atHut() && !shopShut && !state.you.to && viewing === null && !flying().length;
   $("shop").style.display = inside ? "grid" : "none";
   if (inside && changed($("shop"), shopHTML())) {
     const name = document.getElementById("name") as HTMLInputElement | null;
@@ -2980,6 +3043,9 @@ function render() {
     for (const c of document.querySelectorAll<HTMLCanvasElement>("canvas[data-wall]")) drawStill(c, state.wall[Number(c.dataset.wall)]);
   }
   const up = flying()[0];
+  const held = inside ? "" : handsHTML();
+  $("hands").style.display = held ? "flex" : "none";
+  setHTML($("hands"), held);
   $("flight").style.display = up ? "block" : "none";
   if (up) {
     const f = up.fl!;
@@ -3012,6 +3078,8 @@ document.addEventListener("pointerdown", (e) => {
   const r = rocketOf(Number(v));
   record("act", { act: name, v, ...(r ? { rocket: r.name, rocketAt: r.where === "ground" ? [Math.round(r.x), Math.round(r.y)] : r.where } : {}) });
   if (name !== "new") confirmNew = false;
+  if (name === "walk" || name === "fetch" || name === "goto") you.path = [];
+  if (state.fresh?.includes(`${name}:${v}`)) state.fresh = state.fresh.filter((k) => k !== `${name}:${v}`);
   if (name === "walk") {
     const spot = padSpot();
     if (v === "hut") you.to = [-24, 0];
@@ -3025,7 +3093,8 @@ document.addEventListener("pointerdown", (e) => {
   else if (name === "drop") putDown(r);
   else if (name === "pickup") pickUp(r);
   else if (name === "take") r.where = "carried";
-  else if (name === "outside") you.to = [-4, -10];
+  else if (name === "outside") shopShut = true;
+  else if (name === "enter") shopShut = false;
   else if (name === "set") {
     r.where = "pad";
     // Look closer: the wire and the blast area are a matter of meters.
@@ -3146,7 +3215,7 @@ map.addEventListener("pointermove", (e) => {
   const level = inside ? know[cellOf(px, py)] : 0;
   $("hint").textContent =
     (level >= 2 ? `${KIND_NAMES[kindAt(px, py)]}, about ${Math.round(elevAt(px, py) / 10) * 10} m above the sea${level < 4 ? ", known roughly" : ""}`
-    : level === 1 ? "seen only from far off" : inside && hid[cellOf(px, py)] ? "out of sight from where you have stood" : "unknown land") + ". Click to walk there. Scroll to zoom.";
+    : level === 1 ? "seen only from far off" : inside && hid[cellOf(px, py)] ? "out of sight from where you have stood" : "unknown land") + ". Click to walk there, shift-click to add a stop.";
   if (leaning) leanTo(e);
   if (!drag) return;
   const dx = e.clientX - drag.x;
@@ -3165,13 +3234,19 @@ map.addEventListener("pointerup", (e) => {
     const x = view.cx + (e.clientX - W / 2) / view.s;
     const y = view.cy - (e.clientY - H / 2) / view.s;
     const edge = WORLD / 2 - 50;
-    state.you.to = [clamp(x, -edge, edge), clamp(y, -edge, edge)];
+    const stop = [clamp(x, -edge, edge), clamp(y, -edge, edge)];
+    if (e.shiftKey && state.you.to) (state.you.path ??= []).push(stop);
+    else {
+      state.you.to = stop;
+      state.you.path = [];
+    }
     state.you.fetch = null;
     record("walk", { to: state.you.to.map(Math.round), known: know[cellOf(x, y)], zoom: r1(view.s * 1000) / 1000 });
   }
   drag = null;
 });
-map.addEventListener("wheel", (e) => {
+document.addEventListener("wheel", (e) => {
+  if ((e.target as HTMLElement).closest("#shop, #report")) return;
   e.preventDefault();
   viewGoal = null;
   view.s = clamp(view.s * Math.exp(-e.deltaY * 0.0015), MIN_SCALE, 6);
