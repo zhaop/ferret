@@ -1440,7 +1440,7 @@ const view = { cx: 0, cy: 0, s: 0.22 }; // pixels per meter
 // only when it changes; in between it slides and scales with you, which costs nothing.
 const MARGIN = 160; // pixels beyond each edge of the screen
 const ground = document.createElement("div");
-ground.style.cssText = "position:fixed;inset:0 0 0 340px;overflow:hidden;background:#e9e1cc";
+ground.style.cssText = "position:fixed;inset:0;overflow:hidden;background:#e9e1cc";
 const land = document.createElement("canvas");
 land.style.cssText = `position:absolute;left:${-MARGIN}px;top:${-MARGIN}px;will-change:transform`;
 const veil = document.createElement("div"); // your attention: land far from you pales toward the paper
@@ -1458,7 +1458,7 @@ let W = 0;
 let H = 0;
 function resize() {
   const dpr = window.devicePixelRatio || 1;
-  W = window.innerWidth - 340;
+  W = window.innerWidth;
   H = window.innerHeight;
   map.width = Math.round(W * dpr);
   map.height = Math.round(H * dpr);
@@ -1712,6 +1712,27 @@ function worldTags(): Tag[] {
   for (const r of state.rockets) {
     if (r.where === "ground" && r.known && nearYou(r.x, r.y, 14)) mine.push(act("pickup", r.id, `${dotOf(r)}${r.inTree ? `Climb for ${r.name} (20 min)` : `Pick up ${r.name}`}`, full ? "disabled" : ""));
   }
+  if (!you.to && !inAir && !atHut()) {
+    if (!spot) {
+      const nearHut = Math.hypot(you.x - HUT[0], you.y - HUT[1]) < 40;
+      const kind = kindAt(you.x, you.y);
+      mine.push(act("setpad", 0, "Set the pad up here (30 min)", nearHut || (kind !== MEADOW && kind !== ROCK) ? "disabled" : ""));
+    }
+    if (atPad() && !waiting && !carried().some((r) => r.ready)) mine.push(act("takepad", 0, "Take the pad down (30 min)"));
+    if (atPad() && state.best >= BALLOON_NEEDS) {
+      const b = state.balloon;
+      const climbing = !!b && dayOf(b.clock) === dayOf(state.clock) && balloonHeight(b) < BALLOON_BURST;
+      if (!climbing) mine.push(act("balloon", 0, `Let go a weather balloon<em> $${BALLOON_COST}</em>`, dark() || state.money < BALLOON_COST ? "disabled" : ""));
+    }
+    if (you.flags) mine.push(act("flag", 0, "Plant a flag"));
+    if (you.masts) mine.push(act("mast", 0, "Set up the antenna mast"));
+    state.flags.forEach((flag, i) => {
+      if (nearYou(flag.x, flag.y, 14)) mine.push(act("unflag", i, "Take up the flag"));
+    });
+    state.masts.forEach((m, i) => {
+      if (i > 0 && nearYou(m[0], m[1], 14)) mine.push(act("unmast", i, "Take the mast down"));
+    });
+  }
   if (mine.length) tags.push({ key: "you", x: you.x, y: you.y, up: -12, html: mine.join(""), below: true });
   return tags;
 }
@@ -1896,6 +1917,59 @@ function drawMap() {
     ctx.fillText(flag.label, x + 11, y - 6);
   }
 
+  {
+    const air = windAt(state.clock);
+    if (dark()) {
+      ctx.fillStyle = "rgba(18, 26, 58, 0.42)";
+      ctx.fillRect(0, 0, W, H);
+    } else {
+      // Shadows of the high clouds, crossing the land the way the wind up there blows.
+      const span = 5200;
+      const t = state.clock * 60;
+      const [vx, vy] = [-Math.sin(air.upDir * DEG) * air.upSpeed, -Math.cos(air.upDir * DEG) * air.upSpeed];
+      const rnd = mulberry(state.seed + 77);
+      for (let i = 0; i < 9; i++) {
+        const bx = rnd() * span + vx * t;
+        const by = rnd() * span + vy * t;
+        const size = 500 + rnd() * 700;
+        const x = state.you.x + ((((bx - state.you.x) % span) + span * 1.5) % span) - span / 2;
+        const y = state.you.y + ((((by - state.you.y) % span) + span * 1.5) % span) - span / 2;
+        const r = size * view.s;
+        if (sx(x) < -r || sx(x) > W + r || sy(y) < -r || sy(y) > H + r) continue;
+        const shade = ctx.createRadialGradient(sx(x), sy(y), r * 0.2, sx(x), sy(y), r);
+        shade.addColorStop(0, "rgba(30, 40, 60, 0.16)");
+        shade.addColorStop(1, "rgba(30, 40, 60, 0)");
+        ctx.fillStyle = shade;
+        ctx.beginPath();
+        ctx.ellipse(sx(x), sy(y), r, r * 0.7, 0, 0, 7);
+        ctx.fill();
+      }
+    }
+    // The wind at the ground, as streaks in the air around you.
+    const now = performance.now() / 1000;
+    const [gx, gy] = [-Math.sin(air.dir * DEG), Math.cos(air.dir * DEG)];
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.5)";
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    const gust = mulberry(9);
+    for (let i = 0; i < 46; i++) {
+      const life = 2.5 + gust() * 2;
+      const age = ((now + gust() * life) % life) / life;
+      const px = gust() * W;
+      const py = gust() * H;
+      const run = air.speed * 26 * life;
+      const x = px + gx * run * (age - 0.5);
+      const y = py + gy * run * (age - 0.5);
+      const tail = 6 + air.speed * 3.5;
+      ctx.globalAlpha = Math.sin(age * Math.PI);
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x - gx * tail, y - gy * tail);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
+
   // The weather balloon's drift, marked by height: where the wind at each height would carry anything hanging in it.
   if (state.balloon && dayOf(state.balloon.clock) === dayOf(state.clock)) {
     const b = state.balloon;
@@ -1909,13 +1983,29 @@ function drawMap() {
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.fillStyle = "#2f6fb0";
-    for (const z of [1000, 2000, 5000, 10000]) {
+    for (const z of [300, 1000, 2000, 3500, 5000, 7500, 10000]) {
       const q = track.find((p) => p[2] >= z);
       if (!q) continue;
+      // At each height, the wind there: an arrow the way it blows, longer the harder it blows.
+      const [wx, wy] = airAt(b.air, z);
+      const speed = Math.hypot(wx, wy);
+      const [ax, ay] = [sx(q[0]), sy(q[1])];
+      const [ux, uy] = [-wx / Math.max(0.1, speed), wy / Math.max(0.1, speed)];
+      const long = 8 + speed * 2.2;
+      ctx.strokeStyle = "#2f6fb0";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([]);
       ctx.beginPath();
-      ctx.arc(sx(q[0]), sy(q[1]), 3, 0, 7);
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(ax + ux * long, ay + uy * long);
+      ctx.lineTo(ax + ux * long - (ux - uy) * 5, ay + uy * long - (uy + ux) * 5);
+      ctx.moveTo(ax + ux * long, ay + uy * long);
+      ctx.lineTo(ax + ux * long - (ux + uy) * 5, ay + uy * long - (uy - ux) * 5);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(ax, ay, 3, 0, 7);
       ctx.fill();
-      ctx.fillText(meters(z), sx(q[0]) + 6, sy(q[1]) + 4);
+      ctx.fillText(`${meters(z)}, ${speed.toFixed(0)} m/s`, ax + 7, ay + 14);
     }
     const last = track[track.length - 1];
     if (top < BALLOON_BURST) {
@@ -2116,8 +2206,31 @@ function drawMap() {
   ctx.moveTo(cx + Math.sin(to) * size, cy - Math.cos(to) * size);
   ctx.lineTo(cx + Math.sin(to + 0.5) * (size - 9), cy - Math.cos(to + 0.5) * (size - 9));
   ctx.stroke();
+  if (!dark()) {
+    // And the wind high up, read off the clouds: a paler arrow.
+    const hi = (w.upDir + 180) * DEG;
+    const big = Math.min(38, 8 + w.upSpeed * 1.5);
+    ctx.strokeStyle = "rgba(47, 111, 176, 0.75)";
+    ctx.lineWidth = 2;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.moveTo(cx - Math.sin(hi) * big, cy + Math.cos(hi) * big);
+    ctx.lineTo(cx + Math.sin(hi) * big, cy - Math.cos(hi) * big);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.sin(hi - 0.5) * (big - 8), cy - Math.cos(hi - 0.5) * (big - 8));
+    ctx.lineTo(cx + Math.sin(hi) * big, cy - Math.cos(hi) * big);
+    ctx.lineTo(cx + Math.sin(hi + 0.5) * (big - 8), cy - Math.cos(hi + 0.5) * (big - 8));
+    ctx.stroke();
+  }
   ctx.fillStyle = ink;
-  ctx.fillText(`wind ${w.speed.toFixed(0)} m/s`, cx, cy + 56);
+  ctx.fillText(`${w.speed.toFixed(0)} m/s`, cx, cy + 56);
+  if (!dark()) {
+    ctx.fillStyle = "#2f6fb0";
+    ctx.fillText(`clouds ${w.upSpeed.toFixed(0)} m/s`, cx, cy + 71);
+    ctx.fillStyle = ink;
+  }
   const bar = [100, 200, 500, 1000, 2000, 5000].find((m) => m * view.s > 70) ?? 5000;
   ctx.strokeStyle = ink;
   ctx.lineWidth = 2;
@@ -2137,8 +2250,8 @@ function drawMap() {
 const sky = $<HTMLCanvasElement>("sky");
 // The launch as you see it: you face the rocket, the land's skyline along the bottom, and you turn
 // and look up to follow it.
-const SKY_W = 300;
-const SKY_H = 200;
+const SKY_W = 450;
+const SKY_H = 300;
 const view3 = { yaw: NaN, pitch: 0 };
 let skyline: { x: number; y: number; rise: Float32Array } | null = null;
 /** How high the land and the trees stand against the sky from where you are, in degrees, for each degree of bearing. */
@@ -2653,6 +2766,7 @@ function shopHTML() {
       <div class="slots">${carried().map((r) => slot(r, true)).join("") || `<span class="dim">Nothing</span>`}</div>
       <h3>Shelf</h3>
       <div class="slots">${shelf.map((r) => slot(r, false)).join("")}
+        ${state.rockets.filter((r) => r.where === "ground" && !r.known).map((r) => `<div class="slot lost"><div class="mini">${rocketSVG(r)}</div><b>${r.name}</b><span class="dim">out there, not found</span>${act("stop", r.id, "Give it up")}</div>`).join("")}
         <div class="slot ${d.base === null ? "on" : ""}"><div class="mini kit">kit</div><b>New kit</b><span class="dim">$${KIT_COST}</span>${act("base", "new", d.base === null ? "On the bench" : "To the bench", d.base === null ? "disabled" : "")}</div>
       </div>
     </div>
@@ -2678,7 +2792,8 @@ function shopHTML() {
       <h3>Bed</h3>
       ${act("sleep", 0, "Sleep until morning")}
       ${act("outside", 0, "Step outside")}
-    </div>`;
+    </div>
+    <div class="shop-log">${historyHTML()}</div>`;
 }
 
 function workbenchHTML() {
@@ -2842,36 +2957,35 @@ function changed(el: HTMLElement, html: string) {
   return before !== html;
 }
 function render() {
-  const w = windAt(state.clock);
-  setHTML($("head"), `<b>Day ${dayOf(state.clock)}, ${clockText(state.clock)}</b><span>$${Math.round(state.money)}</span><span>Wind ${w.speed.toFixed(0)} m/s from the ${compass(w.dir)}</span><span>${dark() ? "Too dark to see the clouds" : `High clouds ${w.upSpeed < 8 ? "drift" : w.upSpeed < 18 ? "move" : "race"} from the ${compass(w.upDir)}`}</span>`);
-  $("where").textContent = `You are ${whereText()}${state.you.to ? ", walking" : ""}.`;
-  if (changed($("panel"), panelHTML())) {
-    const name = document.getElementById("name") as HTMLInputElement | null;
-    if (name) name.value = state.draft.name;
-    for (const key of ["az", "tilt"] as const) {
-      const slider = document.getElementById(`rail-${key}`) as HTMLInputElement | null;
-      if (slider) slider.value = String(state.rail[key]);
-    }
-  }
+  const h = hourOf(state.clock);
+  const sun = (h - 6) / 14; // 0 at six in the morning, 1 at eight in the evening
+  const sunX = 6 + clamp(sun, 0, 1) * 48;
+  const sunY = 24 - Math.sin(clamp(sun, 0, 1) * Math.PI) * 18;
+  setHTML($("hud"), `<svg viewBox="0 0 60 28" width="60" height="28"><path d="M4 25 h52" stroke="#8c7f62"/>
+      ${dark() ? `<circle cx="30" cy="11" r="6" fill="#c9c4b0"/><circle cx="33" cy="9" r="5" fill="#f6f1e3"/>` : `<circle cx="${sunX.toFixed(1)}" cy="${sunY.toFixed(1)}" r="5" fill="#e0a526" stroke="#b07a10"/>`}</svg>
+    <b>Day ${dayOf(state.clock)}, ${clockText(state.clock)}</b><span class="money">$${Math.round(state.money)}</span>
+    ${flying().length ? "" : act("wait", 0, "+1 h")}`);
+  const next = MARKS.find((mark) => state.best < mark);
+  const rung = (m: number) => 100 - ((Math.log(m) - Math.log(60)) / (Math.log(8000) - Math.log(60))) * 100;
+  setHTML($("ladder"), `<div class="pole"><div class="climbed" style="top:${state.best ? clamp(rung(state.best), 0, 100) : 100}%"></div></div>
+    ${MARKS.map((m) => `<div class="rung ${state.best >= m ? "done" : m === next ? "next" : ""}" style="top:${rung(m)}%"><i></i><b>${meters(m)}</b>
+      ${m === next ? `<div class="cards">${unlocksAt(m).map((u) => `<div class="card"><b>${u.name}</b><span>${u.detail}</span></div>`).join("")}</div>` : ""}</div>`).join("")}
+    ${state.best ? `<div class="rung best" style="top:${clamp(rung(state.best), 0, 100)}%"><b>${meters(state.best)}</b></div>` : ""}`);
 
   const inside = atHut() && !state.you.to && viewing === null && !flying().length;
   $("shop").style.display = inside ? "grid" : "none";
   if (inside && changed($("shop"), shopHTML())) {
     const name = document.getElementById("name") as HTMLInputElement | null;
     if (name) name.value = state.draft.name;
+    for (const c of document.querySelectorAll<HTMLCanvasElement>("canvas[data-wall]")) drawStill(c, state.wall[Number(c.dataset.wall)]);
   }
   const up = flying()[0];
-  sky.style.display = up ? "block" : "none";
+  $("flight").style.display = up ? "block" : "none";
   if (up) {
     const f = up.fl!;
     drawSky(f);
-    setHTML($("flight-text"), `<div class="row"><span class="clock">${up.name}<br>${f.wait ? `Launch in ${Math.ceil(f.wait)}` : `${Math.floor(f.t)} s`}</span><div>${[1, 4, 16, 64].map((x) => choice("warp", x, `${x}x`, state.warp === x)).join("")}</div></div>
-      <p class="dim">The sky from where you stand, north at the top, straight up in the middle.${f.beacon !== null ? ` The antenna hears the beacon toward ${bearingText(Math.round(f.beacon / 5) * 5)}.` : ""}</p>
-      <ul>${f.said.map((line) => `<li>${line}</li>`).join("")}</ul>`);
-  } else setHTML($("flight-text"), "");
-
-  if (changed($("history"), historyHTML())) {
-    for (const c of document.querySelectorAll<HTMLCanvasElement>("canvas[data-wall]")) drawStill(c, state.wall[Number(c.dataset.wall)]);
+    setHTML($("flight-text"), `<div class="said">${f.said.slice(-3).map((line) => `<div>${line}</div>`).join("")}</div>
+      <div class="warps"><span class="clock">${dotOf(up)}${up.name} ${f.wait ? "" : `${Math.floor(f.t)} s`}</span>${[1, 4, 16, 64].map((x) => choice("warp", x, `${x}x`, state.warp === x)).join("")}</div>`);
   }
   const report = $("report");
   const past = viewing !== null ? state.flights[viewing] : null;
@@ -3009,7 +3123,7 @@ let drag: { x: number; y: number; moved: number } | null = null;
 let leaning = false;
 function leanTo(e: PointerEvent) {
   const [px, py] = padSpot() ?? [0, 0];
-  const dx = e.clientX - 340 - sx(px);
+  const dx = e.clientX - sx(px);
   const dy = e.clientY - sy(py);
   const tilt = clamp(Math.round(Math.hypot(dx, dy) / LEAN_PX), 0, 15);
   state.rail.tilt = tilt;
@@ -3017,7 +3131,7 @@ function leanTo(e: PointerEvent) {
 }
 map.addEventListener("pointerdown", (e) => {
   const [hx, hy] = leanHandle();
-  if (onPad() && atPad() && !flying().length && Math.hypot(e.clientX - 340 - hx, e.clientY - hy) < 14) {
+  if (onPad() && atPad() && !flying().length && Math.hypot(e.clientX - hx, e.clientY - hy) < 14) {
     leaning = true;
     map.setPointerCapture(e.pointerId);
     return;
@@ -3026,7 +3140,7 @@ map.addEventListener("pointerdown", (e) => {
   map.setPointerCapture(e.pointerId);
 });
 map.addEventListener("pointermove", (e) => {
-  const px = view.cx + (e.clientX - 340 - W / 2) / view.s;
+  const px = view.cx + (e.clientX - W / 2) / view.s;
   const py = view.cy - (e.clientY - H / 2) / view.s;
   const inside = Math.abs(px) < WORLD / 2 && Math.abs(py) < WORLD / 2;
   const level = inside ? know[cellOf(px, py)] : 0;
@@ -3048,7 +3162,7 @@ map.addEventListener("pointerup", (e) => {
     return;
   }
   if (drag && drag.moved <= 4) {
-    const x = view.cx + (e.clientX - 340 - W / 2) / view.s;
+    const x = view.cx + (e.clientX - W / 2) / view.s;
     const y = view.cy - (e.clientY - H / 2) / view.s;
     const edge = WORLD / 2 - 50;
     state.you.to = [clamp(x, -edge, edge), clamp(y, -edge, edge)];
@@ -3082,6 +3196,8 @@ function frame(now: number) {
   // Time runs at its own pace while something flies; a countdown always at the pace of a clock.
   const counting = flying().some((r) => r.fl!.wait);
   const drifting = flying().every((r) => r.fl!.apogee);
+  const following = !!state.balloon && !flying().length && state.clock - state.balloon.clock < BALLOON_BURST / BALLOON_RISE / 60;
+  if (following && !state.you.to) tick(real * 149, false);
   tick(real * (flying().length ? (counting ? 1 : drifting && state.you.to ? Math.max(state.warp, 60) : state.warp) : state.you.to ? 150 : 1), true);
   render();
   unveilStep(now);

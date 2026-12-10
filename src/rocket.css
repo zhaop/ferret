@@ -12,7 +12,7 @@ body {
 
 #map {
   position: fixed;
-  inset: 0 0 0 340px;
+  inset: 0;
   display: block;
   cursor: grab;
 }
@@ -199,10 +199,9 @@ li:first-child {
 }
 
 #sky {
-  display: none;
-  width: 300px;
-  height: 200px;
-  margin: 8px auto 0;
+  display: block;
+  width: 450px;
+  height: 300px;
 }
 
 #flight-text {
@@ -212,7 +211,7 @@ li:first-child {
 
 #hint {
   position: fixed;
-  left: 352px;
+  left: 12px;
   bottom: 10px;
   padding: 4px 9px;
   border-radius: 4px;
@@ -382,7 +381,7 @@ button.go:disabled {
 
 #world {
   position: fixed;
-  inset: 0 0 0 340px;
+  inset: 0;
   overflow: hidden;
   pointer-events: none;
 }
@@ -426,7 +425,7 @@ button.go:disabled {
 }
 #toasts {
   position: fixed;
-  left: 340px;
+  left: 0;
   right: 0;
   bottom: 48px;
   display: flex;
@@ -445,10 +444,10 @@ button.go:disabled {
 
 #shop {
   position: fixed;
-  left: 356px;
-  top: 16px;
+  left: 16px;
+  top: 58px;
   bottom: 44px;
-  width: min(860px, calc(100vw - 372px - 150px));
+  width: min(900px, calc(100vw - 260px));
   display: none;
   grid-template-columns: 190px 1fr 170px;
   gap: 14px;
@@ -613,4 +612,146 @@ button.go:disabled {
   to {
     transform: rotate(28deg);
   }
+}
+
+body {
+  font: 14px/1.4 system-ui, sans-serif;
+  color: #2b2a26;
+}
+#hud {
+  position: fixed;
+  left: 12px;
+  top: 10px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: rgba(246, 241, 227, 0.92);
+  border: 1px solid #b9ae93;
+  font-variant-numeric: tabular-nums;
+}
+#hud .money {
+  color: #3d6b3f;
+  font-weight: 600;
+}
+#hud button {
+  padding: 1px 8px;
+}
+#flight {
+  position: fixed;
+  left: 12px;
+  top: 56px;
+  display: none;
+  width: 450px;
+  border: 1px solid #2b2a26;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #f6f1e3;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+}
+#flight-text {
+  position: relative;
+}
+#flight .said {
+  position: absolute;
+  left: 8px;
+  bottom: 44px;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+  font-size: 13px;
+  pointer-events: none;
+}
+#flight .warps {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+}
+#flight .warps .clock {
+  flex: 1;
+  font-variant-numeric: tabular-nums;
+}
+#flight .warps button {
+  min-width: 46px;
+}
+#ladder {
+  position: fixed;
+  right: 22px;
+  top: 150px;
+  width: 80px;
+  height: 230px;
+  pointer-events: none;
+}
+#ladder .pole {
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  border-radius: 4px;
+  background: rgba(246, 241, 227, 0.9);
+  border: 1px solid #8c7f62;
+  overflow: hidden;
+}
+#ladder .climbed {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: #c7482b;
+}
+#ladder .rung {
+  position: absolute;
+  right: 0;
+  height: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  font-size: 11px;
+  color: #5d5543;
+  text-shadow: 0 0 3px #f6f1e3, 0 0 3px #f6f1e3;
+}
+#ladder .rung i {
+  order: 2;
+  width: 14px;
+  border-top: 2px solid #5d5543;
+}
+#ladder .rung.done {
+  color: #a0371e;
+}
+#ladder .rung.next b {
+  font-size: 13px;
+  color: #2b2a26;
+}
+#ladder .rung.best {
+  right: 14px;
+  display: none;
+}
+#ladder .rung .cards {
+  order: -1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0 4px 0 0;
+  text-shadow: none;
+}
+#ladder .rung .card {
+  padding: 2px 6px;
+}
+.shop-log {
+  grid-column: 1 / -1;
+  border-top: 1px solid #d4c9ad;
+  padding-top: 8px;
+}
+.slot.lost {
+  border-style: dashed;
+  opacity: 0.8;
+}
+
+.shop-log button.wide {
+  width: auto;
+  display: inline-block;
+  opacity: 0.7;
 }
