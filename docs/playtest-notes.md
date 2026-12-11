@@ -816,3 +816,19 @@ locked parts.
 - Pictures and icons are not the fix. "The text itself needs to match a new player's context
   better." Example of the principle: "Click the map to hurry things along" becomes a mouse
   icon with "fast-forward time".
+
+### 537231c, the range: text for a first-time player (2026-12-11)
+
+- "Okay, nice."
+- Misses the physics. It feels like "some kind of text adventure game with a few choices
+  inside, and an animation that plays to illustrate the text". The wind and the launch
+  predictions make it a bit more than that, but "a rocket launch can get more physical than
+  that. Not necessarily in the animation, but even in the path that it takes." It feels like
+  "watching some sort of animation tweening".
+- On the loop, as a feel to aim for rather than a request: the games named earlier always
+  have things happening outside the player, doing their own things, that the player cares
+  about. RimWorld has pawns satisfying their needs. Simutrans has vehicles carrying goods and
+  passengers. KSP has less of that, but physics is always happening to the vehicle and there
+  is always a choice of how to control it. Mars Horizon has many things moving forward at
+  once (construction, research, missions, payloads and vehicles being built), in steps to the
+  next thing that needs a choice.
