@@ -96,3 +96,17 @@ button.go { background: #c8372d; color: #fff; border-color: #a52a22; font-weight
 .size b { width: 56px; }
 .size .km, .size .fuel { white-space: nowrap; }
 .size .km { width: 50px; }
+
+#stand { transform: translate(-50%, 0); width: 320px; }
+.unknowns { pointer-events: auto; text-align: left; padding: 8px 10px; }
+.unk { margin-top: 5px; padding-top: 5px; border-top: 1px solid #e3ded0; font-size: 12px; }
+.unk .how { display: flex; align-items: center; gap: 6px; justify-content: space-between; margin-top: 2px; }
+.odds { font-style: italic; color: #8a5a00; }
+.odds.bad { color: #b3261e; }
+.odds.good { color: #1c6b2c; font-style: normal; font-weight: 600; }
+.unk button { font-size: 11px; padding: 2px 6px; white-space: nowrap; }
+.job.prize { background: rgba(255, 247, 222, 0.96); }
+
+.news { margin-top: 4px; padding: 4px 7px; border-radius: 6px; background: #e3effa; color: #1f4f7a; font-size: 12px; font-weight: 600; }
+.marks em.maybe { color: #8a5a00; }
+.job .row .tip { flex: 1; margin: 0; }

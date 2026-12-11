@@ -13,14 +13,27 @@ const MOTORS = [
   { name: "large", cost: 190, reach: 9.6, price: 320, days: 3, tall: 20 },
   { name: "extra large", cost: 320, reach: 13.5, price: 500, days: 4, tall: 23 },
   { name: "booster", cost: 600, reach: 32, price: 500, days: 5, tall: 28 },
+  { name: "two-stage", cost: 900, reach: 112, price: 1400, days: 8, tall: 34 },
+];
+const TWO = 5; // a booster with a second rocket on top, which nobody here has flown
+const SPACE = 100; // km, the line where space starts
+const PRIZE = 12000;
+const STAND = { cost: 2500, days: 8 };
+const FIX = { cost: 300, days: 5 };
+// What is not known about the two-stage rocket, in the order a flight meets it. Each may hide
+// a fault. A test on the stand finds it on the ground, and a flight finds it the hard way.
+const UNKNOWNS = [
+  { key: "joint", name: "the joint between the two stages holding under full thrust", odds: 0.25, cost: 600, days: 5, top: 6, failed: "the joint between the two stages broke under thrust" },
+  { key: "part", name: "the two stages coming apart cleanly", odds: 0.3, cost: 250, days: 3, top: 30, failed: "the two stages did not come apart" },
+  { key: "light", name: "the upper motor lighting in thin air", odds: 0.35, cost: 400, days: 4, top: 33, failed: "the upper motor did not light" },
 ];
 const BOOSTER = 4; // too big to come down on land: it is aimed out over the sea
 const SEAWARD = 10; // km offshore a booster flight is aimed
-const DISHES = [{ range: 0, cost: 0, days: 0 }, { range: 20, cost: 1500, days: 5 }, { range: 45, cost: 2500, days: 6 }];
+const DISHES = [{ range: 0, cost: 0, days: 0 }, { range: 20, cost: 1500, days: 5 }, { range: 45, cost: 2500, days: 6 }, { range: 130, cost: 4500, days: 8 }];
 const BOAT_COST = 1200, BOAT_WAGE = 15, BOAT_DAYS = 3;
 const CALM = 6; // m/s of wind above which the boat stays in
 const BURN = 30; // dollars a day for rent and three wages
-const DAY_SECONDS = 1.6;
+const DAY_SECONDS = 1.0, IDLE_SECONDS = 0.35; // a day while something is out, and while nothing is
 const MORNING = 0.3; // the part of the day when a launch is decided
 const GUST = 0.5; // m/s the wind can differ on the day
 const DRIFT_PER_DAY = 0.9; // m/s a forecast can be off for each day ahead
@@ -56,6 +69,7 @@ function n2(x: number, y: number) {
 }
 
 // ---------- The land ----------
+const STAND_AT = { x: SHED.x - 1.0, y: SHED.y + 1.1 };
 const DISH_AT = { x: SHED.x + 0.2, y: SHED.y - 0.55 };
 const coastX = (y: number) => 11.2 + 0.55 * n1(y * 0.45 + 7) + 0.25 * n1(y * 1.7 + 3) + 0.5 * Math.exp(-(((y - 4.5) / 1.6) ** 2));
 const hillsX = (y: number) => 5.6 + 0.9 * n1(y * 0.4 + 20) + 0.3 * n1(y * 1.5 + 40);
@@ -72,12 +86,16 @@ function ground(x: number, y: number): Ground {
 // ---------- State ----------
 type Job = {
   id: number; who: string; what: string; H: number; heavy: boolean; pay: number; due: number;
-  kind: "flight" | "contract" | "teaser"; routine: boolean;
+  kind: "flight" | "contract" | "prize" | "spent"; routine: boolean;
+  fail?: string; // which unknown failed in the air
   status: "offer" | "open" | "planned" | "flying" | "down";
   motor: number; day: number | null; apogee: number; land: { x: number; y: number } | null; sea: boolean;
   needs: "back" | "data"; // the instrument itself, or only what it recorded
   heard: number; // the greatest height at which the dish heard it
   blocked?: string; // why a planned flight could not go ahead
+  later?: boolean; // the player has left it for now, and the calendar does not wait for it
+  news?: string; // why it has come back for a decision
+  nagged?: boolean;
   paid: boolean; // already paid for a record that came down by radio
 };
 type Trip = { id: number; t0: number; dur: number };
@@ -91,17 +109,22 @@ type State = {
   morning: number; lastDay: number; speed: number; over: boolean;
   truck: Trip | null;
   high: boolean; dish: number; boat: boolean; boatOut: Trip | null;
-  building: { what: "dish" | "boat"; day: number }[];
+  building: { what: "dish" | "boat" | "stand"; day: number }[];
+  space: number; // 0 before the prize is taken on, 1 while working toward it, 2 once won
+  stand: boolean;
+  unknowns: { key: string; flaw: boolean; state: "untested" | "testing" | "fixing" | "proven"; day: number }[];
+  result: string | null; // a test result waiting to be read
 };
 function fresh(): State {
   return {
     seed: Math.floor(Math.random() * 1000), t: 0.05, money: 2400, rep: 1, jobs: [], nextId: 1, nextOffer: 0,
-    fleet: [1, 1, 1, 0, 0], away: [0, 0, 0, 0, 0], orders: [], done: 0, lost: 0, contract: null, contractAsked: false, teased: false,
+    fleet: [1, 1, 1, 0, 0, 0], away: [0, 0, 0, 0, 0, 0], orders: [], done: 0, lost: 0, contract: null, contractAsked: false, teased: false,
     morning: -1, lastDay: -1, speed: 1, over: false, truck: null,
     high: false, dish: 0, boat: false, boatOut: null, building: [],
+    space: 0, stand: false, unknowns: [], result: null,
   };
 }
-const SAVE = "range-save-3";
+const SAVE = "range-save-4";
 let state: State = fresh();
 if (!new URLSearchParams(location.search).has("new")) {
   try {
@@ -182,7 +205,7 @@ function hears(apogee: number, at: { x: number; y: number }, high: boolean) {
   return top;
 }
 function outlook(job: Job, m: number, day: number) {
-  const f = forecast(day, today()), high = m === BOOSTER;
+  const f = forecast(day, today()), high = isHigh(m);
   const h = reach(m, job, speedOf(f)), T = hang(h);
   const cx = PAD.x + (high ? SEAWARD : 0) + (f.u * T) / 1000, cy = PAD.y + (f.v * T) / 1000;
   const r = (T * (GUST + DRIFT_PER_DAY * f.lead)) / 1000;
@@ -196,13 +219,26 @@ function outlook(job: Job, m: number, day: number) {
   }
   return { h, cx, cy, r, sea: sea / n, hills: hills / n, dots, wind: f, high, calm: speedOf(f) < CALM, heard: Math.min(h, hears(h, { x: cx, y: cy }, high)) };
 }
+const isHigh = (m: number) => m >= BOOSTER; // aimed out over the sea
+const shown = (i: number) => i < BOOSTER || (i === BOOSTER ? state.high : state.space > 0);
 const onOrder = (size: number) => state.orders.filter((o) => o.size === size);
 const owned = (size: number) => state.fleet[size] + state.away[size] + onOrder(size).length;
-// Whether a rocket of this size is sure to be in the shed for a flight on that day: one that
-// is there now or arrives by then, and is not already promised to another planned flight.
+// A rocket is tied up on the day it flies and the day after, while it is fetched. One that is
+// out now is not back before the day after tomorrow.
 function free(size: number, day: number, but?: Job) {
+  const have = state.fleet[size] + state.away[size] + onOrder(size).filter((o) => o.day <= day).length;
+  const out = day <= today() + 1 ? state.away[size] : 0;
+  const flying = state.jobs.filter((j) => j !== but && j.status === "planned" && j.motor === size && j.day !== null && Math.abs(j.day - day) <= 1).length;
+  return have - out - flying >= 1;
+}
+// Whether that does not count on any rocket coming back from a flight.
+function sure(size: number, day: number, but?: Job) {
   const promised = state.jobs.filter((j) => j !== but && j.status === "planned" && j.motor === size).length;
   return state.fleet[size] + onOrder(size).filter((o) => o.day <= day).length - promised >= 1;
+}
+// A job left for later comes back for a decision when something it was waiting for changes.
+function recall(size: number, why: string) {
+  for (const j of state.jobs) if (j.later && j.status === "open" && j.motor === size) { j.later = false; j.news = why; }
 }
 // The smallest size that reaches the height, preferring one the range owns.
 function cheapest(job: Job) {
@@ -210,8 +246,8 @@ function cheapest(job: Job) {
   return fits.find((k) => owned(k) > 0) ?? fits[0] ?? BOOSTER;
 }
 // Whether the crew has anything to fly a routine job with.
-const crewCan = (job: Job) => MOTORS.some((_, k) => k !== BOOSTER && reach(k, job, 4) >= job.H && owned(k) > 0);
-const needsYou = (j: Job) => j.status === "open" && !(j.routine && state.contract?.auto && crewCan(j));
+const crewCan = (job: Job) => MOTORS.some((_, k) => k < BOOSTER && reach(k, job, 4) >= job.H && owned(k) > 0);
+const needsYou = (j: Job) => j.status === "open" && j.kind !== "prize" && !j.later && !(j.routine && state.contract?.auto && crewCan(j));
 const railTaken = (day: number, but?: Job) => state.jobs.some((j) => j !== but && j.status === "planned" && j.day === day);
 
 function launch(job: Job, manual: boolean) {
@@ -219,7 +255,20 @@ function launch(job: Job, manual: boolean) {
   const gr = GUST * Math.sqrt(Math.random()), ga = Math.random() * 6.283;
   const u = w.u + gr * Math.cos(ga), v = w.v + gr * Math.sin(ga);
   job.apogee = reach(job.motor, job, Math.hypot(u, v)) * (0.985 + 0.03 * Math.random());
-  const T = hang(job.apogee), high = job.motor === BOOSTER;
+  job.fail = undefined;
+  if (job.motor === TWO) {
+    for (const t of UNKNOWNS) {
+      const k = state.unknowns.find((x) => x.key === t.key);
+      if (!k) continue;
+      if (k.state !== "proven" && k.flaw) {
+        job.fail = t.key; job.apogee = Math.min(job.apogee, t.top * (0.95 + 0.1 * Math.random()));
+        k.state = "fixing"; k.day = today() + FIX.days; state.money -= FIX.cost;
+        break;
+      }
+      k.state = "proven"; k.flaw = false; // the flight itself proved it
+    }
+  }
+  const T = hang(job.apogee), high = isHigh(job.motor);
   job.land = { x: PAD.x + (high ? SEAWARD : 0) + (u * T) / 1000, y: PAD.y + (v * T) / 1000 };
   job.heard = Math.min(job.apogee, hears(job.apogee, job.land, high));
   job.sea = ground(job.land.x, job.land.y) === "sea";
@@ -227,13 +276,38 @@ function launch(job: Job, manual: boolean) {
   state.money -= MOTORS[job.motor].cost;
   state.fleet[job.motor]--; state.away[job.motor]++;
   job.blocked = undefined;
-  flights.push({ job, p: 0, manual, seconds: high ? 13 : manual ? 9 : 6 });
+  flights.push({ job, p: 0, manual, seconds: high ? 10 : manual ? 7 : 6 });
   record("launch", { job: job.id, who: job.who, want: job.H, motor: MOTORS[job.motor].name, manual, wind: [r1(u), r1(v)], apogee: r1(job.apogee), land: [r1(job.land.x), r1(job.land.y)], sea: job.sea, due: job.due });
   dirty = true;
 }
 const r1 = (x: number) => Math.round(x * 10) / 10;
 
+// An attempt at the prize. The rocket's own fate is handled like any other rocket's.
+function prizeLanded(job: Job) {
+  const m = job.motor;
+  if (job.fail === "joint") state.away[m]--; // it broke up
+  else {
+    const rocket: Job = { ...job, id: state.nextId++, kind: "spent", who: "Your own flight", what: `the ${MOTORS[m].name} rocket from the attempt`, paid: true, blocked: undefined };
+    state.jobs.push(rocket);
+    landed(rocket);
+  }
+  record("attempt", { fail: job.fail, apogee: r1(job.apogee), heard: r1(job.heard), unknowns: state.unknowns.map((k) => k.state) });
+  if (job.heard >= SPACE) {
+    state.money += job.pay; state.space = 2; state.done++;
+    floaters.push({ x: DISH_AT.x, y: DISH_AT.y, text: `+$${job.pay}`, color: "#1c6b2c", age: 0 });
+    state.result = `Space. Your dish heard the rocket at ${job.heard.toFixed(0)} km, above the line at ${SPACE}. Calder Ventures has paid the ${money(PRIZE)}. This is as far as the game goes for now. Next come customers who pay for every second up there.`;
+    drop(job, 2);
+  } else {
+    const t = UNKNOWNS.find((x) => x.key === job.fail);
+    job.status = "open"; job.day = null; selected = job.id;
+    job.blocked = t ? `The attempt failed: ${t.failed}. It reached ${job.apogee.toFixed(0)} km. The fault is known now. Fixing it costs ${money(FIX.cost)} and is done by ${dayName(today() + FIX.days)}.`
+      : job.apogee < SPACE ? `The attempt reached ${job.apogee.toFixed(0)} km, short of the line.`
+      : `The rocket reached ${job.apogee.toFixed(0)} km, but your dish only heard it up to ${job.heard.toFixed(0)} km. Without the record there is no prize.`;
+  }
+  dirty = true;
+}
 function landed(job: Job) {
+  if (job.kind === "prize") { prizeLanded(job); return; }
   const at = job.land!;
   if (job.needs === "data" && state.dish > 0 && !job.paid) {
     const share = job.heard >= job.H ? 1 : job.heard >= job.H * 0.3 ? job.heard / job.H : 0;
@@ -246,7 +320,7 @@ function landed(job: Job) {
     state.away[job.motor]--;
     floaters.push({ x: at.x, y: at.y, text: job.paid ? "rocket lost" : "lost at sea", color: "#b3261e", age: 0 });
     if (job.paid) {
-      say(`${job.who} has the record by radio. The ${MOTORS[job.motor].name} rocket itself is in the sea.`);
+      say(job.kind === "spent" ? `The ${MOTORS[job.motor].name} rocket is in the sea.` : `${job.who} has the record by radio. The ${MOTORS[job.motor].name} rocket itself is in the sea.`);
       drop(job, 0);
     } else {
       say(`${job.who}'s instrument went into the sea${state.boat ? ", and it is too rough for the boat" : ""}. They are not paying, and the ${MOTORS[job.motor].name} rocket is gone.`);
@@ -295,6 +369,7 @@ function settle(job: Job, share: number, late: boolean, note: string) {
 // The truck or the boat is back with the rocket.
 function deliver(job: Job) {
   state.fleet[job.motor]++; state.away[job.motor]--;
+  recall(job.motor, `The ${MOTORS[job.motor].name} rocket is back in the shed.`);
   if (!job.paid) {
     const late = today() > job.due;
     const share = job.apogee >= job.H ? 1 : job.apogee >= job.H * 0.9 ? 0.5 : 0;
@@ -318,6 +393,8 @@ function offer() {
   if (state.done >= 2 && !state.contractAsked) {
     state.contractAsked = true;
     job = { ...base, kind: "contract", who: "Northcape Weather Service", what: "a weather flight every week", H: 3.5, heavy: false, pay: 170, due: d + 6, needs: "data" };
+  } else if (state.high && state.dish > 0 && state.done >= 6 && state.space === 0) {
+    job = { ...base, kind: "prize", who: "Calder Ventures", what: "a prize for the first record from space", needs: "data", H: SPACE, heavy: false, pay: PRIZE, due: 99999 };
   } else if (state.done >= 5 && (!state.high || Math.random() < 0.4)) {
     const first = !state.high;
     state.high = true;
@@ -344,13 +421,31 @@ function newDay(d: number) {
       record("expired", { job: j.id });
     }
   }
+  for (const j of state.jobs) if (j.later && j.status === "open" && !j.nagged && d >= j.due - 1) { j.later = false; j.nagged = true; j.news = "This is the last chance to fly it in time."; }
   if (state.boat) state.money -= BOAT_WAGE;
   for (const b of state.building.filter((x) => x.day <= d)) {
     if (b.what === "dish") { state.dish++; say(`The ${state.dish > 1 ? "bigger " : ""}dish is up. It hears a rocket's radio up to ${DISHES[state.dish].range} km away.`); }
+    else if (b.what === "stand") { state.stand = true; say("The test stand is built."); }
     else { state.boat = true; say("The boat is at the jetty. On calm days it can fetch what comes down in the sea."); }
   }
   state.building = state.building.filter((x) => x.day > d);
-  for (const o of state.orders.filter((x) => x.day <= d)) { state.fleet[o.size]++; say(`A new ${MOTORS[o.size].name} rocket is in the shed.`); }
+  for (const k of state.unknowns) {
+    const t = UNKNOWNS.find((x) => x.key === k.key)!;
+    if (k.state === "testing" && k.day <= d) {
+      if (k.flaw) {
+        k.state = "fixing"; k.day = d + FIX.days; state.money -= FIX.cost;
+        state.result = `On the stand: ${t.name}. It failed. Better here than in the air. The fix costs ${money(FIX.cost)} and is done by ${dayName(k.day)}.`;
+      } else {
+        k.state = "proven";
+        state.result = `On the stand: ${t.name}. It worked. One unknown fewer.`;
+      }
+      record("test", { key: k.key, flaw: k.flaw });
+    } else if (k.state === "fixing" && k.day <= d) {
+      k.state = "proven"; k.flaw = false;
+      say(`Fixed and proven: ${t.name}.`);
+    }
+  }
+  for (const o of state.orders.filter((x) => x.day <= d)) { state.fleet[o.size]++; say(`A new ${MOTORS[o.size].name} rocket is in the shed.`); recall(o.size, `The new ${MOTORS[o.size].name} rocket has arrived.`); }
   state.orders = state.orders.filter((x) => x.day > d);
   if (state.contract && d % 7 === 0) {
     state.jobs.push({
@@ -378,7 +473,7 @@ function morning(d: number) {
     else { ask = due.id; selected = due.id; }
   } else if (state.contract?.auto) {
     const j = state.jobs.find((k) => k.routine && k.status === "open");
-    const m = j ? MOTORS.findIndex((_, k) => k !== BOOSTER && state.fleet[k] > 0 && outlook(j, k, d).h >= j.H * 1.02) : -1;
+    const m = j ? MOTORS.findIndex((_, k) => k < BOOSTER && state.fleet[k] > 0 && outlook(j, k, d).h >= j.H * 1.02) : -1;
     if (j && m >= 0) {
       const o = outlook(j, m, d);
       if ((o.sea === 0 && o.hills === 0) || j.due <= d) { j.motor = m; j.day = d; launch(j, false); }
@@ -396,10 +491,11 @@ const planning = () => state.jobs.some((j) => j.id === selected && (j.status ===
 function waitingOn(): string {
   if (state.over) return "over";
   if (flights.some((f) => f.manual)) return "flight";
+  if (state.result) return "A result is in.";
   if (state.jobs.some((j) => j.status === "offer")) return "A customer is waiting for an answer.";
   if (ask !== null) return "The crew is waiting for your word.";
   if (planning()) return "The calendar waits while you plan.";
-  if (state.jobs.some(needsYou)) return "The calendar waits until every job has a day.";
+  if (state.jobs.some(needsYou)) return "A job is waiting for a day, or to be left for later.";
   if (state.speed === 0) return "Paused.";
   return "";
 }
@@ -416,7 +512,8 @@ function tick(dt: number) {
     if (f.p >= 1) { flights.splice(flights.indexOf(f), 1); landed(f.job); }
   }
   if (waitingOn() !== "") return;
-  state.t += dt / DAY_SECONDS;
+  // Days go by quickly when nothing is out, and slower while there is something to watch.
+  state.t += dt / (state.truck || state.boatOut || flights.length ? DAY_SECONDS : IDLE_SECONDS);
   const d = today();
   if (d !== state.lastDay) { state.lastDay = d; newDay(d); }
   if (state.t - d >= MORNING && state.morning !== d) { state.morning = d; morning(d); }
@@ -553,7 +650,7 @@ function truckIcon(x: number, y: number, right: boolean, loaded: boolean) {
   ctx.beginPath(); ctx.arc(x + 6, y + 1, 3, 0, 6.283); ctx.fill();
 }
 const LIFT = 9; // pixels a thing is drawn above its shadow for each km of height
-const flightAt = (f: Flight) => path(f.job.apogee, f.job.land!, f.job.motor === BOOSTER, f.p);
+const flightAt = (f: Flight) => path(f.job.apogee, f.job.land!, isHigh(f.job.motor), f.p);
 function dishIcon(x: number, y: number, big: boolean, ghost: boolean) {
   const r = big ? 11 : 7;
   ctx.globalAlpha = ghost ? 0.45 : 1;
@@ -632,6 +729,18 @@ function draw() {
     const up = state.building.some((b) => b.what === "dish");
     dishIcon(sx(DISH_AT.x), sy(DISH_AT.y), state.dish + (up ? 1 : 0) > 1, state.dish === 0);
   }
+  if (state.stand || state.building.some((b) => b.what === "stand")) {
+    const x = sx(STAND_AT.x), y = sy(STAND_AT.y);
+    ctx.globalAlpha = state.stand ? 1 : 0.45;
+    ctx.strokeStyle = "#333"; ctx.lineWidth = 2; ctx.fillStyle = "#8a8a84";
+    ctx.fillRect(x - 12, y, 24, 5); ctx.strokeRect(x - 12, y, 24, 5);
+    ctx.beginPath(); ctx.moveTo(x - 8, y); ctx.lineTo(x - 4, y - 16); ctx.lineTo(x + 4, y - 16); ctx.lineTo(x + 8, y); ctx.stroke();
+    ctx.globalAlpha = 1;
+    if (state.unknowns.some((k) => k.state === "testing")) {
+      rocketIcon(x, y - 1, 16);
+      ctx.fillStyle = "#f7a531"; ctx.beginPath(); ctx.moveTo(x - 3, y); ctx.lineTo(x + 14 + 8 * Math.random(), y + 3); ctx.lineTo(x + 3, y + 5); ctx.fill();
+    }
+  }
   if (state.high) {
     const jx = sx(JETTY.x), jy = sy(JETTY.y);
     ctx.strokeStyle = "#7a5c3a"; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(jx - 4, jy); ctx.lineTo(jx + 14, jy); ctx.stroke();
@@ -654,6 +763,8 @@ function draw() {
   // Rockets lying where they came down, and the truck.
   for (const j of state.jobs) {
     if (j.status !== "down" || !j.land) continue;
+    const trip = state.truck?.id === j.id ? state.truck : state.boatOut?.id === j.id ? state.boatOut : null;
+    if (trip && (state.t - trip.t0) / trip.dur >= 0.5) continue; // picked up
     const x = sx(j.land.x), y = sy(j.land.y);
     ctx.fillStyle = "#f08a24"; ctx.beginPath(); ctx.ellipse(x + 7, y - 1, 7, 4, 0.4, 0, 6.283); ctx.fill();
     ctx.strokeStyle = "#333"; ctx.lineWidth = 1; ctx.stroke();
@@ -694,12 +805,12 @@ function draw() {
   // The height of the flight being watched, against what the customer wants.
   const mf = flights.find((f) => f.manual);
   if (mf) {
-    const j = mf.job, a = flightAt(mf), top = Math.max(j.H * 1.3, j.apogee * 1.12), x = W - 120, y0 = H - 90, y1 = 130;
+    const j = mf.job, a = flightAt(mf), top = Math.max(j.H * 1.3, j.apogee * 1.12), x = W - 120, y0 = H - 90, y1 = 175;
     const yy = (h: number) => y0 + ((y1 - y0) * h) / top;
     ctx.fillStyle = "rgba(255,255,255,0.8)"; ctx.fillRect(x - 40, y1 - 28, 150, y0 - y1 + 50);
     ctx.strokeStyle = "#555"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x, y0); ctx.lineTo(x, y1); ctx.stroke();
     ctx.lineWidth = 1;
-    for (let h = 0; h <= top; h += top > 20 ? 5 : top > 8 ? 2 : 1) {
+    for (let h = 0; h <= top; h += top > 60 ? 20 : top > 20 ? 5 : top > 8 ? 2 : 1) {
       ctx.beginPath(); ctx.moveTo(x - 4, yy(h)); ctx.lineTo(x, yy(h)); ctx.stroke();
       label(`${h}`, x - 8, yy(h) + 4, "#555", 10, "right");
     }
@@ -720,9 +831,12 @@ function draw() {
       label(`reached ${j.apogee.toFixed(1)}`, x + 4, yy(j.apogee) + (ok ? -18 : 14), ok ? "#1c6b2c" : "#b3261e", 11, "left");
     }
     label("km", x, y1 - 12, "#555", 10);
+    if (top > SPACE && j.H !== SPACE) { ctx.strokeStyle = "#555"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x - 4, yy(SPACE)); ctx.lineTo(x + 40, yy(SPACE)); ctx.stroke(); label("space", x + 12, yy(SPACE) - 4, "#555", 10, "left"); }
   }
   const sites = el("sites");
   sites.style.left = sx(DISH_AT.x) + "px"; sites.style.top = sy(DISH_AT.y) - 30 + "px";
+  const stand = el("stand");
+  stand.style.left = sx(STAND_AT.x) + "px"; stand.style.top = sy(STAND_AT.y) + 14 + "px";
   const dock = el("dock");
   dock.style.left = sx(JETTY.x) + 30 + "px"; dock.style.top = sy(JETTY.y) + 16 + "px";
   for (const f of floaters) {
@@ -757,7 +871,7 @@ function render() {
     <div class="money">${money(state.money)} <span>${state.money > 0 ? (state.money / (BURN * 30)).toFixed(1) + " months left" : "out of money"}</span></div>
     <div class="row small"><span class="clock${held ? " held" : ""}">${w === "flight" ? "" : held || "Days are passing."}</span>
       ${held === "" || held === "Paused." ? `<button data-act="speed" data-v="${state.speed ? 0 : 1}">${state.speed ? "Pause" : "Go on"}</button>` : ""}</div>
-    <div class="shed"><div class="cap2">The shed</div>${MOTORS.map((m, i) => i === BOOSTER && !state.high ? "" : `<div class="fleet">
+    <div class="shed"><div class="cap2">The shed</div>${MOTORS.map((m, i) => !shown(i) ? "" : `<div class="fleet">
       <span class="nm">${m.name}</span><span class="gl">${glyph("in").repeat(state.fleet[i])}${glyph("away").repeat(state.away[i])}${onOrder(i).map((o) => glyph("due") + `<i>${dayName(o.day)}</i>`).join("")}${owned(i) ? "" : "<i>none</i>"}</span>
       <button data-act="buy" data-v="${i}">Order, ${money(m.price)}, ${m.days} days</button></div>`).join("")}
       <div class="tip">A rocket flies again if it is fetched. One that is lost has to be bought again. Fuel is paid at each launch.</div></div>`;
@@ -773,36 +887,40 @@ function render() {
       (j.status === "planned" && j.day === day ? `<i class="fly${j.id === selected ? " mine" : ""}" title="${j.who} flies"></i>` : "") +
       ((j.status === "open" || j.status === "planned") && j.due === day ? `<i class="due${j.id === selected ? " mine" : ""}" title="${j.who} needs it back"></i>` : "")).join("");
     strip += `<div class="day${sel && !closed ? " pick" : ""}${closed ? " closed" : ""}${k === 0 ? " today" : ""}" data-act="day" data-v="${day}" data-day="${day}" style="background:linear-gradient(${tint},${tint}),#fff">
-      <b>${k === 0 ? "Today" : dayName(day)}</b>${arrow(f)}<span>${speedOf(f).toFixed(0)} m/s</span><div class="marks">${why ? `<em>${why}</em>` : marks}</div></div>`;
+      <b>${k === 0 ? "Today" : dayName(day)}</b>${arrow(f)}<span>${speedOf(f).toFixed(0)} m/s</span><div class="marks">${why ? `<em>${why}</em>` : sel && !sure(sel.motor, day, sel) ? `<em class="maybe">if it is back</em>` : marks}</div></div>`;
   }
   el("strip").innerHTML = `<div class="cap">The week's wind. Arrows point where it blows. A gray smudge means the forecast is less sure.</div><div class="days">${strip}</div>`;
 
   el("jobs").innerHTML = state.jobs.filter((j) => j.status !== "offer").map((j) => {
     const left = j.due - d;
     let status = "";
-    if (j.status === "open") status = "Not planned yet";
+    if (j.status === "open") status = j.later ? "Left for later" : "Not planned yet";
     if (j.status === "planned") status = `Flies ${j.day === d ? "today" : dayName(j.day!)} on the ${MOTORS[j.motor].name} rocket`;
     if (j.status === "flying") status = "In the air";
     if (j.status === "open" && j.routine && state.contract?.auto) status = crewCan(j) ? "The crew will pick a day" : "The crew has no rocket that reaches this";
     if (j.status === "down") {
       const what = j.paid ? "the rocket" : "it";
-      status = (j.paid ? "Paid. " : "") + (j.sea ? `The boat is fetching ${what}` : state.truck?.id === j.id ? `The truck is fetching ${what}` : `Waiting for the truck to fetch ${what}`);
+      status = (j.paid && j.kind !== "spent" ? "Paid. " : "") + (j.sea ? `The boat is fetching ${what}` : state.truck?.id === j.id ? `The truck is fetching ${what}` : `Waiting for the truck to fetch ${what}`);
     }
     const open = j.id === selected && (j.status === "open" || j.status === "planned");
     const motors = open ? `<div class="sizes">${MOTORS.map((m, i) => {
-      if (i === BOOSTER && !state.high) return "";
+      if (!shown(i)) return "";
       const still = reach(i, j, 0), due = onOrder(i)[0];
       const have = state.fleet[i] ? `${state.fleet[i]} in the shed` : state.away[i] ? "out, not back yet" : due ? `arrives ${dayName(due.day)}` : "";
       return `<div data-act="motor" data-v="${i}" class="size${j.motor === i ? " on" : ""}${still < j.H ? " short" : ""}">
         <b>${m.name}</b><span class="km">${still.toFixed(1)} km</span><span class="fuel">${money(m.cost)} fuel</span>
         ${have ? `<span class="have">${have}</span>` : `<button data-act="buy" data-v="${i}">Order, ${money(m.price)}, ${m.days} days</button>`}</div>`;
-    }).join("")}</div><div class="tip">${j.motor === BOOSTER ? "A booster is aimed out over the sea. " : ""}Heights are for still air, and wind takes some off. ${owned(j.motor) ? `Pick a day in the wind strip${j.status === "planned" ? " to move it" : ""}.` : `You have no ${MOTORS[j.motor].name} rocket.`}</div>` : "";
-    const blocked = j.blocked && j.status === "open" ? `<div class="blocked">${j.blocked} Pick another day or another rocket.</div>` : "";
-    return `<div class="job${j.id === selected ? " sel" : ""}${j.routine ? " routine" : ""}" data-act="job" data-v="${j.id}">
+    }).join("")}</div><div class="tip">${isHigh(j.motor) ? "This one is aimed out over the sea. " : ""}Heights are for still air, and wind takes some off. ${owned(j.motor) ? `Pick a day in the wind strip${j.status === "planned" ? " to move it" : ""}.` : `You have no ${MOTORS[j.motor].name} rocket.`}</div>` : "";
+    const news = j.news && j.status === "open" ? `<div class="news">${j.news}</div>` : "";
+    const leave = open && j.status === "open" && j.kind !== "prize" ? `<div class="row"><button data-act="later">Leave it for now</button><span class="tip">It comes back when its rocket is back, or on the last day it can fly in time.</span></div>` : "";
+    const blocked = j.blocked && j.status === "open" ? `<div class="blocked">${j.blocked}${j.kind === "prize" ? "" : " Pick another day or another rocket."}</div>` : "";
+    return `<div class="job${j.id === selected ? " sel" : ""}${j.routine ? " routine" : ""}${j.kind === "prize" ? " prize" : ""}" data-act="job" data-v="${j.id}">
       <div class="who">${j.who}</div>
       <div class="what">${j.what}${j.heavy ? " (heavy)" : ""}</div>
-      <div class="want"><b>${j.H} km</b>, ${j.needs === "data" ? "the record" : "the instrument"} by <b>${dayName(j.due)}</b> <span class="${left <= 1 ? "soon" : ""}">${left <= 0 ? "today" : left === 1 ? "tomorrow" : `in ${left} days`}</span> <b class="pay">${money(j.pay)}</b></div>
-      <div class="status">${status}</div>${blocked}${motors}</div>`;
+      ${j.kind === "prize" ? `<div class="want"><b>${SPACE} km</b>, heard by your own dish. No date. <b class="pay">${money(j.pay)}</b></div>`
+        : j.kind === "spent" ? ""
+        : `<div class="want"><b>${j.H} km</b>, ${j.needs === "data" ? "the record" : "the instrument"} by <b>${dayName(j.due)}</b> <span class="${left <= 1 ? "soon" : ""}">${left <= 0 ? "today" : left === 1 ? "tomorrow" : `in ${left} days`}</span> <b class="pay">${money(j.pay)}</b></div>`}
+      <div class="status">${status}</div>${news}${blocked}${motors}${leave}</div>`;
   }).join("");
 
   const o = state.jobs.find((j) => j.status === "offer");
@@ -812,6 +930,10 @@ function render() {
     const body = o.kind === "contract"
       ? `<p>They want an instrument carried to <b>${o.H} km</b> and brought back <b>every week</b>, for <b>${money(o.pay)}</b> a flight. A new one comes each Monday and must be back by Sunday. Two missed weeks end the contract.</p>
          <div class="row"><button data-act="accept" class="go">Sign</button><button data-act="decline">Not now</button></div>`
+      : o.kind === "prize"
+        ? `<p>An investor, not a customer. They will pay <b>${money(o.pay)}</b> to the first outfit on this coast whose dish hears its own rocket from above <b>${SPACE} km</b>, where space starts. There is no date.</p>
+           <p>Nothing you own reaches a third of that. It takes a rocket of two stages, which nobody here has flown, and a test stand to find what is wrong with it before it flies.</p>
+           <div class="row"><button data-act="accept" class="go">Take it on</button><button data-act="decline">Not now</button></div>`
       : o.H > 15
         ? `<p>They want it at <b>${o.H} km</b> by <b>${dayName(o.due)}</b>, ${o.due - d} days from now, and pay <b>${money(o.pay)}</b>. A rocket that big may not come down on land. It is aimed out over the sea, where the truck cannot go.</p>
            <p>${o.needs === "data"
@@ -825,30 +947,47 @@ function render() {
 
   const dishUp = state.building.find((b) => b.what === "dish"), boatUp = state.building.find((b) => b.what === "boat");
   const next = DISHES[state.dish + 1];
-  el("sites").innerHTML = !state.high || o ? "" : dishUp ? `<div class="note">${state.dish ? "Bigger dish" : "Dish"} ready ${dayName(dishUp.day)}</div>`
+  el("sites").innerHTML = !state.high || o || flights.some((f) => f.manual) ? "" : dishUp ? `<div class="note">${state.dish ? "Bigger dish" : "Dish"} ready ${dayName(dishUp.day)}</div>`
     : next ? `<button data-act="dish">${state.dish ? "Bigger dish" : "Build a dish"}, ${money(next.cost)}</button><div class="note">hears a rocket's radio up to ${next.range} km away, ${next.days} days to build</div>` : "";
-  el("dock").innerHTML = !state.high || state.boat ? "" : boatUp ? `<div class="note">Boat arrives ${dayName(boatUp.day)}</div>`
+  el("dock").innerHTML = !state.high || state.boat || flights.some((f) => f.manual) ? "" : boatUp ? `<div class="note">Boat arrives ${dayName(boatUp.day)}</div>`
     : `<button data-act="boat">Hire a boat, ${money(BOAT_COST)}</button><div class="note">fetches from the sea on calm days, ${money(BOAT_WAGE)} a day, here in ${BOAT_DAYS} days</div>`;
+
+  const standUp = state.building.find((b) => b.what === "stand"), testing = state.unknowns.some((k) => k.state === "testing");
+  const quiet = !!o || flights.some((f) => f.manual); // nothing to buy while a card or a flight has the screen
+  el("stand").innerHTML = state.space !== 1 || quiet ? ""
+    : state.stand && state.unknowns.every((k) => k.state === "proven") ? `<div class="note">Two-stage rocket: everything proven</div>` : standUp ? `<div class="note">Test stand ready ${dayName(standUp.day)}</div>`
+    : !state.stand ? `<button data-act="stand">Build a test stand, ${money(STAND.cost)}, ${STAND.days} days</button><div class="note">runs a rocket bolted to the ground, to find what is wrong before it flies</div>`
+    : `<div class="card unknowns"><div class="who">The two-stage rocket: what nobody knows yet</div>${state.unknowns.map((k, i) => {
+        const t = UNKNOWNS[i], name = t.name[0].toUpperCase() + t.name.slice(1);
+        const how = k.state === "untested" ? `<span class="odds">never tried, fails about 1 time in ${Math.round(1 / t.odds)}</span>${testing ? "" : `<button data-act="test" data-v="${i}">Test, ${money(t.cost)}, ${t.days} days</button>`}`
+          : k.state === "testing" ? `<span class="odds">on the stand, result ${dayName(k.day)}</span>`
+          : k.state === "fixing" ? `<span class="odds bad">it failed, fixed by ${dayName(k.day)}</span>` : `<span class="odds good">proven</span>`;
+        return `<div class="unk"><div>${name}</div><div class="how">${how}</div></div>`;
+      }).join("")}<div class="tip">A flight tries all three at once, and loses the rocket if one fails.</div></div>`;
 
   const a = state.jobs.find((j) => j.id === ask);
   if (a) {
     const out = outlook(a, a.motor, d), m = MOTORS[a.motor];
     const radio = a.needs === "data" && state.dish > 0, fetch = state.boat && out.calm;
+    const unsure = a.motor === TWO ? state.unknowns.filter((k) => k.state !== "proven") : [];
     const stake = out.sea <= 0.04 || fetch ? ""
       : radio ? `The record comes down by radio, but nothing can fetch the ${m.name} rocket from the sea. A new one is ${money(m.price)}.`
       : `If it comes down in the sea, the instrument and the ${m.name} rocket are lost. A new one is ${money(m.price)}.`;
     el("ask").innerHTML = `<div class="card"><div class="who">${dayName(d)} morning, ${a.who}</div>
       <p>The wind is ${speedOf(out.wind).toFixed(0)} m/s, ${toward(out.wind)}. The dots on the map show where it could come down.</p>
+      ${unsure.length ? `<p class="stake">Not proven: ${unsure.map((k) => { const t = UNKNOWNS.find((x) => x.key === k.key)!; return `${t.name} (${k.state === "fixing" ? "known to fail, still being fixed" : `fails about 1 time in ${Math.round(1 / t.odds)}`})`; }).join("; ")}.</p>` : a.motor === TWO ? "<p>Everything about this rocket has been proven.</p>" : ""}
       ${stake ? `<p class="stake">${stake}</p>` : ""}
       <div class="row"><button data-act="go" class="go">Launch, ${money(m.cost)} of fuel</button><button data-act="wait">Wait a day</button></div></div>`;
   } else el("ask").innerHTML = "";
 
+  if (!a && state.result) el("ask").innerHTML = `<div class="card"><p>${state.result}</p><div class="row"><button data-act="ok" class="go">Carry on</button></div></div>`;
   el("toasts").innerHTML = toasts.slice(-3).map((t) => `<div class="toast">${t.text}</div>`).join("");
   let hint = "";
   if (!o && !a && !flights.length) {
     if (sel && sel.status === "open") hint = "Choose a rocket, then point at days in the wind strip to see where it would come down. Click a day to set the flight.";
-    else if (state.jobs.some(needsYou)) hint = "Click a job on the left to plan its flight. The calendar waits for you.";
+    else if (state.jobs.some(needsYou)) hint = "Click a job to give it a day, or to leave it for later. The calendar waits for you.";
   }
+  if (flights.some((f) => f.manual)) hint = "Click the map to hurry the flight along.";
   el("hint").textContent = hint;
   el("hint").style.display = hint ? "" : "none";
   el("over").innerHTML = state.over ? `<div class="card"><div class="who">The money ran out in week ${Math.floor(d / 7) + 1}</div>
@@ -860,7 +999,12 @@ function render() {
 // ---------- Input ----------
 document.addEventListener("pointerdown", (e) => {
   const t = (e.target as HTMLElement).closest<HTMLElement>("[data-act]");
-  if (!t) { if (e.target === cv && ask === null) { selected = null; dirty = true; } return; }
+  if (!t) {
+    const mf = flights.find((f) => f.manual);
+    if (mf && e.target === cv) mf.seconds = Math.min(mf.seconds, 1.2 / Math.max(0.05, 1 - mf.p)); // the rest in about a second
+    else if (e.target === cv && ask === null) { selected = null; dirty = true; }
+    return;
+  }
   const act = t.dataset.act!, v = Number(t.dataset.v);
   record("press", { act, v: t.dataset.v });
   const offered = state.jobs.find((j) => j.status === "offer");
@@ -877,12 +1021,26 @@ document.addEventListener("pointerdown", (e) => {
   if (act === "boat" && !state.boat && state.money >= BOAT_COST && !state.building.some((b) => b.what === "boat")) {
     state.money -= BOAT_COST; state.building.push({ what: "boat", day: today() + BOAT_DAYS });
   }
+  if (act === "stand" && !state.stand && state.money >= STAND.cost && !state.building.some((b) => b.what === "stand")) {
+    state.money -= STAND.cost; state.building.push({ what: "stand", day: today() + STAND.days });
+  }
+  const unk = state.unknowns[v];
+  if (act === "test" && unk && unk.state === "untested" && state.stand && state.money >= UNKNOWNS[v].cost && !state.unknowns.some((k) => k.state === "testing")) {
+    state.money -= UNKNOWNS[v].cost; unk.state = "testing"; unk.day = today() + UNKNOWNS[v].days;
+  }
+  if (act === "ok") state.result = null;
+  const leaving = state.jobs.find((j) => j.id === selected && j.status === "open");
+  if (act === "later" && leaving) { leaving.later = true; leaving.news = undefined; selected = null; }
   if (act === "accept" && offered) {
     if (offered.kind === "contract") {
       state.contract = { good: 0, auto: false, misses: 0 };
       state.jobs = state.jobs.filter((j) => j !== offered);
       state.jobs.push({ ...offered, id: state.nextId++, kind: "flight", routine: true, what: "the weekly weather flight", status: "open", due: today() + 6 - (today() % 7) });
       say("Signed. The first weather flight is on the list.");
+    } else if (offered.kind === "prize") {
+      state.space = 1;
+      state.unknowns = UNKNOWNS.map((t) => ({ key: t.key, flaw: Math.random() < t.odds, state: "untested" as const, day: 0 }));
+      offered.status = "open"; offered.motor = TWO;
     } else {
       offered.status = "open"; offered.motor = cheapest(offered); selected = offered.id;
     }
@@ -892,7 +1050,7 @@ document.addEventListener("pointerdown", (e) => {
   const sel = state.jobs.find((j) => j.id === selected && (j.status === "open" || j.status === "planned"));
   if (act === "motor" && sel) sel.motor = v;
   if (act === "day" && sel && ask === null && !t.classList.contains("closed")) {
-    sel.day = v; sel.status = "planned"; sel.blocked = undefined;
+    sel.day = v; sel.status = "planned"; sel.blocked = undefined; sel.news = undefined; sel.later = false;
     record("plan", { job: sel.id, day: v, motor: MOTORS[sel.motor].name, lead: v - today(), sea: r1(outlook(sel, sel.motor, v).sea) });
     selected = null; hoverDay = null;
   }
@@ -921,7 +1079,7 @@ function frame(now: number) {
   last = now;
   tick(dt);
   const sel = state.jobs.find((j) => j.id === selected && (j.status === "open" || j.status === "planned"));
-  const out = (sel && sel.motor === BOOSTER) || flights.some((f) => f.job.motor === BOOSTER) || state.boatOut !== null;
+  const out = (sel && isHigh(sel.motor)) || flights.some((f) => isHigh(f.job.motor)) || state.boatOut !== null;
   if (zoom !== (out ? 1 : 0)) { zoom = Math.max(0, Math.min(1, zoom + (out ? dt : -dt) / 0.9)); setView(); dirty = true; }
   if (dirty) render();
   draw();

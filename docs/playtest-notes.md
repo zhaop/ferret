@@ -797,3 +797,12 @@ locked parts.
   the $600 one?"
 - Standing request for fixes: do not patch the thing brought up as a surface. Find the
   fundamental reason it happened and fix that.
+
+### 5286ddc, the range: rockets as things you own (2026-12-11)
+
+- "That's nice." Waiting for time to go by is still a bit of a chore, during a launch or
+  between jobs: "I can't skip it and there is nothing I can do."
+- Wants to keep going with the next part.
+- With one large rocket flying today and a new job needing it a few days later, the game
+  insisted on a decision for the new job and then said no rocket was available. The lead
+  wanted to launch first and plan the other flight afterwards.
