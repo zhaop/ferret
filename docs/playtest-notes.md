@@ -832,3 +832,15 @@ locked parts.
   is always a choice of how to control it. Mars Horizon has many things moving forward at
   once (construction, research, missions, payloads and vehicles being built), in steps to the
   next thing that needs a choice.
+
+### 61a1a36, the range: simulated flights and a leaned launcher (2026-12-11)
+
+- "The physics and the flight preview really add to the physicality of the world."
+- The lean is fine. Some days still do not work, because a job's height limits how far the
+  launcher can lean.
+- Wants to change both the lean and the day and look at the preview before committing to
+  either (from a side chat, as relayed).
+- A rocket drawn going straight up while drifting sideways was "pretty confusing"; drawn
+  leaning along its path it was "beautiful work". A sudden speed-up after the highest point
+  and a "dog leg" in the fall were confusing too (the dog leg is the main parachute opening).
+- "Let's keep going with the things happening on their own!"
