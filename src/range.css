@@ -62,3 +62,8 @@ button.go { background: #c8372d; color: #fff; border-color: #a52a22; font-weight
 
 .clock { color: #1c6b2c; }
 .clock.held { color: #8a5a00; font-weight: 600; }
+
+.site { position: fixed; transform: translate(-50%, -100%); text-align: center; width: 190px; pointer-events: none; }
+.site button { pointer-events: auto; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3); }
+#dock { transform: none; text-align: left; }
+.note { font-size: 11.5px; font-style: italic; color: #222; text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff; }

@@ -150,3 +150,15 @@ globe, and by a customer who wants the same view every day.
   That is far less than the fins and balance in Rocket field.
 - **Whether the orbit moment lands.** I can describe the marker going around the globe. I
   cannot tell from paper whether it feels like a discovery.
+
+## What changed while building it
+
+- **The calendar** does not run while a decision is open. It waits for offers, for jobs
+  without a day, and on launch mornings, and moves by itself otherwise.
+- **The dish and the hill.** On paper the hill cut the radio line low on the way down. A
+  flight aimed out to sea is never behind a hill, so in the game the limit is how far away the
+  dish can hear: a small dish loses the top of a high flight, and a bigger one hears all of
+  it. Line of sight comes back later, when flights go far enough for the horizon to matter.
+- **Two kinds of customer.** Some need the instrument itself back, and some only what it
+  recorded. The dish serves the second kind and the boat the first, so what you build decides
+  which jobs you can take.
