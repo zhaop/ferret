@@ -23,9 +23,9 @@ const FIX = { cost: 300, days: 5 };
 // What is not known about the two-stage rocket, in the order a flight meets it. Each may hide
 // a fault. A test on the stand finds it on the ground, and a flight finds it the hard way.
 const UNKNOWNS = [
-  { key: "joint", name: "the joint between the two stages holding under full thrust", odds: 0.25, cost: 600, days: 5, top: 6, failed: "the joint between the two stages broke under thrust" },
-  { key: "part", name: "the two stages coming apart cleanly", odds: 0.3, cost: 250, days: 3, top: 30, failed: "the two stages did not come apart" },
-  { key: "light", name: "the upper motor lighting in thin air", odds: 0.35, cost: 400, days: 4, top: 33, failed: "the upper motor did not light" },
+  { key: "joint", short: "Stage joint", odds: 0.25, cost: 600, days: 5, top: 6, failed: "the stage joint broke" },
+  { key: "part", short: "Stage separation", odds: 0.3, cost: 250, days: 3, top: 30, failed: "the stages did not separate" },
+  { key: "light", short: "Upper-stage ignition", odds: 0.35, cost: 400, days: 4, top: 33, failed: "the upper stage did not ignite" },
 ];
 const BOOSTER = 4; // too big to come down on land: it is aimed out over the sea
 const SEAWARD = 10; // km offshore a booster flight is aimed
@@ -295,14 +295,14 @@ function prizeLanded(job: Job) {
   if (job.heard >= SPACE) {
     state.money += job.pay; state.space = 2; state.done++;
     floaters.push({ x: DISH_AT.x, y: DISH_AT.y, text: `+$${job.pay}`, color: "#1c6b2c", age: 0 });
-    state.result = `Space. Your dish heard the rocket at ${job.heard.toFixed(0)} km, above the line at ${SPACE}. Calder Ventures has paid the ${money(PRIZE)}. This is as far as the game goes for now. Next come customers who pay for every second up there.`;
+    state.result = `Space! Tracked to ${job.heard.toFixed(0)} km. Prize won: ${money(PRIZE)}. This is the end of the prototype so far.`;
     drop(job, 2);
   } else {
     const t = UNKNOWNS.find((x) => x.key === job.fail);
     job.status = "open"; job.day = null; selected = job.id;
-    job.blocked = t ? `The attempt failed: ${t.failed}. It reached ${job.apogee.toFixed(0)} km. The fault is known now. Fixing it costs ${money(FIX.cost)} and is done by ${dayName(today() + FIX.days)}.`
-      : job.apogee < SPACE ? `The attempt reached ${job.apogee.toFixed(0)} km, short of the line.`
-      : `The rocket reached ${job.apogee.toFixed(0)} km, but your dish only heard it up to ${job.heard.toFixed(0)} km. Without the record there is no prize.`;
+    job.blocked = t ? `Failed at ${job.apogee.toFixed(0)} km: ${t.failed}. Fix: ${money(FIX.cost)}, ready ${dayName(today() + FIX.days)}.`
+      : job.apogee < SPACE ? `Reached ${job.apogee.toFixed(0)} km. Not high enough.`
+      : `Reached ${job.apogee.toFixed(0)} km, but the dish lost it at ${job.heard.toFixed(0)} km. No data, no prize.`;
   }
   dirty = true;
 }
@@ -312,7 +312,7 @@ function landed(job: Job) {
   if (job.needs === "data" && state.dish > 0 && !job.paid) {
     const share = job.heard >= job.H ? 1 : job.heard >= job.H * 0.3 ? job.heard / job.H : 0;
     job.paid = true;
-    settle(job, share, false, share === 1 ? "" : `${job.who}: the dish heard it up to ${job.heard.toFixed(0)} km of the ${job.H} they wanted. They paid for that much.`);
+    settle(job, share, false, share === 1 ? "" : `${job.who}: data only up to ${job.heard.toFixed(0)} of ${job.H} km. Partial pay.`);
   }
   if (job.sea && state.boat && speedOf(windOn(today())) < CALM) {
     job.status = "down";
@@ -320,10 +320,10 @@ function landed(job: Job) {
     state.away[job.motor]--;
     floaters.push({ x: at.x, y: at.y, text: job.paid ? "rocket lost" : "lost at sea", color: "#b3261e", age: 0 });
     if (job.paid) {
-      say(job.kind === "spent" ? `The ${MOTORS[job.motor].name} rocket is in the sea.` : `${job.who} has the record by radio. The ${MOTORS[job.motor].name} rocket itself is in the sea.`);
+      say(job.kind === "spent" ? `Lost at sea: the ${MOTORS[job.motor].name} rocket.` : `${job.who}: data received. The ${MOTORS[job.motor].name} rocket was lost at sea.`);
       drop(job, 0);
     } else {
-      say(`${job.who}'s instrument went into the sea${state.boat ? ", and it is too rough for the boat" : ""}. They are not paying, and the ${MOTORS[job.motor].name} rocket is gone.`);
+      say(`Lost at sea: ${job.who}'s instrument and the ${MOTORS[job.motor].name} rocket.${state.boat ? " Too rough for the boat." : ""}`);
       drop(job, -1);
       state.lost++;
       if (job.routine && state.contract) missed();
@@ -344,7 +344,7 @@ function missed() {
   c.misses++;
   if (c.misses >= 2) {
     state.contract = null;
-    say("The weather service has ended the weekly contract after two missed weeks.");
+    say("Weather contract ended: 2 missed weeks.");
   }
 }
 // Pays for a job and counts it, by the share of what the customer wanted.
@@ -361,7 +361,7 @@ function settle(job: Job, share: number, late: boolean, note: string) {
     if (share === 1) { c.good++; c.misses = 0; } else missed();
     if (c.good === 3 && !c.auto) {
       c.auto = true;
-      say("Three good weather flights. The crew knows the routine and will fly these without you from now on.");
+      say("The crew now flies the weather flights without you.");
     }
   }
   record("deliver", { job: job.id, who: job.who, pay, apogee: r1(job.apogee), heard: r1(job.heard), want: job.H, late, radio: job.paid });
@@ -369,12 +369,12 @@ function settle(job: Job, share: number, late: boolean, note: string) {
 // The truck or the boat is back with the rocket.
 function deliver(job: Job) {
   state.fleet[job.motor]++; state.away[job.motor]--;
-  recall(job.motor, `The ${MOTORS[job.motor].name} rocket is back in the shed.`);
+  recall(job.motor, `The ${MOTORS[job.motor].name} rocket is back.`);
   if (!job.paid) {
     const late = today() > job.due;
     const share = job.apogee >= job.H ? 1 : job.apogee >= job.H * 0.9 ? 0.5 : 0;
-    settle(job, share, late, share < 1 ? `${job.who}: it only reached ${job.apogee.toFixed(1)} of ${job.H} km. ${share ? "Half pay." : "No pay."}`
-      : late ? `${job.who}: back after the day they needed it. They paid 70%.` : "");
+    settle(job, share, late, share < 1 ? `${job.who}: reached ${job.apogee.toFixed(1)} of ${job.H} km. ${share ? "Half pay." : "No pay."}`
+      : late ? `${job.who}: delivered late. 70% pay.` : "");
   }
   drop(job, 0);
   dirty = true;
@@ -415,18 +415,18 @@ function newDay(d: number) {
   state.money -= BURN;
   for (const j of [...state.jobs]) {
     if ((j.status === "open" || j.status === "planned") && j.due < d) {
-      say(`${j.who} waited until ${dayName(j.due)} and has gone elsewhere.`);
+      say(`${j.who}: deadline missed. Job lost.`);
       if (j.routine && state.contract) missed();
       drop(j, -1);
       record("expired", { job: j.id });
     }
   }
-  for (const j of state.jobs) if (j.later && j.status === "open" && !j.nagged && d >= j.due - 1) { j.later = false; j.nagged = true; j.news = "This is the last chance to fly it in time."; }
+  for (const j of state.jobs) if (j.later && j.status === "open" && !j.nagged && d >= j.due - 1) { j.later = false; j.nagged = true; j.news = "Last day to fly it in time."; }
   if (state.boat) state.money -= BOAT_WAGE;
   for (const b of state.building.filter((x) => x.day <= d)) {
-    if (b.what === "dish") { state.dish++; say(`The ${state.dish > 1 ? "bigger " : ""}dish is up. It hears a rocket's radio up to ${DISHES[state.dish].range} km away.`); }
-    else if (b.what === "stand") { state.stand = true; say("The test stand is built."); }
-    else { state.boat = true; say("The boat is at the jetty. On calm days it can fetch what comes down in the sea."); }
+    if (b.what === "dish") { state.dish++; say(`Dish built. Radio range ${DISHES[state.dish].range} km.`); }
+    else if (b.what === "stand") { state.stand = true; say("Test stand built."); }
+    else { state.boat = true; say("Boat hired."); }
   }
   state.building = state.building.filter((x) => x.day > d);
   for (const k of state.unknowns) {
@@ -434,18 +434,18 @@ function newDay(d: number) {
     if (k.state === "testing" && k.day <= d) {
       if (k.flaw) {
         k.state = "fixing"; k.day = d + FIX.days; state.money -= FIX.cost;
-        state.result = `On the stand: ${t.name}. It failed. Better here than in the air. The fix costs ${money(FIX.cost)} and is done by ${dayName(k.day)}.`;
+        state.result = `${t.short}: failed on the stand. Fix: ${money(FIX.cost)}, ready ${dayName(k.day)}.`;
       } else {
         k.state = "proven";
-        state.result = `On the stand: ${t.name}. It worked. One unknown fewer.`;
+        state.result = `${t.short}: passed.`;
       }
       record("test", { key: k.key, flaw: k.flaw });
     } else if (k.state === "fixing" && k.day <= d) {
       k.state = "proven"; k.flaw = false;
-      say(`Fixed and proven: ${t.name}.`);
+      say(`Fixed: ${t.short}.`);
     }
   }
-  for (const o of state.orders.filter((x) => x.day <= d)) { state.fleet[o.size]++; say(`A new ${MOTORS[o.size].name} rocket is in the shed.`); recall(o.size, `The new ${MOTORS[o.size].name} rocket has arrived.`); }
+  for (const o of state.orders.filter((x) => x.day <= d)) { state.fleet[o.size]++; say(`New ${MOTORS[o.size].name} rocket delivered.`); recall(o.size, `Your new ${MOTORS[o.size].name} rocket is here.`); }
   state.orders = state.orders.filter((x) => x.day > d);
   if (state.contract && d % 7 === 0) {
     state.jobs.push({
@@ -466,7 +466,7 @@ function morning(d: number) {
       // The plan cannot go ahead. It goes back to the player as an open job that says why,
       // which holds the calendar like any other job without a day.
       due.status = "open"; due.day = null; selected = due.id;
-      due.blocked = `There was no ${MOTORS[due.motor].name} rocket in the shed on ${dayName(d)} morning.`;
+      due.blocked = `No ${MOTORS[due.motor].name} rocket was ready on ${dayName(d)}.`;
       record("blocked", { job: due.id, size: MOTORS[due.motor].name });
     }
     else if (due.routine && state.contract?.auto) launch(due, false);
@@ -491,12 +491,12 @@ const planning = () => state.jobs.some((j) => j.id === selected && (j.status ===
 function waitingOn(): string {
   if (state.over) return "over";
   if (flights.some((f) => f.manual)) return "flight";
-  if (state.result) return "A result is in.";
-  if (state.jobs.some((j) => j.status === "offer")) return "A customer is waiting for an answer.";
-  if (ask !== null) return "The crew is waiting for your word.";
-  if (planning()) return "The calendar waits while you plan.";
-  if (state.jobs.some(needsYou)) return "A job is waiting for a day, or to be left for later.";
-  if (state.speed === 0) return "Paused.";
+  if (state.result) return "Test result";
+  if (state.jobs.some((j) => j.status === "offer")) return "New offer";
+  if (ask !== null) return "Launch decision";
+  if (planning()) return "Planning";
+  if (state.jobs.some(needsYou)) return "A job needs a plan";
+  if (state.speed === 0) return "Paused";
   return "";
 }
 let wasWaiting = "";
@@ -539,7 +539,7 @@ function tick(dt: number) {
       const dist = Math.hypot(j.land.x - SHED.x, j.land.y - SHED.y);
       const hills = ground(j.land.x, j.land.y) === "hills";
       state.truck = { id: j.id, t0: state.t, dur: 0.5 + dist * 0.2 + (hills ? 2.5 : 0) };
-      if (hills) say("It came down in the hills. The crew will be a few days getting to it on foot.");
+      if (hills) say("Landed in the hills. Recovery takes a few days.");
     }
   }
 }
@@ -698,18 +698,18 @@ function draw() {
     let text = `${dayName(day)}: about ${o.h.toFixed(1)} km`;
     if (short) text += ` (${sel.H} wanted)`;
     label(text, sx(o.cx), ly - 15, short ? "#b3261e" : "#222", 13);
-    let risk = "all on open ground", tone = "#1c6b2c";
-    if (o.sea > 0.04) { risk = `${Math.round(o.sea * 10) * 10 || 5}% of this is sea`; tone = "#b3261e"; }
-    else if (o.hills > 0.04) { risk = `${Math.round(o.hills * 10) * 10 || 5}% of this is hills`; tone = "#7a5a14"; }
+    let risk = "open ground", tone = "#1c6b2c";
+    if (o.sea > 0.04) { risk = `${Math.round(o.sea * 10) * 10 || 5}% sea`; tone = "#b3261e"; }
+    else if (o.hills > 0.04) { risk = `${Math.round(o.hills * 10) * 10 || 5}% hills`; tone = "#7a5a14"; }
     if (o.sea > 0.04 && radio) {
       const all = o.heard >= sel.H;
-      risk = all ? "the dish hears all of it" : `the dish only hears it up to ${o.heard.toFixed(0)} km`;
+      risk = all ? "dish tracks it all the way" : `dish loses it at ${o.heard.toFixed(0)} km`;
       tone = all ? "#1c6b2c" : "#8a5a00";
     } else if (o.sea > 0.04 && state.boat) {
-      risk = o.calm ? `${risk}, calm enough for the boat` : `${risk}, too rough for the boat`;
+      risk = o.calm ? `${risk}, boat can recover it` : `${risk}, too rough for the boat`;
       tone = o.calm ? "#1c6b2c" : "#b3261e";
     } else if (o.high) {
-      risk = sel.needs === "data" ? "out at sea, with no dish to hear it" : "out at sea, with no boat to fetch it";
+      risk = sel.needs === "data" ? "no dish to receive the data" : "no boat to recover it";
     }
     label(risk, sx(o.cx), ly, tone, 12);
   }
@@ -862,136 +862,128 @@ function glyph(kind: "in" | "away" | "due") {
   const title = kind === "in" ? "in the shed" : kind === "away" ? "out, not back yet" : "on order";
   return `<svg width="9" height="18" viewBox="0 0 9 18" opacity="${op}"><title>${title}</title><path d="M4.5 1 L7 5 V15 L8.5 17 H0.5 L2 15 V5 Z" fill="${fill}" stroke="#333" stroke-width="1"${dash}/><path d="M4.5 1 L7 5 H2 Z" fill="${kind === "in" ? "#c8372d" : "none"}"/></svg>`;
 }
+// What a job asks for, in one line.
+function want(j: Job, d: number) {
+  if (j.kind === "spent") return "";
+  const left = j.due - d;
+  const due = j.kind === "prize" ? "no deadline" : `due ${dayName(j.due)} <span class="${left <= 1 ? "soon" : ""}">(${left <= 0 ? "today" : left === 1 ? "tomorrow" : `${left} days`})</span>`;
+  return `<div class="want"><b>${j.H} km</b>, ${j.needs === "data" ? "data" : "instrument"}${j.heavy ? ", heavy" : ""} <span class="due">${due}</span> <b class="pay">${money(j.pay)}</b></div>`;
+}
+const MOUSE = `<svg width="14" height="20" viewBox="0 0 14 20"><rect x="1" y="1" width="12" height="18" rx="6" fill="#fff" stroke="#fff" stroke-width="1.5"/><path d="M7 1 H6 A5 5 0 0 0 1 7 V8 H7 Z" fill="#f7a531"/><path d="M7 1 V8 M1 8 H13" stroke="#333" stroke-width="1"/></svg>`;
 function render() {
   dirty = false;
   const d = today(), frac = state.t - d;
   const w = waitingOn(), held = w === "over" || w === "flight" ? "" : w;
   el("hud").innerHTML = `
-    <div class="date">${dayName(d)}, week ${Math.floor(d / 7) + 1}</div>
+    <div class="date">${dayName(d)}, week ${Math.floor(d / 7) + 1}
+      ${w === "flight" ? "" : held && held !== "Paused" ? `<span class="clock held">${held}</span>` : `<button class="clock" data-act="speed" data-v="${state.speed ? 0 : 1}">${state.speed ? "Pause" : "Resume"}</button>`}</div>
     <div class="money">${money(state.money)} <span>${state.money > 0 ? (state.money / (BURN * 30)).toFixed(1) + " months left" : "out of money"}</span></div>
-    <div class="row small"><span class="clock${held ? " held" : ""}">${w === "flight" ? "" : held || "Days are passing."}</span>
-      ${held === "" || held === "Paused." ? `<button data-act="speed" data-v="${state.speed ? 0 : 1}">${state.speed ? "Pause" : "Go on"}</button>` : ""}</div>
-    <div class="shed"><div class="cap2">The shed</div>${MOTORS.map((m, i) => !shown(i) ? "" : `<div class="fleet">
-      <span class="nm">${m.name}</span><span class="gl">${glyph("in").repeat(state.fleet[i])}${glyph("away").repeat(state.away[i])}${onOrder(i).map((o) => glyph("due") + `<i>${dayName(o.day)}</i>`).join("")}${owned(i) ? "" : "<i>none</i>"}</span>
-      <button data-act="buy" data-v="${i}">Order, ${money(m.price)}, ${m.days} days</button></div>`).join("")}
-      <div class="tip">A rocket flies again if it is fetched. One that is lost has to be bought again. Fuel is paid at each launch.</div></div>`;
+    <div class="shed"><div class="cap2">Rockets</div>${MOTORS.map((m, i) => !shown(i) ? "" : `<div class="fleet">
+      <span class="nm">${m.name}</span><span class="gl">${glyph("in").repeat(state.fleet[i])}${glyph("away").repeat(state.away[i])}${onOrder(i).map((o) => glyph("due") + `<i>${dayName(o.day)}</i>`).join("")}</span>
+      <button data-act="buy" data-v="${i}">Buy ${money(m.price)}, ${m.days} days</button></div>`).join("")}</div>`;
 
   const sel = state.jobs.find((j) => j.id === selected && (j.status === "open" || j.status === "planned"));
   let strip = "";
   for (let k = 0; k < 8; k++) {
     const day = d + k, f = forecast(day, d);
-    const why = !sel ? "" : k === 0 && (frac >= MORNING || state.morning === d) ? "too late" : railTaken(day, sel) ? "pad taken" : !free(sel.motor, day, sel) ? "no rocket" : "";
+    const why = !sel ? "" : k === 0 && (frac >= MORNING || state.morning === d) ? "past" : railTaken(day, sel) ? "pad busy" : !free(sel.motor, day, sel) ? "no rocket" : "";
     const closed = why !== "" || (!sel && k === 0 && (frac >= MORNING || state.morning === d));
     const tint = f.u > 0 ? `rgba(70,140,190,${Math.min(0.5, f.u / 14)})` : `rgba(110,160,70,${Math.min(0.5, -f.u / 14)})`;
     const marks = state.jobs.map((j) =>
-      (j.status === "planned" && j.day === day ? `<i class="fly${j.id === selected ? " mine" : ""}" title="${j.who} flies"></i>` : "") +
-      ((j.status === "open" || j.status === "planned") && j.due === day ? `<i class="due${j.id === selected ? " mine" : ""}" title="${j.who} needs it back"></i>` : "")).join("");
+      (j.status === "planned" && j.day === day ? `<i class="fly${j.id === selected ? " mine" : ""}" title="${j.who}: launch"></i>` : "") +
+      ((j.status === "open" || j.status === "planned") && j.due === day ? `<i class="due${j.id === selected ? " mine" : ""}" title="${j.who}: due"></i>` : "")).join("");
     strip += `<div class="day${sel && !closed ? " pick" : ""}${closed ? " closed" : ""}${k === 0 ? " today" : ""}" data-act="day" data-v="${day}" data-day="${day}" style="background:linear-gradient(${tint},${tint}),#fff">
-      <b>${k === 0 ? "Today" : dayName(day)}</b>${arrow(f)}<span>${speedOf(f).toFixed(0)} m/s</span><div class="marks">${why ? `<em>${why}</em>` : sel && !sure(sel.motor, day, sel) ? `<em class="maybe">if it is back</em>` : marks}</div></div>`;
+      <b>${k === 0 ? "Today" : dayName(day)}</b>${arrow(f)}<span>${speedOf(f).toFixed(0)} m/s</span><div class="marks">${why ? `<em>${why}</em>` : sel && !sure(sel.motor, day, sel) ? `<em class="maybe">if back</em>` : marks}</div></div>`;
   }
-  el("strip").innerHTML = `<div class="cap">The week's wind. Arrows point where it blows. A gray smudge means the forecast is less sure.</div><div class="days">${strip}</div>`;
+  el("strip").innerHTML = `<div class="cap${sel && ask === null ? " cue" : ""}">${sel && ask === null ? "Pick a launch day" : "Wind forecast"}</div><div class="days">${strip}</div>`;
 
   el("jobs").innerHTML = state.jobs.filter((j) => j.status !== "offer").map((j) => {
-    const left = j.due - d;
-    let status = "";
-    if (j.status === "open") status = j.later ? "Left for later" : "Not planned yet";
-    if (j.status === "planned") status = `Flies ${j.day === d ? "today" : dayName(j.day!)} on the ${MOTORS[j.motor].name} rocket`;
-    if (j.status === "flying") status = "In the air";
-    if (j.status === "open" && j.routine && state.contract?.auto) status = crewCan(j) ? "The crew will pick a day" : "The crew has no rocket that reaches this";
-    if (j.status === "down") {
-      const what = j.paid ? "the rocket" : "it";
-      status = (j.paid && j.kind !== "spent" ? "Paid. " : "") + (j.sea ? `The boat is fetching ${what}` : state.truck?.id === j.id ? `The truck is fetching ${what}` : `Waiting for the truck to fetch ${what}`);
-    }
-    const open = j.id === selected && (j.status === "open" || j.status === "planned");
+    let status = "", cue = false;
+    if (j.status === "open") { status = j.later ? "Later" : "Plan flight"; cue = !j.later && j.id !== selected; }
+    if (j.kind === "prize" && j.status === "open") { status = "Your project"; cue = false; }
+    if (j.status === "planned") status = `Launch ${j.day === d ? "today" : dayName(j.day!)}`;
+    if (j.status === "flying") status = "In flight";
+    if (j.status === "open" && j.routine && state.contract?.auto) { status = crewCan(j) ? "Crew flies it" : "Crew has no rocket for it"; cue = !crewCan(j) && j.id !== selected; }
+    if (j.status === "down") status = (j.paid && j.kind !== "spent" ? "Paid. " : "") + (j.sea ? "Boat recovering" : state.truck?.id === j.id ? "Truck recovering" : "Waiting for the truck");
+    const open = j.id === selected && ask === null && (j.status === "open" || j.status === "planned");
     const motors = open ? `<div class="sizes">${MOTORS.map((m, i) => {
       if (!shown(i)) return "";
       const still = reach(i, j, 0), due = onOrder(i)[0];
-      const have = state.fleet[i] ? `${state.fleet[i]} in the shed` : state.away[i] ? "out, not back yet" : due ? `arrives ${dayName(due.day)}` : "";
-      return `<div data-act="motor" data-v="${i}" class="size${j.motor === i ? " on" : ""}${still < j.H ? " short" : ""}">
-        <b>${m.name}</b><span class="km">${still.toFixed(1)} km</span><span class="fuel">${money(m.cost)} fuel</span>
-        ${have ? `<span class="have">${have}</span>` : `<button data-act="buy" data-v="${i}">Order, ${money(m.price)}, ${m.days} days</button>`}</div>`;
-    }).join("")}</div><div class="tip">${isHigh(j.motor) ? "This one is aimed out over the sea. " : ""}Heights are for still air, and wind takes some off. ${owned(j.motor) ? `Pick a day in the wind strip${j.status === "planned" ? " to move it" : ""}.` : `You have no ${MOTORS[j.motor].name} rocket.`}</div>` : "";
+      const have = state.fleet[i] ? (state.fleet[i] > 1 ? `x${state.fleet[i]}` : "") : state.away[i] ? "away" : due ? `here ${dayName(due.day)}` : null;
+      return `<div data-act="motor" data-v="${i}" class="size${j.motor === i ? " on" : ""}${still < j.H ? " short" : ""}${have === null ? " none" : ""}">
+        <b>${m.name}</b><span class="km">up to ${still.toFixed(1)} km</span><span class="fuel">${money(m.cost)} fuel</span>
+        <span class="have">${have ?? "not owned"}</span></div>`;
+    }).join("")}</div>` : "";
     const news = j.news && j.status === "open" ? `<div class="news">${j.news}</div>` : "";
-    const leave = open && j.status === "open" && j.kind !== "prize" ? `<div class="row"><button data-act="later">Leave it for now</button><span class="tip">It comes back when its rocket is back, or on the last day it can fly in time.</span></div>` : "";
-    const blocked = j.blocked && j.status === "open" ? `<div class="blocked">${j.blocked}${j.kind === "prize" ? "" : " Pick another day or another rocket."}</div>` : "";
+    const leave = open && j.status === "open" && j.kind !== "prize" ? `<div class="row"><button data-act="later">Decide later</button></div>` : "";
+    const blocked = j.blocked && j.status === "open" ? `<div class="blocked">${j.blocked}</div>` : "";
     return `<div class="job${j.id === selected ? " sel" : ""}${j.routine ? " routine" : ""}${j.kind === "prize" ? " prize" : ""}" data-act="job" data-v="${j.id}">
-      <div class="who">${j.who}</div>
-      <div class="what">${j.what}${j.heavy ? " (heavy)" : ""}</div>
-      ${j.kind === "prize" ? `<div class="want"><b>${SPACE} km</b>, heard by your own dish. No date. <b class="pay">${money(j.pay)}</b></div>`
-        : j.kind === "spent" ? ""
-        : `<div class="want"><b>${j.H} km</b>, ${j.needs === "data" ? "the record" : "the instrument"} by <b>${dayName(j.due)}</b> <span class="${left <= 1 ? "soon" : ""}">${left <= 0 ? "today" : left === 1 ? "tomorrow" : `in ${left} days`}</span> <b class="pay">${money(j.pay)}</b></div>`}
-      <div class="status">${status}</div>${news}${blocked}${motors}${leave}</div>`;
+      <div class="who">${j.who} <span class="status${cue ? " cue" : ""}">${status}</span></div>
+      <div class="what">${j.what}</div>
+      ${want(j, d)}${news}${blocked}${motors}${leave}</div>`;
   }).join("");
 
   const o = state.jobs.find((j) => j.status === "offer");
   const box = el("offer");
   if (o) {
     box.style.left = sx(SHED.x) + "px"; box.style.top = sy(SHED.y) - 30 + "px";
-    const body = o.kind === "contract"
-      ? `<p>They want an instrument carried to <b>${o.H} km</b> and brought back <b>every week</b>, for <b>${money(o.pay)}</b> a flight. A new one comes each Monday and must be back by Sunday. Two missed weeks end the contract.</p>
-         <div class="row"><button data-act="accept" class="go">Sign</button><button data-act="decline">Not now</button></div>`
-      : o.kind === "prize"
-        ? `<p>An investor, not a customer. They will pay <b>${money(o.pay)}</b> to the first outfit on this coast whose dish hears its own rocket from above <b>${SPACE} km</b>, where space starts. There is no date.</p>
-           <p>Nothing you own reaches a third of that. It takes a rocket of two stages, which nobody here has flown, and a test stand to find what is wrong with it before it flies.</p>
-           <div class="row"><button data-act="accept" class="go">Take it on</button><button data-act="decline">Not now</button></div>`
-      : o.H > 15
-        ? `<p>They want it at <b>${o.H} km</b> by <b>${dayName(o.due)}</b>, ${o.due - d} days from now, and pay <b>${money(o.pay)}</b>. A rocket that big may not come down on land. It is aimed out over the sea, where the truck cannot go.</p>
-           <p>${o.needs === "data"
-              ? `They only need the record. A radio in the nose can send it down as it flies, to a dish at the range${state.dish ? "" : ". <b>You have no dish yet.</b> One can be built beside the shed"}.`
-              : `They need the instrument itself back, so a boat has to fetch it on a calm day${state.boat ? "" : ". <b>You have no boat yet.</b> One can be hired at the jetty"}.`}</p>
-           <div class="row"><button data-act="accept" class="go">Take the job</button><button data-act="decline">Turn it down</button></div>`
-        : `<p>They want it carried to <b>${o.H} km</b>. ${o.needs === "data" ? "They need what it records" : "They need the instrument itself back"} by <b>${dayName(o.due)}</b>, ${o.due - d} days from now. They pay <b>${money(o.pay)}</b>${o.heavy ? ". It is heavy, which costs height" : ""}.</p>
-           <div class="row"><button data-act="accept" class="go">Take the job</button><button data-act="decline">Turn it down</button></div>`;
-    box.innerHTML = `<div class="card"><div class="who">${o.who}</div><div class="what">${o.what}</div>${body}</div>`;
+    // What the range lacks for this job, so the player knows before saying yes.
+    const lack: string[] = [];
+    if (o.kind === "prize") { lack.push("a two-stage rocket"); if (state.dish < 3) lack.push(`a dish with ${DISHES[3].range} km range`); }
+    else if (!MOTORS.some((_, k) => reach(k, o, 4) >= o.H && owned(k) > 0)) lack.push(o.H > 15 ? "a booster rocket" : "a bigger rocket");
+    if (o.kind !== "prize" && o.H > 15 && o.needs === "data" && !state.dish) lack.push("a dish to receive the data");
+    if (o.H > 15 && o.needs === "back" && !state.boat) lack.push("a boat to recover it from the sea");
+    const left = o.due - d;
+    const rows = `<dl class="spec">
+      <dt>Height</dt><dd>${o.H} km${o.heavy ? ", heavy load" : ""}</dd>
+      <dt>Deliver</dt><dd>${o.kind === "prize" ? "tracking data from your own dish" : o.needs === "data" ? "the data" : "the instrument, recovered"}</dd>
+      <dt>Due</dt><dd>${o.kind === "prize" ? "no deadline" : o.kind === "contract" ? "every week, by Sunday" : `${dayName(o.due)} (${left} days)`}</dd>
+      <dt>${o.kind === "prize" ? "Prize" : "Pays"}</dt><dd class="pay">${money(o.pay)}${o.kind === "contract" ? " per flight" : ""}</dd></dl>`;
+    box.innerHTML = `<div class="card"><div class="who">${o.who}</div><div class="what">${o.what}</div>${rows}
+      ${lack.length ? `<div class="need">You still need ${lack.join(" and ")}.</div>` : ""}
+      <div class="row"><button data-act="accept" class="go">Accept</button><button data-act="decline">Decline</button></div></div>`;
   } else box.innerHTML = "";
 
+  const quiet = !!o || flights.some((f) => f.manual); // nothing to buy while a card or a flight has the screen
   const dishUp = state.building.find((b) => b.what === "dish"), boatUp = state.building.find((b) => b.what === "boat");
   const next = DISHES[state.dish + 1];
-  el("sites").innerHTML = !state.high || o || flights.some((f) => f.manual) ? "" : dishUp ? `<div class="note">${state.dish ? "Bigger dish" : "Dish"} ready ${dayName(dishUp.day)}</div>`
-    : next ? `<button data-act="dish">${state.dish ? "Bigger dish" : "Build a dish"}, ${money(next.cost)}</button><div class="note">hears a rocket's radio up to ${next.range} km away, ${next.days} days to build</div>` : "";
-  el("dock").innerHTML = !state.high || state.boat || flights.some((f) => f.manual) ? "" : boatUp ? `<div class="note">Boat arrives ${dayName(boatUp.day)}</div>`
-    : `<button data-act="boat">Hire a boat, ${money(BOAT_COST)}</button><div class="note">fetches from the sea on calm days, ${money(BOAT_WAGE)} a day, here in ${BOAT_DAYS} days</div>`;
+  el("sites").innerHTML = !state.high || quiet ? "" : dishUp ? `<div class="note">Dish ready ${dayName(dishUp.day)}</div>`
+    : next ? `<button data-act="dish">${state.dish ? "Upgrade dish" : "Build dish"}: ${money(next.cost)}, ${next.days} days</button><div class="note">radio range ${next.range} km</div>` : "";
+  el("dock").innerHTML = !state.high || state.boat || quiet ? "" : boatUp ? `<div class="note">Boat here ${dayName(boatUp.day)}</div>`
+    : `<button data-act="boat">Hire boat: ${money(BOAT_COST)}, ${BOAT_DAYS} days</button><div class="note">recovers sea landings in calm wind, ${money(BOAT_WAGE)}/day</div>`;
 
   const standUp = state.building.find((b) => b.what === "stand"), testing = state.unknowns.some((k) => k.state === "testing");
-  const quiet = !!o || flights.some((f) => f.manual); // nothing to buy while a card or a flight has the screen
   el("stand").innerHTML = state.space !== 1 || quiet ? ""
-    : state.stand && state.unknowns.every((k) => k.state === "proven") ? `<div class="note">Two-stage rocket: everything proven</div>` : standUp ? `<div class="note">Test stand ready ${dayName(standUp.day)}</div>`
-    : !state.stand ? `<button data-act="stand">Build a test stand, ${money(STAND.cost)}, ${STAND.days} days</button><div class="note">runs a rocket bolted to the ground, to find what is wrong before it flies</div>`
-    : `<div class="card unknowns"><div class="who">The two-stage rocket: what nobody knows yet</div>${state.unknowns.map((k, i) => {
-        const t = UNKNOWNS[i], name = t.name[0].toUpperCase() + t.name.slice(1);
-        const how = k.state === "untested" ? `<span class="odds">never tried, fails about 1 time in ${Math.round(1 / t.odds)}</span>${testing ? "" : `<button data-act="test" data-v="${i}">Test, ${money(t.cost)}, ${t.days} days</button>`}`
-          : k.state === "testing" ? `<span class="odds">on the stand, result ${dayName(k.day)}</span>`
-          : k.state === "fixing" ? `<span class="odds bad">it failed, fixed by ${dayName(k.day)}</span>` : `<span class="odds good">proven</span>`;
-        return `<div class="unk"><div>${name}</div><div class="how">${how}</div></div>`;
-      }).join("")}<div class="tip">A flight tries all three at once, and loses the rocket if one fails.</div></div>`;
+    : state.stand && state.unknowns.every((k) => k.state === "proven") ? `<div class="note">Two-stage rocket: all tests passed</div>` : standUp ? `<div class="note">Test stand ready ${dayName(standUp.day)}</div>`
+    : !state.stand ? `<button data-act="stand">Build test stand: ${money(STAND.cost)}, ${STAND.days} days</button><div class="note">finds faults before they fly</div>`
+    : `<div class="card unknowns"><div class="who">Two-stage rocket tests</div>${state.unknowns.map((k, i) => {
+        const t = UNKNOWNS[i];
+        const how = k.state === "untested" ? `<span class="odds">fails 1 in ${Math.round(1 / t.odds)}</span>${testing ? "" : `<button data-act="test" data-v="${i}">Test: ${money(t.cost)}, ${t.days} days</button>`}`
+          : k.state === "testing" ? `<span class="odds">testing, result ${dayName(k.day)}</span>`
+          : k.state === "fixing" ? `<span class="odds bad">failed, fixed ${dayName(k.day)}</span>` : `<span class="odds good">passed</span>`;
+        return `<div class="unk"><b>${t.short}</b>${how}</div>`;
+      }).join("")}</div>`;
 
   const a = state.jobs.find((j) => j.id === ask);
   if (a) {
     const out = outlook(a, a.motor, d), m = MOTORS[a.motor];
     const radio = a.needs === "data" && state.dish > 0, fetch = state.boat && out.calm;
     const unsure = a.motor === TWO ? state.unknowns.filter((k) => k.state !== "proven") : [];
-    const stake = out.sea <= 0.04 || fetch ? ""
-      : radio ? `The record comes down by radio, but nothing can fetch the ${m.name} rocket from the sea. A new one is ${money(m.price)}.`
-      : `If it comes down in the sea, the instrument and the ${m.name} rocket are lost. A new one is ${money(m.price)}.`;
-    el("ask").innerHTML = `<div class="card"><div class="who">${dayName(d)} morning, ${a.who}</div>
-      <p>The wind is ${speedOf(out.wind).toFixed(0)} m/s, ${toward(out.wind)}. The dots on the map show where it could come down.</p>
-      ${unsure.length ? `<p class="stake">Not proven: ${unsure.map((k) => { const t = UNKNOWNS.find((x) => x.key === k.key)!; return `${t.name} (${k.state === "fixing" ? "known to fail, still being fixed" : `fails about 1 time in ${Math.round(1 / t.odds)}`})`; }).join("; ")}.</p>` : a.motor === TWO ? "<p>Everything about this rocket has been proven.</p>" : ""}
-      ${stake ? `<p class="stake">${stake}</p>` : ""}
-      <div class="row"><button data-act="go" class="go">Launch, ${money(m.cost)} of fuel</button><button data-act="wait">Wait a day</button></div></div>`;
+    const stake = out.sea <= 0.04 || fetch ? "" : `A sea landing loses the ${m.name} rocket (${money(m.price)})${radio ? "" : " and the instrument"}.`;
+    el("ask").innerHTML = `<div class="card"><div class="who">Launch today?</div>
+      <div class="what">${a.who}, ${a.H} km. Wind ${speedOf(out.wind).toFixed(0)} m/s ${toward(out.wind)}.</div>
+      ${unsure.length ? `<div class="need">Untested: ${unsure.map((k) => { const t = UNKNOWNS.find((x) => x.key === k.key)!; return `${t.short} (${k.state === "fixing" ? "known fault" : `fails 1 in ${Math.round(1 / t.odds)}`})`; }).join(", ")}.</div>` : ""}
+      ${stake ? `<div class="need">${stake}</div>` : ""}
+      <div class="row"><button data-act="go" class="go">Launch (${money(m.cost)} fuel)</button><button data-act="wait">Wait a day</button></div></div>`;
   } else el("ask").innerHTML = "";
 
-  if (!a && state.result) el("ask").innerHTML = `<div class="card"><p>${state.result}</p><div class="row"><button data-act="ok" class="go">Carry on</button></div></div>`;
+  if (!a && state.result) el("ask").innerHTML = `<div class="card"><div class="who">${state.result}</div><div class="row"><button data-act="ok" class="go">OK</button></div></div>`;
   el("toasts").innerHTML = toasts.slice(-3).map((t) => `<div class="toast">${t.text}</div>`).join("");
-  let hint = "";
-  if (!o && !a && !flights.length) {
-    if (sel && sel.status === "open") hint = "Choose a rocket, then point at days in the wind strip to see where it would come down. Click a day to set the flight.";
-    else if (state.jobs.some(needsYou)) hint = "Click a job to give it a day, or to leave it for later. The calendar waits for you.";
-  }
-  if (flights.some((f) => f.manual)) hint = "Click the map to hurry the flight along.";
-  el("hint").textContent = hint;
+  const hint = flights.some((f) => f.manual) ? `${MOUSE}<span>fast-forward</span>` : "";
+  el("hint").innerHTML = hint;
   el("hint").style.display = hint ? "" : "none";
-  el("over").innerHTML = state.over ? `<div class="card"><div class="who">The money ran out in week ${Math.floor(d / 7) + 1}</div>
-    <p>The range flew ${state.done} ${state.done === 1 ? "instrument" : "instruments"} back to their owners and lost ${state.lost} to the sea.</p>
+  el("over").innerHTML = state.over ? `<div class="card"><div class="who">Out of money in week ${Math.floor(d / 7) + 1}</div>
+    <div class="what">${state.done} delivered, ${state.lost} lost at sea.</div>
     <div class="row"><button data-act="again" class="go">Start again</button></div></div>` : "";
   el("over").style.display = state.over ? "" : "none";
 }
@@ -1036,7 +1028,7 @@ document.addEventListener("pointerdown", (e) => {
       state.contract = { good: 0, auto: false, misses: 0 };
       state.jobs = state.jobs.filter((j) => j !== offered);
       state.jobs.push({ ...offered, id: state.nextId++, kind: "flight", routine: true, what: "the weekly weather flight", status: "open", due: today() + 6 - (today() % 7) });
-      say("Signed. The first weather flight is on the list.");
+      say("Contract signed.");
     } else if (offered.kind === "prize") {
       state.space = 1;
       state.unknowns = UNKNOWNS.map((t) => ({ key: t.key, flaw: Math.random() < t.odds, state: "untested" as const, day: 0 }));

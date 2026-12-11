@@ -110,3 +110,31 @@ button.go { background: #c8372d; color: #fff; border-color: #a52a22; font-weight
 .news { margin-top: 4px; padding: 4px 7px; border-radius: 6px; background: #e3effa; color: #1f4f7a; font-size: 12px; font-weight: 600; }
 .marks em.maybe { color: #8a5a00; }
 .job .row .tip { flex: 1; margin: 0; }
+
+/* Words for a first-time player: labels and values, no explanations. */
+#hud .date { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#hud .clock { font-size: 11.5px; font-weight: 600; }
+#hud span.clock.held { color: #8a5a00; background: #fff1d6; padding: 2px 8px; border-radius: 10px; }
+#hud button.clock { padding: 2px 8px; font-weight: 500; }
+#strip .cap { font-size: 12px; font-weight: 600; padding: 2px 10px; }
+#strip .cap.cue { background: #c8372d; color: #fff; }
+.job .who { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.job .status { font-size: 11.5px; font-style: normal; font-weight: 500; color: #666; white-space: nowrap; }
+.job .status.cue { color: #fff; background: #c8372d; padding: 1px 8px; border-radius: 10px; font-weight: 600; animation: cue 1.6s ease-in-out infinite; }
+@keyframes cue { 50% { background: #e0685f; } }
+.want { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.want .due { color: #555; font-size: 12px; flex: 1; }
+.want .pay { float: none; }
+.size .km { width: auto; flex: 1; }
+.size .fuel { flex: none; color: #555; }
+.size .have { min-width: 30px; }
+.size.none b, .size.none .km, .size.none .fuel { opacity: 0.6; }
+.spec { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 8px 0 4px; }
+.spec dt { color: #777; font-size: 12px; }
+.spec dd { margin: 0; font-weight: 600; }
+.spec dd.pay { color: #1c6b2c; }
+.need { margin-top: 6px; padding: 4px 8px; border-radius: 6px; background: #fff1d6; color: #7a4b00; font-size: 12px; }
+.card .what { margin-top: 2px; }
+.unk { display: flex; align-items: center; gap: 8px; }
+.unk b { flex: 1; font-weight: 600; }
+#hint { display: flex; align-items: center; gap: 8px; padding: 5px 12px 5px 9px; }

@@ -806,3 +806,13 @@ locked parts.
 - With one large rocket flying today and a new job needing it a few days later, the game
   insisted on a decision for the new job and then said no rocket was available. The lead
   wanted to launch first and plan the other flight afterwards.
+
+### e75d5c8, the range: the space project (2026-12-11)
+
+- "The UI is all full of text again. That is a lot of work to read and parse for a player, for
+  what are relatively simple content." So much text "feels like scar tissue from corrections
+  I've asked for in this chat". Think about the player's point of view: "this is a video game,
+  not a textbook."
+- Pictures and icons are not the fix. "The text itself needs to match a new player's context
+  better." Example of the principle: "Click the map to hurry things along" becomes a mouse
+  icon with "fast-forward time".
