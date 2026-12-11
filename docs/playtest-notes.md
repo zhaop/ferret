@@ -786,3 +786,14 @@ locked parts.
 - Wants to keep going with the next part on this basis.
 - Replaying while one iteration is tweaked gives the lead the curse of knowledge: they can no
   longer think like a new player.
+
+### 3f26f81, the range: high flights, dish and boat (2026-12-11)
+
+- "No rocket in the shed" did not stop the game: notices rolled up one after another and the
+  lead could do nothing until they found the right button. Ordering a rocket took an unknown
+  time.
+- Confused about how many rockets there are and what a loss costs. The model did not hold
+  together: "how am I fitting different engines into the same rocket, like the $60 engine and
+  the $600 one?"
+- Standing request for fixes: do not patch the thing brought up as a surface. Find the
+  fundamental reason it happened and fix that.

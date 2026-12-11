@@ -67,3 +67,32 @@ button.go { background: #c8372d; color: #fff; border-color: #a52a22; font-weight
 .site button { pointer-events: auto; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3); }
 #dock { transform: none; text-align: left; }
 .note { font-size: 11.5px; font-style: italic; color: #222; text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff; }
+
+.shed { margin-top: 7px; border-top: 1px solid #ddd8ca; padding-top: 5px; }
+.cap2 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: #777; }
+.fleet { display: flex; align-items: center; gap: 5px; margin-top: 3px; font-size: 12px; }
+.fleet .nm { width: 62px; }
+.fleet .gl { flex: 1; display: flex; align-items: center; gap: 1px; min-height: 18px; }
+.fleet .gl i { font-size: 10.5px; color: #777; margin: 0 3px 0 1px; }
+.fleet button { font-size: 11px; padding: 2px 6px; white-space: nowrap; }
+.sizes { margin-top: 6px; display: flex; flex-direction: column; gap: 3px; }
+.size { display: flex; align-items: center; gap: 6px; padding: 3px 6px; border: 1px solid #cfc9ba; border-radius: 6px; background: #fff; font-size: 12px; }
+.size:hover { background: #f3efe4; }
+.size.on { border-color: #2f2f2f; box-shadow: inset 0 0 0 1px #2f2f2f; background: #f1efe9; }
+.size b { width: 68px; }
+.size .km { width: 46px; color: #1c6b2c; font-weight: 600; }
+.size.short .km { color: #b3261e; }
+.size .fuel { color: #555; flex: 1; }
+.size .have { color: #555; font-style: italic; font-size: 11px; text-align: right; }
+.size button { font-size: 11px; padding: 1px 5px; white-space: nowrap; }
+.blocked { margin-top: 4px; padding: 4px 7px; border-radius: 6px; background: #fff1d6; color: #7a4b00; font-size: 12px; font-weight: 600; }
+.stake { color: #8a2a1e; }
+.marks em { font-size: 9.5px; font-style: normal; color: #7a2a1e; line-height: 10px; }
+#jobs { top: 12px; left: 272px; width: 292px; max-height: calc(100% - 30px); }
+#strip { left: auto; right: 12px; transform: none; text-align: right; }
+#strip .days { justify-content: flex-end; }
+#hud { width: 236px; }
+.day { text-align: center; }
+.size b { width: 56px; }
+.size .km, .size .fuel { white-space: nowrap; }
+.size .km { width: 50px; }
