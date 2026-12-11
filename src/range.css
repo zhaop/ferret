@@ -59,3 +59,6 @@ button.go { background: #c8372d; color: #fff; border-color: #a52a22; font-weight
 #hint { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); background: rgba(30, 30, 30, 0.78); color: #fff; padding: 5px 12px; border-radius: 14px; font-size: 12.5px; max-width: 70%; text-align: center; }
 #over { position: fixed; inset: 0; background: rgba(20, 30, 40, 0.5); display: flex; align-items: center; justify-content: center; }
 #over .card { width: 340px; }
+
+.clock { color: #1c6b2c; }
+.clock.held { color: #8a5a00; font-weight: 600; }

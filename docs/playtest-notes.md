@@ -768,3 +768,21 @@ locked parts.
   at a time inside a fantasy with a vision to build toward.
 - No sunk costs: find the game loop first, for its own sake. Controls and what the player sees
   fall out of it, and only then decide whether to build on Rocket field or start again.
+
+### 060fc7c, the range: up and back (2026-12-11)
+
+- The running clock is at odds with the game. Reading a job and choosing a day takes time, and
+  the first job expired while the lead was still reading. After that, pausing before every
+  decision and pressing run after it became "a mandatory part of the thing, and also something
+  that I don't actually really want to think about". Waiting for the launch day with nothing
+  to do is fine once and slowly gets annoying.
+- Liked: watching the launch on the map with the height scale on the right; the preview of
+  where it would land on different days ("I really like that"); seeing things run and the
+  truck go off to fetch it (the truck read as a small American flag, moving very fast).
+- The best moment: a job due Sunday when every day had some chance of the sea, "an interesting
+  choice where I had to think about how much chance I felt like I wanted to take".
+- The motor is a rubber stamp: the height picks it for you. No engineering yet; fine for a
+  first iteration.
+- Wants to keep going with the next part on this basis.
+- Replaying while one iteration is tweaked gives the lead the curse of knowledge: they can no
+  longer think like a new player.

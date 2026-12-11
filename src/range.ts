@@ -14,7 +14,7 @@ const MOTORS = [
 const BURN = 30; // dollars a day for rent and three wages
 const BODY_COST = 200;
 const BODY_DAYS = 3;
-const DAY_SECONDS = 3;
+const DAY_SECONDS = 1.6;
 const MORNING = 0.3; // the part of the day when a launch is decided
 const GUST = 0.5; // m/s the wind can differ on the day
 const DRIFT_PER_DAY = 0.9; // m/s a forecast can be off for each day ahead
@@ -299,7 +299,22 @@ function wait(job: Job) {
   while (railTaken(d, job)) d++;
   job.day = d;
 }
+// The calendar only moves when nothing is waiting for the player. Returns what it waits for.
+const planning = () => state.jobs.some((j) => j.id === selected && (j.status === "open" || j.status === "planned"));
+function waitingOn(): string {
+  if (state.over) return "over";
+  if (flights.some((f) => f.manual)) return "flight";
+  if (state.jobs.some((j) => j.status === "offer")) return "A customer is waiting for an answer.";
+  if (ask !== null) return "The crew is waiting for your word.";
+  if (planning()) return "The calendar waits while you plan.";
+  if (state.jobs.some((j) => j.status === "open" && !(j.routine && state.contract?.auto))) return "The calendar waits until every job has a day.";
+  if (state.speed === 0) return "Paused.";
+  return "";
+}
+let wasWaiting = "";
 function tick(dt: number) {
+  const w = waitingOn();
+  if (w !== wasWaiting) { wasWaiting = w; dirty = true; }
   const now = performance.now();
   if (toasts.length && toasts[0].until < now) { toasts.shift(); dirty = true; }
   for (const f of floaters) f.age += dt;
@@ -308,9 +323,8 @@ function tick(dt: number) {
     f.p += dt / f.seconds;
     if (f.p >= 1) { flights.splice(flights.indexOf(f), 1); landed(f.job); }
   }
-  const held = state.over || ask !== null || flights.some((f) => f.manual) || state.jobs.some((j) => j.status === "offer");
-  if (held || state.speed === 0) return;
-  state.t += (dt / DAY_SECONDS) * state.speed;
+  if (waitingOn() !== "") return;
+  state.t += dt / DAY_SECONDS;
   const d = today();
   if (d !== state.lastDay) { state.lastDay = d; newDay(d); }
   if (state.t - d >= MORNING && state.morning !== d) { state.morning = d; morning(d); }
@@ -325,7 +339,7 @@ function tick(dt: number) {
     if (j && j.land) {
       const dist = Math.hypot(j.land.x - SHED.x, j.land.y - SHED.y);
       const hills = ground(j.land.x, j.land.y) === "hills";
-      state.truck = { id: j.id, t0: state.t, dur: 0.12 + dist * 0.1 + (hills ? 2.5 : 0) };
+      state.truck = { id: j.id, t0: state.t, dur: 0.5 + dist * 0.2 + (hills ? 2.5 : 0) };
       if (hills) say("It came down in the hills. The crew will be a few days getting to it on foot.");
     }
   }
@@ -404,6 +418,19 @@ function chuteIcon(x: number, y: number) {
   ctx.beginPath(); ctx.arc(x, y - 12, 9, Math.PI, 0); ctx.closePath(); ctx.fill(); ctx.stroke();
   ctx.beginPath(); ctx.moveTo(x - 9, y - 12); ctx.lineTo(x, y); ctx.lineTo(x + 9, y - 12); ctx.stroke();
   ctx.fillStyle = "#fff"; ctx.fillRect(x - 1.5, y - 2, 3, 7); ctx.strokeRect(x - 1.5, y - 2, 3, 7);
+}
+// A pickup seen from the side, with the rocket in the bed on the way home.
+function truckIcon(x: number, y: number, right: boolean, loaded: boolean) {
+  const f = right ? 1 : -1;
+  ctx.strokeStyle = "#2a2a2a"; ctx.lineWidth = 1;
+  ctx.fillStyle = "#5c7a3a";
+  ctx.beginPath(); ctx.rect(x - 11, y - 6, 22, 6); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.rect(x + (f > 0 ? 2 : -9), y - 12, 7, 6); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#cfe3f2"; ctx.fillRect(x + (f > 0 ? 4 : -7), y - 11, 4, 4);
+  if (loaded) { ctx.fillStyle = "#fff"; ctx.fillRect(x + (f > 0 ? -10 : 0), y - 9, 10, 3); ctx.strokeRect(x + (f > 0 ? -10 : 0), y - 9, 10, 3); }
+  ctx.fillStyle = "#222";
+  ctx.beginPath(); ctx.arc(x - 6, y + 1, 3, 0, 6.283); ctx.fill();
+  ctx.beginPath(); ctx.arc(x + 6, y + 1, 3, 0, 6.283); ctx.fill();
 }
 const LIFT = 9; // pixels a thing is drawn above its shadow for each km of height
 function flightAt(f: Flight) {
@@ -484,10 +511,8 @@ function draw() {
     const x = sx(SHED.x + (tj.land.x - SHED.x) * k), y = sy(SHED.y + (tj.land.y - SHED.y) * k);
     ctx.strokeStyle = "rgba(60,60,60,0.45)"; ctx.lineWidth = 1.5; ctx.setLineDash([3, 4]);
     ctx.beginPath(); ctx.moveTo(hx, hy + 10); ctx.lineTo(sx(tj.land.x), sy(tj.land.y)); ctx.stroke(); ctx.setLineDash([]);
-    ctx.fillStyle = "#e8e4d8"; ctx.strokeStyle = "#333"; ctx.lineWidth = 1;
-    ctx.fillRect(x - 8, y - 5, 16, 9); ctx.strokeRect(x - 8, y - 5, 16, 9);
-    ctx.fillStyle = "#3f6a8f"; ctx.fillRect(x + (q < 0.5 === tj.land.x > SHED.x ? 3 : -8), y - 5, 5, 5);
-    if (tr.dur > 1) label(`back ${dayName(Math.floor(tr.t0 + tr.dur))}`, x, y - 10, "#444", 11);
+    truckIcon(x, y, (q < 0.5) === (tj.land.x > SHED.x), q >= 0.5);
+    if (tr.dur > 1.5) label(`back ${dayName(Math.floor(tr.t0 + tr.dur))}`, x, y - 10, "#444", 11);
   }
 
   // Flights: a shadow on the ground, and the rocket or parachute lifted above it by its height.
@@ -548,12 +573,12 @@ function arrow(w: { u: number; v: number; lead: number }) {
 function render() {
   dirty = false;
   const d = today(), frac = state.t - d;
+  const w = waitingOn(), held = w === "over" || w === "flight" ? "" : w;
   el("hud").innerHTML = `
     <div class="date">${dayName(d)}, week ${Math.floor(d / 7) + 1}</div>
     <div class="money">${money(state.money)} <span>${state.money > 0 ? (state.money / (BURN * 30)).toFixed(1) + " months left" : "out of money"}</span></div>
-    <div class="row">
-      ${[[0, "Pause"], [1, "Run"], [3, "Fast"]].map(([v, t]) => `<button data-act="speed" data-v="${v}" class="${state.speed === v ? "on" : ""}">${t}</button>`).join("")}
-    </div>
+    <div class="row small"><span class="clock${held ? " held" : ""}">${held || "Days are passing."}</span>
+      ${held === "" || held === "Paused." ? `<button data-act="speed" data-v="${state.speed ? 0 : 1}">${state.speed ? "Pause" : "Go on"}</button>` : ""}</div>
     <div class="row small">${state.bodies} ${state.bodies === 1 ? "rocket" : "rockets"} in the shed${state.ordered.length ? `, ${state.ordered.length} on order` : ""}
       <button data-act="order">Order one, ${money(BODY_COST)}</button></div>`;
 
@@ -617,8 +642,7 @@ function render() {
   let hint = "";
   if (!o && !a && !flights.length) {
     if (sel && sel.status === "open") hint = "Choose a motor, then point at days in the wind strip to see where it would come down. Click a day to set the flight.";
-    else if (state.jobs.some((j) => j.status === "open" && !(j.routine && state.contract?.auto))) hint = "Click a job on the left to plan its flight.";
-    else if (state.speed === 0) hint = "Paused.";
+    else if (state.jobs.some((j) => j.status === "open" && !(j.routine && state.contract?.auto))) hint = "Click a job on the left to plan its flight. The calendar waits for you.";
   }
   el("hint").textContent = hint;
   el("hint").style.display = hint ? "" : "none";
@@ -654,10 +678,11 @@ document.addEventListener("pointerdown", (e) => {
   if (act === "day" && sel && ask === null && !t.classList.contains("closed")) {
     sel.day = v; sel.status = "planned";
     record("plan", { job: sel.id, day: v, motor: MOTORS[sel.motor].name, lead: v - today(), sea: r1(outlook(sel, sel.motor, v).sea) });
+    selected = null; hoverDay = null;
   }
   const a = state.jobs.find((j) => j.id === ask);
   if (act === "go" && a) { record("go", { job: a.id, sea: r1(outlook(a, a.motor, today()).sea) }); ask = null; launch(a, true); }
-  if (act === "wait" && a) { ask = null; wait(a); }
+  if (act === "wait" && a) { ask = null; wait(a); selected = null; }
   if (act === "again") { localStorage.removeItem(SAVE); location.href = location.pathname + "?new"; }
   dirty = true;
 });
