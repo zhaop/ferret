@@ -140,12 +140,13 @@ if (!new URLSearchParams(location.search).has("new")) {
 }
 const save = () => localStorage.setItem(SAVE, JSON.stringify(state));
 
-type Flight = { job: Job; sim: Sim; manual: boolean; up: number; down: number; fast: boolean; top: number; pred: Outlook };
+type Flight = { job: Job; sim: Sim; manual: boolean; up: number; down: number; rate: number; fast: boolean; top: number; pred: Outlook };
 const flights: Flight[] = [];
 const floaters: { x: number; y: number; text: string; color: string; age: number }[] = [];
 const toasts: { text: string; until: number }[] = [];
 let selected: number | null = null;
 let hoverDay: number | null = null;
+let pick: number | null = null; // the launch day being tried, before it is confirmed
 let ask: number | null = null;
 let dirty = true;
 
@@ -368,7 +369,7 @@ function begin(job: Job, manual: boolean) {
   const gr = GUST * Math.sqrt(Math.random()), ga = Math.random() * 6.283, jr = JGUST * Math.sqrt(Math.random()), ja = Math.random() * 6.283;
   const wind = { u: w.u + gr * Math.cos(ga), v: w.v + gr * Math.sin(ga), ju: w.ju + jr * Math.cos(ja), jv: w.jv + jr * Math.sin(ja) };
   const sim = newSim(job.motor, accel(job.motor, job.heavy) * (0.992 + 0.016 * Math.random()), aimOf(job), wind, job.fail);
-  const f: Flight = { job, sim, manual, up: pred.up / (manual ? 3.5 : 2.5), down: (pred.total - pred.up) / (manual ? 4.5 : 3), fast: false, top: pred.h, pred };
+  const f: Flight = { job, sim, manual, up: pred.up / (manual ? 3.5 : 2.5), down: (pred.total - pred.up) / (manual ? 4.5 : 3), rate: pred.up / (manual ? 3.5 : 2.5), fast: false, top: pred.h, pred };
   flights.push(f);
   return f;
 }
@@ -610,7 +611,10 @@ function tick(dt: number) {
   while (floaters.length && floaters[0].age > 4) floaters.shift();
   for (const f of [...flights]) {
     const s = f.sim;
-    let left = dt * (s.phase === "chute" || s.phase === "debris" ? f.down : f.up) * (f.fast ? 8 : 1);
+    // The long fall is shown faster than the short climb. The change is eased in, so it does not look like a kick.
+    const want = s.phase === "chute" || s.phase === "debris" ? f.down : f.up;
+    f.rate += (want - f.rate) * Math.min(1, dt * 1.6);
+    let left = dt * f.rate * (f.fast ? 8 : 1);
     while (left > 0 && s.phase !== "down") { const h = Math.min(left, stepSize(s)); step(s, h); left -= h; }
     if (s.phase === "down") { flights.splice(flights.indexOf(f), 1); touchdown(f); }
   }
@@ -733,6 +737,13 @@ function rocketIcon(x: number, y: number, h: number, flame = false) {
     ctx.beginPath(); ctx.moveTo(x - h * 0.09, y); ctx.lineTo(x, y + h * (0.45 + 0.2 * Math.random())); ctx.lineTo(x + h * 0.09, y); ctx.fill();
   }
 }
+// Before the main parachute opens, it falls fast under a small streamer.
+function streamerIcon(x: number, y: number) {
+  ctx.strokeStyle = "#f08a24"; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(x, y - 2); ctx.quadraticCurveTo(x + 4, y - 8, x - 1, y - 12); ctx.quadraticCurveTo(x - 5, y - 16, x + 1, y - 20); ctx.stroke();
+  ctx.fillStyle = "#fff"; ctx.strokeStyle = "#333"; ctx.lineWidth = 1; ctx.fillRect(x - 1.5, y - 2, 3, 7); ctx.strokeRect(x - 1.5, y - 2, 3, 7);
+}
+const fallIcon = (x: number, y: number, h: number) => (h > MAIN ? streamerIcon(x, y) : chuteIcon(x, y));
 function chuteIcon(x: number, y: number) {
   ctx.fillStyle = "#f08a24"; ctx.strokeStyle = "#333"; ctx.lineWidth = 1;
   ctx.beginPath(); ctx.arc(x, y - 12, 9, Math.PI, 0); ctx.closePath(); ctx.fill(); ctx.stroke();
@@ -752,7 +763,8 @@ function truckIcon(x: number, y: number, right: boolean, loaded: boolean) {
   ctx.beginPath(); ctx.arc(x - 6, y + 1, 3, 0, 6.283); ctx.fill();
   ctx.beginPath(); ctx.arc(x + 6, y + 1, 3, 0, 6.283); ctx.fill();
 }
-const LIFT = 9; // pixels a thing is drawn above its shadow for each km of height
+// Pixels a thing is drawn above its shadow for each km of height, for a flight that tops out at "top" km.
+const liftOf = (top: number) => Math.min(S * 0.45, 260 / Math.max(1, top));
 const AIM_R = 44; // pixels from the pad to the edge of the aiming ring
 function dishIcon(x: number, y: number, big: boolean, ghost: boolean) {
   const r = big ? 11 : 7;
@@ -838,7 +850,7 @@ function sideView(job: Job, o: Outlook, f?: Flight) {
     prev = p;
   }
   const x = X(now.x), y = Y(now.h);
-  if (s.phase === "chute") chuteIcon(x, y);
+  if (s.phase === "chute") fallIcon(x, y, now.h);
   else if (s.phase === "debris") { ctx.fillStyle = "#555"; for (let i = 0; i < 4; i++) ctx.fillRect(x - 6 + i * 4, y - (i % 2) * 5, 3, 3); }
   else { ctx.save(); ctx.translate(x, y); ctx.rotate(Math.atan2(s.vx, Math.max(1, s.vz) + 0.001)); rocketIcon(0, 6, 16, s.burning); ctx.restore(); }
   if (s.phase === "chute" || s.phase === "debris") {
@@ -861,7 +873,7 @@ function draw() {
 
   // Where the selected flight would come down.
   const sel = state.jobs.find((j) => j.id === selected && (j.status === "open" || j.status === "planned"));
-  const day = ask !== null ? today() : hoverDay ?? sel?.day ?? null;
+  const day = ask !== null ? today() : hoverDay ?? pick ?? sel?.day ?? null;
   let pred: Outlook | null = null;
   if (sel && day !== null && !flights.some((f) => f.manual)) {
     const o = (pred = outlook(sel, sel.motor, day));
@@ -935,7 +947,14 @@ function draw() {
   ctx.strokeStyle = "#444"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(px + 4, py + 2); ctx.lineTo(px + 4, py - 24); ctx.stroke();
   const frac = state.t - today();
   const waiting = state.jobs.find((j) => j.status === "planned" && j.day === today());
-  if (waiting && frac < 0.5 && state.fleet[waiting.motor] > 0) rocketIcon(px, py + 1, MOTORS[waiting.motor].tall + 2);
+  if (waiting && frac < 0.5 && state.fleet[waiting.motor] > 0) {
+    // On the launcher, leaning the way it will fly on this map.
+    const a = aimOf(waiting), th = (Math.hypot(a.x, a.y) * Math.PI) / 180, n = Math.hypot(a.x, a.y) || 1;
+    const k = liftOf(stillAir(waiting.motor, waiting.heavy));
+    ctx.save(); ctx.translate(px, py + 1);
+    ctx.rotate(Math.atan2((Math.sin(th) * a.x * S) / n, Math.cos(th) * k - (Math.sin(th) * a.y * S) / n));
+    rocketIcon(0, 0, MOTORS[waiting.motor].tall + 2); ctx.restore();
+  }
   // The crew.
   for (let i = 0; i < 3; i++) {
     const out = waiting && i < 2 ? 1 : 0;
@@ -983,22 +1002,36 @@ function draw() {
 
   // Flights: a shadow on the ground, and the rocket or parachute lifted above it by its height.
   for (const f of flights) {
-    const s = f.sim, a = at(s), x = sx(a.x), y = sy(a.y), lift = a.h * Math.min(LIFT, 230 / Math.max(f.top, s.apogee));
-    ctx.strokeStyle = "rgba(0,0,0,0.3)"; ctx.lineWidth = 1.5;
+    const s = f.sim, a = at(s), x = sx(a.x), y = sy(a.y), k = liftOf(Math.max(f.top, s.apogee)), lift = a.h * k;
+    const rising = s.phase !== "chute";
+    // Its shadow and the track of the shadow over the ground.
+    ctx.strokeStyle = "rgba(0,0,0,0.22)"; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.moveTo(sx(PAD.x), sy(PAD.y));
     for (const p of s.trail) ctx.lineTo(sx(p.x), sy(p.y));
     ctx.lineTo(x, y); ctx.stroke();
     ctx.fillStyle = `rgba(0,0,0,${0.3 - 0.15 * Math.min(1, a.h / 10)})`;
     ctx.beginPath(); ctx.ellipse(x, y, 6, 3, 0, 0, 6.283); ctx.fill();
-    const rising = s.phase !== "chute";
-    ctx.strokeStyle = "rgba(255,255,255,0.7)"; ctx.lineWidth = rising ? 3 : 1; ctx.setLineDash(rising ? [] : [2, 4]);
+    ctx.strokeStyle = "rgba(255,255,255,0.45)"; ctx.lineWidth = 1; ctx.setLineDash([2, 4]);
     ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y - lift); ctx.stroke(); ctx.setLineDash([]);
+    // The path it has flown, lifted by its height, so a leaning rocket is seen to lean.
+    let px0 = sx(PAD.x), py0 = sy(PAD.y);
+    for (const p of [...s.trail, { ...a, c: !rising }]) {
+      const qx = sx(p.x), qy = sy(p.y) - p.h * k;
+      ctx.strokeStyle = p.c ? "rgba(255,255,255,0.5)" : "rgba(255,255,255,0.85)"; ctx.lineWidth = p.c ? 1 : 3;
+      ctx.beginPath(); ctx.moveTo(px0, py0); ctx.lineTo(qx, qy); ctx.stroke();
+      px0 = qx; py0 = qy;
+    }
     if (state.dish && f.job.needs === "data" && s.near) {
       ctx.strokeStyle = "rgba(40,150,70,0.9)"; ctx.lineWidth = 1.5; ctx.setLineDash([2, 3]);
       ctx.beginPath(); ctx.moveTo(sx(DISH_AT.x) + 1, sy(DISH_AT.y) - 12); ctx.lineTo(x, y - lift); ctx.stroke(); ctx.setLineDash([]);
     }
     if (s.phase === "debris") { ctx.fillStyle = "#555"; for (let i = 0; i < 4; i++) ctx.fillRect(x - 6 + i * 4, y - lift - (i % 2) * 5, 3, 3); }
-    else if (rising) rocketIcon(x, y - lift, MOTORS[f.job.motor].tall + 2, s.burning); else chuteIcon(x, y - lift);
+    else if (rising) {
+      // Pointing the way it moves on the map.
+      ctx.save(); ctx.translate(x, y - lift);
+      ctx.rotate(Math.atan2((s.vx * S) / 1000, (s.vz * k) / 1000 - (s.vy * S) / 1000));
+      rocketIcon(0, 6, MOTORS[f.job.motor].tall + 2, s.burning); ctx.restore();
+    } else fallIcon(x, y - lift, a.h);
   }
   // From the side: the flight being watched, or the one being planned.
   const mf = flights.find((f) => f.manual);
@@ -1063,7 +1096,7 @@ function render() {
     const marks = state.jobs.map((j) =>
       (j.status === "planned" && j.day === day ? `<i class="fly${j.id === selected ? " mine" : ""}" title="${j.who}: launch"></i>` : "") +
       ((j.status === "open" || j.status === "planned") && j.due === day ? `<i class="due${j.id === selected ? " mine" : ""}" title="${j.who}: due"></i>` : "")).join("");
-    strip += `<div class="day${sel && !closed ? " pick" : ""}${closed ? " closed" : ""}${k === 0 ? " today" : ""}" data-act="day" data-v="${day}" data-day="${day}" style="background:linear-gradient(${tint},${tint}),#fff">
+    strip += `<div class="day${sel && !closed ? " pick" : ""}${closed ? " closed" : ""}${k === 0 ? " today" : ""}${sel && pick === day ? " picked" : ""}" data-act="day" data-v="${day}" data-day="${day}" style="background:linear-gradient(${tint},${tint}),#fff">
       <b>${k === 0 ? "Today" : dayName(day)}</b>${arrow(f)}<span>${speedOf(f).toFixed(0)} m/s</span><div class="marks">${why ? `<em>${why}</em>` : sel && !sure(sel.motor, day, sel) ? `<em class="maybe">if back</em>` : marks}</div></div>`;
   }
   el("strip").innerHTML = `<div class="cap${sel && ask === null ? " cue" : ""}">${sel && ask === null ? "Pick a launch day" : "Wind forecast"}</div><div class="days">${strip}</div>`;
@@ -1086,7 +1119,9 @@ function render() {
         <span class="have">${have ?? "not owned"}</span></div>`;
     }).join("")}</div>` : "";
     const news = j.news && j.status === "open" ? `<div class="news">${j.news}</div>` : "";
-    const leave = open && j.status === "open" && j.kind !== "prize" ? `<div class="row"><button data-act="later">Decide later</button></div>` : "";
+    const set = open && pick !== null && pick !== j.day ? `<button data-act="plan" class="go">${j.status === "planned" ? "Move launch to" : "Set launch:"} ${pick === d ? "today" : dayName(pick)}</button>` : "";
+    const later = open && j.status === "open" && j.kind !== "prize" ? `<button data-act="later">Decide later</button>` : "";
+    const leave = set || later ? `<div class="row">${set}${later}</div>` : "";
     const blocked = j.blocked && j.status === "open" ? `<div class="blocked">${j.blocked}</div>` : "";
     return `<div class="job${j.id === selected ? " sel" : ""}${j.routine ? " routine" : ""}${j.kind === "prize" ? " prize" : ""}" data-act="job" data-v="${j.id}">
       <div class="who">${j.who} <span class="status${cue ? " cue" : ""}">${status}</span></div>
@@ -1170,7 +1205,7 @@ document.addEventListener("pointerdown", (e) => {
     const aj = aimJob();
     if (flights.length) { for (const f of flights) f.fast = true; record("hurry"); }
     else if (aj && Math.hypot(e.clientX - sx(PAD.x), e.clientY - sy(PAD.y)) < AIM_R + 14) { aiming = aj; setAim(e); }
-    else if (ask === null) { selected = null; dirty = true; }
+    else if (ask === null) { selected = null; pick = null; dirty = true; }
     return;
   }
   const act = t.dataset.act!, v = Number(t.dataset.v);
@@ -1198,7 +1233,7 @@ document.addEventListener("pointerdown", (e) => {
   }
   if (act === "ok") state.result = null;
   const leaving = state.jobs.find((j) => j.id === selected && j.status === "open");
-  if (act === "later" && leaving) { leaving.later = true; leaving.news = undefined; selected = null; }
+  if (act === "later" && leaving) { leaving.later = true; leaving.news = undefined; selected = null; pick = null; }
   if (act === "accept" && offered) {
     if (offered.kind === "contract") {
       state.contract = { good: 0, auto: false, misses: 0 };
@@ -1214,10 +1249,13 @@ document.addEventListener("pointerdown", (e) => {
     }
   }
   if (act === "decline" && offered) state.jobs = state.jobs.filter((j) => j !== offered);
-  if (act === "job") selected = v;
+  if (act === "job" && selected !== v) { selected = v; pick = null; }
   const sel = state.jobs.find((j) => j.id === selected && (j.status === "open" || j.status === "planned"));
-  if (act === "motor" && sel && sel.motor !== v) { sel.motor = v; sel.aim = undefined; }
-  if (act === "day" && sel && ask === null && !t.classList.contains("closed")) {
+  if (act === "motor" && sel && sel.motor !== v) { sel.motor = v; sel.aim = undefined; pick = null; }
+  if (act === "day" && sel && ask === null && !t.classList.contains("closed")) pick = v;
+  if (act === "plan" && sel && ask === null && pick !== null) {
+    const v = pick;
+    pick = null;
     sel.day = v; sel.status = "planned"; sel.blocked = undefined; sel.news = undefined; sel.later = false;
     record("plan", { job: sel.id, day: v, motor: MOTORS[sel.motor].name, lead: v - today(), sea: r1(outlook(sel, sel.motor, v).sea) });
     selected = null; hoverDay = null;

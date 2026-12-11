@@ -138,3 +138,5 @@ button.go { background: #c8372d; color: #fff; border-color: #a52a22; font-weight
 .unk { display: flex; align-items: center; gap: 8px; }
 .unk b { flex: 1; font-weight: 600; }
 #hint { display: flex; align-items: center; gap: 8px; padding: 5px 12px 5px 9px; }
+
+#strip .day.picked { outline: 3px solid #c8372d; outline-offset: -1px; }
