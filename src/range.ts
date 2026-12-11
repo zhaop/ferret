@@ -7,13 +7,18 @@ import "./range.css";
 // ---------- Numbers (all placeholders) ----------
 // A rocket is bought whole, in a size. It comes back if it is fetched, and each flight burns
 // a load of fuel. "cost" is the fuel for one flight, "price" a new rocket of that size.
-const MOTORS = [
-  { name: "small", cost: 60, reach: 4.2, price: 120, days: 3, tall: 14 },
-  { name: "medium", cost: 110, reach: 6.6, price: 200, days: 3, tall: 17 },
-  { name: "large", cost: 190, reach: 9.6, price: 320, days: 3, tall: 20 },
-  { name: "extra large", cost: 320, reach: 13.5, price: 500, days: 4, tall: 23 },
-  { name: "booster", cost: 600, reach: 32, price: 500, days: 5, tall: 28 },
-  { name: "two-stage", cost: 900, reach: 112, price: 1400, days: 8, tall: 34 },
+type Motor = { name: string; cost: number; reach: number; price: number; days: number; tall: number;
+  burn: number; rail: number; tilt: number; hold: number; max: number; burn2?: number; gap?: number };
+// "reach" is the height in still air. "burn" is seconds of thrust, "rail" the metres of launcher,
+// "tilt" the lean it is given unless the player aims it, "max" the most it can lean, and "hold"
+// how firmly it keeps its heading instead of turning into the wind.
+const MOTORS: Motor[] = [
+  { name: "small", cost: 60, reach: 4.2, price: 120, days: 3, tall: 14, burn: 2.5, rail: 6, tilt: 0, hold: 0, max: 20 },
+  { name: "medium", cost: 110, reach: 6.6, price: 200, days: 3, tall: 17, burn: 3, rail: 6, tilt: 0, hold: 0, max: 20 },
+  { name: "large", cost: 190, reach: 9.6, price: 320, days: 3, tall: 20, burn: 3.5, rail: 6, tilt: 0, hold: 0, max: 20 },
+  { name: "extra large", cost: 320, reach: 13.5, price: 500, days: 4, tall: 23, burn: 4.5, rail: 6, tilt: 0, hold: 0, max: 20 },
+  { name: "booster", cost: 600, reach: 32, price: 500, days: 5, tall: 28, burn: 9, rail: 12, tilt: 8, hold: 0.85, max: 16 },
+  { name: "two-stage", cost: 900, reach: 112, price: 1400, days: 8, tall: 34, burn: 9, rail: 12, tilt: 1.5, hold: 0.95, max: 4, burn2: 14, gap: 3 },
 ];
 const TWO = 5; // a booster with a second rocket on top, which nobody here has flown
 const SPACE = 100; // km, the line where space starts
@@ -27,15 +32,15 @@ const UNKNOWNS = [
   { key: "part", short: "Stage separation", odds: 0.3, cost: 250, days: 3, top: 30, failed: "the stages did not separate" },
   { key: "light", short: "Upper-stage ignition", odds: 0.35, cost: 400, days: 4, top: 33, failed: "the upper stage did not ignite" },
 ];
-const BOOSTER = 4; // too big to come down on land: it is aimed out over the sea
-const SEAWARD = 10; // km offshore a booster flight is aimed
+const BOOSTER = 4; // too big to come down on land: it must be aimed out over the sea
 const DISHES = [{ range: 0, cost: 0, days: 0 }, { range: 20, cost: 1500, days: 5 }, { range: 45, cost: 2500, days: 6 }, { range: 130, cost: 4500, days: 8 }];
 const BOAT_COST = 1200, BOAT_WAGE = 15, BOAT_DAYS = 3;
 const CALM = 6; // m/s of wind above which the boat stays in
 const BURN = 30; // dollars a day for rent and three wages
-const DAY_SECONDS = 1.0, IDLE_SECONDS = 0.35; // a day while something is out, and while nothing is
+const DAY_SECONDS = 1.0, IDLE_SECONDS = 0.35, FLIGHT_SECONDS = 8; // a day while something is out, while nothing is, and while a rocket is in the air
 const MORNING = 0.3; // the part of the day when a launch is decided
 const GUST = 0.5; // m/s the wind can differ on the day
+const JGUST = 1.5, JDRIFT = 1.2; // the same for the wind high up
 const DRIFT_PER_DAY = 0.9; // m/s a forecast can be off for each day ahead
 const PAD = { x: 9.6, y: 4.5 };
 const SHED = { x: 9.25, y: 4.62 };
@@ -97,6 +102,7 @@ type Job = {
   news?: string; // why it has come back for a decision
   nagged?: boolean;
   paid: boolean; // already paid for a record that came down by radio
+  aim?: Aim; // how the launcher is leaned, if the player has set it
 };
 type Trip = { id: number; t0: number; dur: number };
 type State = {
@@ -124,7 +130,7 @@ function fresh(): State {
     space: 0, stand: false, unknowns: [], result: null,
   };
 }
-const SAVE = "range-save-4";
+const SAVE = "range-save-5";
 let state: State = fresh();
 if (!new URLSearchParams(location.search).has("new")) {
   try {
@@ -134,7 +140,7 @@ if (!new URLSearchParams(location.search).has("new")) {
 }
 const save = () => localStorage.setItem(SAVE, JSON.stringify(state));
 
-type Flight = { job: Job; p: number; manual: boolean; seconds: number };
+type Flight = { job: Job; sim: Sim; manual: boolean; up: number; down: number; fast: boolean; top: number; pred: Outlook };
 const flights: Flight[] = [];
 const floaters: { x: number; y: number; text: string; color: string; age: number }[] = [];
 const toasts: { text: string; until: number }[] = [];
@@ -162,18 +168,26 @@ if (TRACKING) {
 
 // ---------- Wind ----------
 // u blows toward the east (the sea), v toward the south.
-function windOn(d: number) {
+// Near the ground the wind is the day's wind. Around 10 km there is a second wind of its own.
+type Wind = { u: number; v: number; ju: number; jv: number };
+function windOn(d: number): Wind {
   const s = state.seed * 17;
   return {
     u: 1.5 + 8 * n1(d * 0.37 + s) + 3 * n1(d * 1.3 + s + 50),
     v: 5 * n1(d * 0.29 + s + 100) + 2 * n1(d * 1.1 + s + 150),
+    ju: 2 + 8 * n1(d * 0.23 + s + 200) + 3 * n1(d * 0.9 + s + 250),
+    jv: 6 * n1(d * 0.21 + s + 300),
   };
 }
 function forecast(d: number, today: number) {
   const w = windOn(d), lead = Math.max(0, d - today);
   const r = DRIFT_PER_DAY * Math.sqrt(hash(d * 3.1 + state.seed)), a = 6.283 * hash(d * 7.7 + state.seed + 9);
-  return { u: w.u + lead * r * Math.cos(a), v: w.v + lead * r * Math.sin(a), lead };
+  const jr = JDRIFT * Math.sqrt(hash(d * 5.3 + state.seed + 4)), ja = 6.283 * hash(d * 9.1 + state.seed + 2);
+  return { u: w.u + lead * r * Math.cos(a), v: w.v + lead * r * Math.sin(a), ju: w.ju + lead * jr * Math.cos(ja), jv: w.jv + lead * jr * Math.sin(ja), lead };
 }
+const jet = (h: number) => Math.exp(-(((h - 10) / 4.5) ** 2));
+const low = (h: number) => (1 + 0.3 * Math.min(h, 2)) * (h < 20 ? 1 : Math.exp(-(h - 20) / 15));
+const windAt = (w: Wind, h: number) => ({ u: w.u * low(h) + w.ju * jet(h), v: w.v * low(h) + w.jv * jet(h) });
 const speedOf = (w: { u: number; v: number }) => Math.hypot(w.u, w.v);
 function toward(w: { u: number; v: number }) {
   if (speedOf(w) < 1.5) return "almost still";
@@ -185,30 +199,95 @@ function toward(w: { u: number; v: number }) {
 // ---------- Flights ----------
 const today = () => Math.floor(state.t);
 const dayName = (d: number) => WEEKDAYS[((d % 7) + 7) % 7];
-const reach = (m: number, job: Job, speed: number) => MOTORS[m].reach * (job.heavy ? 0.88 : 1) * (1 - 0.012 * speed);
-const hang = (h: number) => 300 + 40 * Math.min(h, 12); // seconds under the parachute
-// Where a flight is at the share p of its time: over which point of the ground, and how high.
-function path(apogee: number, at: { x: number; y: number }, high: boolean, p: number) {
-  const up = 0.3, lead = high ? 0.45 : 0.06; // a booster flight travels out to sea as it climbs
-  if (p < up) {
-    const q = p / up, e = 1 - (1 - q) * (1 - q);
-    return { x: PAD.x + (at.x - PAD.x) * lead * q, y: PAD.y + (at.y - PAD.y) * lead * q, h: apogee * e, rising: true };
+// A flight is worked out a moment at a time: thrust along the rocket, drag against the air it
+// moves through, gravity, and then a parachute that the wind carries. A light rocket turns its
+// nose into the wind as it leaves the launcher, so it climbs upwind and drifts back down.
+type Aim = { x: number; y: number }; // degrees the launcher leans toward the east and the south
+type Pt = { x: number; y: number; h: number; r: boolean; c: boolean }; // r: the dish hears it, c: under the parachute
+type Sim = {
+  m: number; acc: number; wind: Wind; fail?: string;
+  dx: number; dy: number; dz: number; // the way the launcher points
+  px: number; py: number; pz: number; vx: number; vy: number; vz: number; // metres from the pad, m/s
+  t: number; phase: "rail" | "fly" | "debris" | "chute" | "down"; burning: boolean; near: boolean;
+  apogee: number; heard: number; tUp: number; sG: number; sJ: number; trail: Pt[]; last: number;
+};
+const G0 = 9.81, DRAG = 0.00018, CHUTE = 10, STREAMER = 35, MAIN = 5; // the main parachute opens at 5 km
+const stillAir = (m: number, heavy: boolean) => MOTORS[m].reach * (heavy ? 0.88 : 1);
+const at = (s: Sim) => ({ x: PAD.x + s.px / 1000, y: PAD.y + s.py / 1000, h: Math.max(0, s.pz / 1000) });
+function newSim(m: number, acc: number, aim: Aim, wind: Wind, fail?: string): Sim {
+  const deg = Math.hypot(aim.x, aim.y), th = (deg * Math.PI) / 180, n = deg || 1;
+  return { m, acc, wind, fail, dx: (Math.sin(th) * aim.x) / n, dy: (Math.sin(th) * aim.y) / n, dz: Math.cos(th),
+    px: 0, py: 0, pz: 0, vx: 0, vy: 0, vz: 0, t: 0, phase: "rail", burning: true, near: false,
+    apogee: 0, heard: 0, tUp: 0, sG: 0, sJ: 0, trail: [], last: -9 };
+}
+function step(s: Sim, dt: number) {
+  const M = MOTORS[s.m], hk = s.pz / 1000, w = windAt(s.wind, hk), rho = Math.exp(-hk / 7.5);
+  const rx = s.vx - w.u, ry = s.vy - w.v;
+  let rz = s.vz, rs = Math.hypot(rx, ry, rz) || 1e-6;
+  if (s.phase === "chute") {
+    s.vz -= G0 * dt; rz = s.vz; rs = Math.hypot(rx, ry, rz);
+    const v0 = hk > MAIN ? STREAMER : CHUTE, f = 1 / (1 + ((G0 * rho) / (v0 * v0)) * rs * dt);
+    s.vx = w.u + rx * f; s.vy = w.v + ry * f; s.vz = rz * f;
+    s.sG += low(hk) * dt; s.sJ += jet(hk) * dt;
+  } else {
+    const t2 = M.burn + (M.gap ?? 0);
+    const second = !!M.burn2 && !s.fail && s.t >= t2 && s.t < t2 + M.burn2;
+    if (s.fail === "joint" && s.phase === "fly" && s.t >= 6) s.phase = "debris";
+    s.burning = s.phase !== "debris" && (s.t < M.burn || second);
+    const a = s.burning ? s.acc * (second ? 1.6 : 1) : 0;
+    if (s.phase === "rail") {
+      const g = a - G0 * s.dz;
+      s.vx += s.dx * g * dt; s.vy += s.dy * g * dt; s.vz += s.dz * g * dt;
+      if (Math.hypot(s.px, s.py, s.pz) > M.rail) s.phase = "fly";
+    } else {
+      const k = DRAG * rho * rs * (s.phase === "debris" ? 4 : 1), hold = M.hold;
+      const tx = (rx / rs) * (1 - hold) + s.dx * hold, ty = (ry / rs) * (1 - hold) + s.dy * hold, tz = (rz / rs) * (1 - hold) + s.dz * hold;
+      const tn = Math.hypot(tx, ty, tz) || 1;
+      s.vx += ((a * tx) / tn - k * rx) * dt; s.vy += ((a * ty) / tn - k * ry) * dt; s.vz += ((a * tz) / tn - k * rz - G0) * dt;
+      if (s.phase === "fly" && !s.burning && s.vz < 0) { s.phase = "chute"; s.tUp = s.t; s.last = -9; }
+    }
   }
-  const q = (p - up) / (1 - up), k = lead + (1 - lead) * Math.pow(q, 1.15);
-  return { x: PAD.x + (at.x - PAD.x) * k, y: PAD.y + (at.y - PAD.y) * k, h: apogee * Math.pow(1 - q, 1.2), rising: false };
+  s.px += s.vx * dt; s.py += s.vy * dt; s.pz += s.vz * dt; s.t += dt;
+  const p = at(s);
+  s.apogee = Math.max(s.apogee, p.h);
+  s.near = state.dish > 0 && Math.hypot(p.x - DISH_AT.x, p.y - DISH_AT.y, p.h) <= DISHES[state.dish].range;
+  if (s.near) s.heard = Math.max(s.heard, p.h);
+  if (s.pz <= 0 && s.t > 1) { s.phase = "down"; s.last = -9; }
+  if (s.t - s.last >= (s.phase === "chute" ? 6 : 0.5)) { s.last = s.t; s.trail.push({ ...p, r: s.near, c: s.phase === "chute" }); }
 }
-const inRange = (a: { x: number; y: number; h: number }) => Math.hypot(a.x - DISH_AT.x, a.y - DISH_AT.y, a.h) <= DISHES[state.dish].range;
-// The greatest height at which the dish hears the flight.
-function hears(apogee: number, at: { x: number; y: number }, high: boolean) {
-  let top = 0;
-  if (state.dish) for (let i = 0; i <= 100; i++) { const a = path(apogee, at, high, i / 100); if (inRange(a)) top = Math.max(top, a.h); }
-  return top;
+const stepSize = (s: Sim) => (s.phase === "chute" ? 0.25 : 0.05);
+function fly(s: Sim) { while (s.phase !== "down" && s.t < 9000) step(s, stepSize(s)); return s; }
+// The thrust that carries each size to its height in still air, found once by trying.
+const accs = new Map<string, number>();
+function accel(m: number, heavy: boolean) {
+  const key = `${m}${heavy}`;
+  let v = accs.get(key);
+  if (v === undefined) {
+    let lo = 5, hi = 500;
+    for (let i = 0; i < 36; i++) {
+      v = (lo + hi) / 2;
+      const s = newSim(m, v, { x: MOTORS[m].tilt, y: 0 }, { u: 0, v: 0, ju: 0, jv: 0 });
+      while (s.phase !== "chute" && s.phase !== "down" && s.t < 900) step(s, 0.05);
+      if (s.apogee < stillAir(m, heavy)) lo = v; else hi = v;
+    }
+    accs.set(key, v!);
+  }
+  return v!;
 }
-function outlook(job: Job, m: number, day: number) {
+const aimOf = (job: Job, m = job.motor): Aim => job.aim ?? { x: MOTORS[m].tilt, y: 0 };
+type Outlook = ReturnType<typeof look>;
+const looks = new Map<string, Outlook>();
+function outlook(job: Job, m: number, day: number, aim = aimOf(job, m)) {
+  const key = [job.heavy, m, day, today(), aim.x, aim.y, state.dish].join("|");
+  let o = looks.get(key);
+  if (!o) { if (looks.size > 400) looks.clear(); o = look(job, m, day, aim); looks.set(key, o); }
+  return o;
+}
+function look(job: Job, m: number, day: number, aim: Aim) {
   const f = forecast(day, today()), high = isHigh(m);
-  const h = reach(m, job, speedOf(f)), T = hang(h);
-  const cx = PAD.x + (high ? SEAWARD : 0) + (f.u * T) / 1000, cy = PAD.y + (f.v * T) / 1000;
-  const r = (T * (GUST + DRIFT_PER_DAY * f.lead)) / 1000;
+  const s = fly(newSim(m, accel(m, job.heavy), aim, f)), end = at(s);
+  const h = s.apogee, cx = end.x, cy = end.y;
+  const r = (s.sG * (GUST + DRIFT_PER_DAY * f.lead) + s.sJ * (JGUST + JDRIFT * f.lead)) / 1000;
   let n = 0, sea = 0, hills = 0;
   const dots: { x: number; y: number; g: Ground }[] = [];
   for (let i = -6; i <= 6; i++) for (let j = -6; j <= 6; j++) {
@@ -217,7 +296,18 @@ function outlook(job: Job, m: number, day: number) {
     n++; if (g === "sea") sea++; if (g === "hills") hills++;
     dots.push({ x, y, g });
   }
-  return { h, cx, cy, r, sea: sea / n, hills: hills / n, dots, wind: f, high, calm: speedOf(f) < CALM, heard: Math.min(h, hears(h, { x: cx, y: cy }, high)) };
+  return { h, cx, cy, r, sea: sea / n, hills: hills / n, land: 1 - sea / n, dots, wind: f, high, calm: speedOf(f) < CALM,
+    heard: Math.min(h, s.heard), trail: s.trail, up: s.tUp, total: s.t };
+}
+// The lean the crew would give the launcher: the one that keeps it off the sea and the hills.
+function crewAim(job: Job, m: number, day: number) {
+  let best: { aim: Aim; o: Outlook; bad: number } | null = null;
+  for (const tilt of [0, 5, 10, 15]) for (let k = 0; k < (tilt ? 8 : 1); k++) {
+    const aim = { x: Math.round(tilt * Math.cos(k * 0.7854)), y: Math.round(tilt * Math.sin(k * 0.7854)) };
+    const o = outlook(job, m, day, aim), bad = o.sea * 2 + o.hills + tilt * 0.001;
+    if (o.h >= job.H * 1.02 && (!best || bad < best.bad)) best = { aim, o, bad };
+  }
+  return best;
 }
 const isHigh = (m: number) => m >= BOOSTER; // aimed out over the sea
 const shown = (i: number) => i < BOOSTER || (i === BOOSTER ? state.high : state.space > 0);
@@ -242,43 +332,52 @@ function recall(size: number, why: string) {
 }
 // The smallest size that reaches the height, preferring one the range owns.
 function cheapest(job: Job) {
-  const fits = MOTORS.map((_, k) => k).filter((k) => reach(k, job, 4) >= job.H);
+  const fits = MOTORS.map((_, k) => k).filter((k) => stillAir(k, job.heavy) * 0.95 >= job.H);
   return fits.find((k) => owned(k) > 0) ?? fits[0] ?? BOOSTER;
 }
 // Whether the crew has anything to fly a routine job with.
-const crewCan = (job: Job) => MOTORS.some((_, k) => k < BOOSTER && reach(k, job, 4) >= job.H && owned(k) > 0);
+const crewCan = (job: Job) => MOTORS.some((_, k) => k < BOOSTER && stillAir(k, job.heavy) * 0.95 >= job.H && owned(k) > 0);
 const needsYou = (j: Job) => j.status === "open" && j.kind !== "prize" && !j.later && !(j.routine && state.contract?.auto && crewCan(j));
 const railTaken = (day: number, but?: Job) => state.jobs.some((j) => j !== but && j.status === "planned" && j.day === day);
 
 function launch(job: Job, manual: boolean) {
-  const w = windOn(today());
-  const gr = GUST * Math.sqrt(Math.random()), ga = Math.random() * 6.283;
-  const u = w.u + gr * Math.cos(ga), v = w.v + gr * Math.sin(ga);
-  job.apogee = reach(job.motor, job, Math.hypot(u, v)) * (0.985 + 0.03 * Math.random());
   job.fail = undefined;
   if (job.motor === TWO) {
     for (const t of UNKNOWNS) {
       const k = state.unknowns.find((x) => x.key === t.key);
       if (!k) continue;
       if (k.state !== "proven" && k.flaw) {
-        job.fail = t.key; job.apogee = Math.min(job.apogee, t.top * (0.95 + 0.1 * Math.random()));
+        job.fail = t.key;
         k.state = "fixing"; k.day = today() + FIX.days; state.money -= FIX.cost;
         break;
       }
       k.state = "proven"; k.flaw = false; // the flight itself proved it
     }
   }
-  const T = hang(job.apogee), high = isHigh(job.motor);
-  job.land = { x: PAD.x + (high ? SEAWARD : 0) + (u * T) / 1000, y: PAD.y + (v * T) / 1000 };
-  job.heard = Math.min(job.apogee, hears(job.apogee, job.land, high));
-  job.sea = ground(job.land.x, job.land.y) === "sea";
-  job.status = "flying";
+  job.status = "flying"; job.apogee = 0; job.heard = 0; job.land = null; job.sea = false;
   state.money -= MOTORS[job.motor].cost;
   state.fleet[job.motor]--; state.away[job.motor]++;
   job.blocked = undefined;
-  flights.push({ job, p: 0, manual, seconds: high ? 10 : manual ? 7 : 6 });
-  record("launch", { job: job.id, who: job.who, want: job.H, motor: MOTORS[job.motor].name, manual, wind: [r1(u), r1(v)], apogee: r1(job.apogee), land: [r1(job.land.x), r1(job.land.y)], sea: job.sea, due: job.due });
+  const f = begin(job, manual);
+  record("launch", { job: job.id, who: job.who, want: job.H, motor: MOTORS[job.motor].name, manual, aim: aimOf(job), wind: [r1(f.sim.wind.u), r1(f.sim.wind.v)], high: [r1(f.sim.wind.ju), r1(f.sim.wind.jv)], expect: r1(f.pred.h), due: job.due });
   dirty = true;
+}
+// Puts the rocket on the launcher in today's real wind, which is never quite the forecast.
+function begin(job: Job, manual: boolean) {
+  const w = windOn(today()), pred = outlook(job, job.motor, today());
+  const gr = GUST * Math.sqrt(Math.random()), ga = Math.random() * 6.283, jr = JGUST * Math.sqrt(Math.random()), ja = Math.random() * 6.283;
+  const wind = { u: w.u + gr * Math.cos(ga), v: w.v + gr * Math.sin(ga), ju: w.ju + jr * Math.cos(ja), jv: w.jv + jr * Math.sin(ja) };
+  const sim = newSim(job.motor, accel(job.motor, job.heavy) * (0.992 + 0.016 * Math.random()), aimOf(job), wind, job.fail);
+  const f: Flight = { job, sim, manual, up: pred.up / (manual ? 3.5 : 2.5), down: (pred.total - pred.up) / (manual ? 4.5 : 3), fast: false, top: pred.h, pred };
+  flights.push(f);
+  return f;
+}
+function touchdown(f: Flight) {
+  const s = f.sim, p = at(s), job = f.job;
+  job.apogee = s.apogee; job.land = { x: p.x, y: p.y }; job.heard = Math.min(s.apogee, s.heard);
+  job.sea = ground(p.x, p.y) === "sea";
+  record("landing", { job: job.id, apogee: r1(job.apogee), expected: r1(f.pred.h), land: [r1(p.x), r1(p.y)], off: r1(Math.hypot(p.x - f.pred.cx, p.y - f.pred.cy)), sea: job.sea, heard: r1(job.heard), fail: job.fail });
+  landed(job);
 }
 const r1 = (x: number) => Math.round(x * 10) / 10;
 
@@ -473,10 +572,12 @@ function morning(d: number) {
     else { ask = due.id; selected = due.id; }
   } else if (state.contract?.auto) {
     const j = state.jobs.find((k) => k.routine && k.status === "open");
-    const m = j ? MOTORS.findIndex((_, k) => k < BOOSTER && state.fleet[k] > 0 && outlook(j, k, d).h >= j.H * 1.02) : -1;
-    if (j && m >= 0) {
-      const o = outlook(j, m, d);
-      if ((o.sea === 0 && o.hills === 0) || j.due <= d) { j.motor = m; j.day = d; launch(j, false); }
+    if (j) for (let m = 0; m < BOOSTER; m++) {
+      if (state.fleet[m] < 1) continue;
+      const c = crewAim(j, m, d);
+      if (!c) continue;
+      if ((c.o.sea === 0 && c.o.hills === 0) || j.due <= d) { j.motor = m; j.aim = c.aim; j.day = d; launch(j, false); }
+      break;
     }
   }
   dirty = true;
@@ -508,12 +609,14 @@ function tick(dt: number) {
   for (const f of floaters) f.age += dt;
   while (floaters.length && floaters[0].age > 4) floaters.shift();
   for (const f of [...flights]) {
-    f.p += dt / f.seconds;
-    if (f.p >= 1) { flights.splice(flights.indexOf(f), 1); landed(f.job); }
+    const s = f.sim;
+    let left = dt * (s.phase === "chute" || s.phase === "debris" ? f.down : f.up) * (f.fast ? 8 : 1);
+    while (left > 0 && s.phase !== "down") { const h = Math.min(left, stepSize(s)); step(s, h); left -= h; }
+    if (s.phase === "down") { flights.splice(flights.indexOf(f), 1); touchdown(f); }
   }
   if (waitingOn() !== "") return;
   // Days go by quickly when nothing is out, and slower while there is something to watch.
-  state.t += dt / (state.truck || state.boatOut || flights.length ? DAY_SECONDS : IDLE_SECONDS);
+  state.t += dt / (flights.length ? FLIGHT_SECONDS : state.truck || state.boatOut ? DAY_SECONDS : IDLE_SECONDS);
   const d = today();
   if (d !== state.lastDay) { state.lastDay = d; newDay(d); }
   if (state.t - d >= MORNING && state.morning !== d) { state.morning = d; morning(d); }
@@ -650,7 +753,7 @@ function truckIcon(x: number, y: number, right: boolean, loaded: boolean) {
   ctx.beginPath(); ctx.arc(x + 6, y + 1, 3, 0, 6.283); ctx.fill();
 }
 const LIFT = 9; // pixels a thing is drawn above its shadow for each km of height
-const flightAt = (f: Flight) => path(f.job.apogee, f.job.land!, isHigh(f.job.motor), f.p);
+const AIM_R = 44; // pixels from the pad to the edge of the aiming ring
 function dishIcon(x: number, y: number, big: boolean, ghost: boolean) {
   const r = big ? 11 : 7;
   ctx.globalAlpha = ghost ? 0.45 : 1;
@@ -668,6 +771,83 @@ function boatIcon(x: number, y: number, loaded: boolean) {
   if (loaded) { ctx.fillStyle = "#f08a24"; ctx.fillRect(x - 9, y - 5, 5, 2); }
 }
 
+// The flight seen from the south: the land on the left, the sea on the right, and height to scale.
+function sideView(job: Job, o: Outlook, f?: Flight) {
+  const x0 = 12, w = 252, base = H - 38;
+  let y1 = 300;
+  const pts = f ? f.sim.trail : [], now = f ? at(f.sim) : null;
+  let lo = Math.min(PAD.x - 0.8, o.cx - o.r - 0.3), hi = Math.max(PAD.x + 0.8, o.cx + o.r + 0.3);
+  for (const p of o.trail) { lo = Math.min(lo, p.x - 0.3); hi = Math.max(hi, p.x + 0.3); }
+  for (const p of pts) { lo = Math.min(lo, p.x - 0.3); hi = Math.max(hi, p.x + 0.3); }
+  const top = Math.max(job.H * 1.2, o.h * 1.12, f ? f.sim.apogee * 1.06 : 0);
+  const sc = Math.min((w - 64) / (hi - lo), (base - y1 - 30) / top);
+  y1 = Math.max(y1, base - top * sc - 34); // no taller than the flight needs
+  const left = x0 + 40 + (w - 64 - (hi - lo) * sc) / 2;
+  const X = (x: number) => left + (x - lo) * sc, Y = (h: number) => base - h * sc;
+  ctx.fillStyle = "rgba(255,255,255,0.88)"; ctx.fillRect(x0, y1, w, base - y1 + 26);
+  ctx.strokeStyle = "rgba(0,0,0,0.25)"; ctx.lineWidth = 1; ctx.strokeRect(x0 + 0.5, y1 + 0.5, w, base - y1 + 26);
+  // The ground under the flight.
+  for (let i = x0 + 1; i < x0 + w; i += 3) {
+    const g = ground(lo + (i - left) / sc, o.cy);
+    ctx.fillStyle = g === "sea" ? "#3f86b0" : g === "beach" ? "#e8dcb0" : g === "hills" ? "#7f9462" : "#b8c484";
+    ctx.fillRect(i, base - (g === "hills" ? 5 : 0), 3, 9 + (g === "hills" ? 5 : 0));
+  }
+  // Heights.
+  const stepH = top > 60 ? 20 : top > 20 ? 5 : top > 8 ? 2 : 1;
+  for (let h = stepH; h <= top; h += stepH) {
+    ctx.strokeStyle = "rgba(0,0,0,0.1)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x0 + 30, Y(h)); ctx.lineTo(x0 + w - 6, Y(h)); ctx.stroke();
+    label(`${h}`, x0 + 26, Y(h) + 4, "#555", 10, "right");
+  }
+  label("km", x0 + 20, y1 + 16, "#555", 10);
+  ctx.strokeStyle = "#1c6b2c"; ctx.lineWidth = 2; ctx.setLineDash([5, 3]);
+  ctx.beginPath(); ctx.moveTo(x0 + 30, Y(job.H)); ctx.lineTo(x0 + w - 6, Y(job.H)); ctx.stroke(); ctx.setLineDash([]);
+  label(`${job.H} km wanted`, x0 + w - 10, Y(job.H) - 5, "#1c6b2c", 11, "right");
+  if (top > SPACE && job.H !== SPACE) label("space", x0 + w - 10, Y(SPACE) - 4, "#555", 10, "right");
+  // The wind at each height, as far as it blows toward the sea or the land.
+  const wind = f ? f.sim.wind : o.wind;
+  ctx.strokeStyle = ctx.fillStyle = "rgba(40,90,140,0.75)"; ctx.lineWidth = 1.5;
+  for (let i = 0; i < 9; i++) {
+    const h = (top * (i + 0.5)) / 9, u = windAt(wind, h).u, len = Math.max(-34, Math.min(34, u * 2.2)), ax = x0 + 62, ay = Y(h);
+    if (Math.abs(len) < 2) { ctx.beginPath(); ctx.arc(ax, ay, 1.5, 0, 6.283); ctx.fill(); continue; }
+    const d = Math.sign(len);
+    ctx.beginPath(); ctx.moveTo(ax - len / 2, ay); ctx.lineTo(ax + len / 2, ay); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(ax + len / 2 + d * 2, ay); ctx.lineTo(ax + len / 2 - d * 4, ay - 3.5); ctx.lineTo(ax + len / 2 - d * 4, ay + 3.5); ctx.fill();
+  }
+  label("wind", x0 + 62, y1 + 16, "rgba(40,90,140,1)", 10);
+  // Where it is expected to go, and how far off it may land.
+  ctx.strokeStyle = "rgba(40,40,40,0.55)"; ctx.lineWidth = 1.5; ctx.setLineDash([4, 4]);
+  ctx.beginPath(); ctx.moveTo(X(PAD.x), Y(0));
+  for (const p of o.trail) ctx.lineTo(X(p.x), Y(p.h));
+  ctx.stroke(); ctx.setLineDash([]);
+  ctx.strokeStyle = "rgba(30,30,30,0.7)"; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(X(o.cx - o.r), base + 1); ctx.lineTo(X(o.cx + o.r), base + 1); ctx.stroke();
+  ctx.fillStyle = "#555"; ctx.fillRect(X(PAD.x) - 5, base - 2, 10, 3);
+  if (!f || !now) {
+    const a = aimOf(job);
+    ctx.save(); ctx.translate(X(PAD.x), base - 2); ctx.rotate((a.x * Math.PI) / 180); rocketIcon(0, 0, 18); ctx.restore();
+    const short = o.h < job.H;
+    label(`about ${o.h.toFixed(1)} km`, x0 + w - 10, Y(o.h) + (short ? 14 : -5) + (Math.abs(o.h - job.H) * sc < 14 && !short ? -14 : 0), short ? "#b3261e" : "#222", 11, "right");
+    return;
+  }
+  // Where it has been: green while the dish hears it.
+  const s = f.sim, data = state.dish > 0 && job.needs === "data";
+  let prev = { x: PAD.x, h: 0 };
+  for (const p of [...pts, { ...now, r: s.near, c: s.phase === "chute" }]) {
+    ctx.strokeStyle = data && p.r ? "#2a9646" : p.c ? "#b0722a" : "#c8372d"; ctx.lineWidth = p.c ? 1.5 : 2.5;
+    ctx.beginPath(); ctx.moveTo(X(prev.x), Y(prev.h)); ctx.lineTo(X(p.x), Y(p.h)); ctx.stroke();
+    prev = p;
+  }
+  const x = X(now.x), y = Y(now.h);
+  if (s.phase === "chute") chuteIcon(x, y);
+  else if (s.phase === "debris") { ctx.fillStyle = "#555"; for (let i = 0; i < 4; i++) ctx.fillRect(x - 6 + i * 4, y - (i % 2) * 5, 3, 3); }
+  else { ctx.save(); ctx.translate(x, y); ctx.rotate(Math.atan2(s.vx, Math.max(1, s.vz) + 0.001)); rocketIcon(0, 6, 16, s.burning); ctx.restore(); }
+  if (s.phase === "chute" || s.phase === "debris") {
+    const ok = s.apogee >= job.H;
+    label(`reached ${s.apogee.toFixed(1)} km`, x0 + w - 10, Y(s.apogee) + (ok ? -18 : 14), ok ? "#1c6b2c" : "#b3261e", 11, "right");
+    if (data && s.heard < Math.min(job.H, s.apogee)) label(`dish lost it at ${s.heard.toFixed(0)} km`, x0 + w - 10, Y(s.heard) + 14, "#8a5a00", 11, "right");
+  }
+}
+
 function draw() {
   const pic = zoom < 0.01 ? near : far;
   ctx.fillStyle = "#3478a0"; ctx.fillRect(0, 0, W, H);
@@ -682,17 +862,20 @@ function draw() {
   // Where the selected flight would come down.
   const sel = state.jobs.find((j) => j.id === selected && (j.status === "open" || j.status === "planned"));
   const day = ask !== null ? today() : hoverDay ?? sel?.day ?? null;
-  if (sel && day !== null && !flights.length) {
-    const o = outlook(sel, sel.motor, day);
+  let pred: Outlook | null = null;
+  if (sel && day !== null && !flights.some((f) => f.manual)) {
+    const o = (pred = outlook(sel, sel.motor, day));
     const radio = sel.needs === "data" && state.dish > 0, fetch = state.boat && o.calm;
     const wet = radio || fetch; // the sea does not cost the job
     for (const d of o.dots) {
-      ctx.fillStyle = d.g === "sea" ? (wet ? "rgba(255,255,255,0.55)" : "rgba(179,38,30,0.75)") : d.g === "hills" ? "rgba(120,80,20,0.7)" : "rgba(255,255,255,0.8)";
+      ctx.fillStyle = d.g === "sea" ? (wet ? "rgba(255,255,255,0.55)" : "rgba(179,38,30,0.75)") : o.high ? "rgba(179,38,30,0.75)" : d.g === "hills" ? "rgba(120,80,20,0.7)" : "rgba(255,255,255,0.8)";
       ctx.beginPath(); ctx.arc(sx(d.x), sy(d.y), 2.2, 0, 6.283); ctx.fill();
     }
     ctx.strokeStyle = "rgba(40,40,40,0.6)"; ctx.lineWidth = 1.5; ctx.setLineDash([5, 4]);
     ctx.beginPath(); ctx.arc(sx(o.cx), sy(o.cy), o.r * S, 0, 6.283); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(sx(PAD.x), sy(PAD.y)); ctx.lineTo(sx(o.cx), sy(o.cy)); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(sx(PAD.x), sy(PAD.y));
+    for (const p of o.trail) ctx.lineTo(sx(p.x), sy(p.y));
+    ctx.stroke();
     ctx.setLineDash([]);
     const short = o.h < sel.H, ly = Math.max(175, sy(o.cy) - o.r * S - 5);
     let text = `${dayName(day)}: about ${o.h.toFixed(1)} km`;
@@ -711,6 +894,7 @@ function draw() {
     } else if (o.high) {
       risk = sel.needs === "data" ? "no dish to receive the data" : "no boat to recover it";
     }
+    if (o.high && o.land > 0.04) { risk = "could come down on land"; tone = "#b3261e"; }
     label(risk, sx(o.cx), ly, tone, 12);
   }
 
@@ -760,6 +944,18 @@ function draw() {
     ctx.beginPath(); ctx.arc(cx, cy, 2.6, 0, 6.283); ctx.fill();
   }
 
+  const aj = aimJob();
+  if (aj && !flights.some((f) => f.manual)) {
+    const a = aimOf(aj), M = MOTORS[aj.motor], kx = px + (a.x / M.max) * AIM_R, ky = py + (a.y / M.max) * AIM_R;
+    ctx.strokeStyle = "rgba(30,30,30,0.55)"; ctx.lineWidth = 1.5; ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.arc(px, py, AIM_R, 0, 6.283); ctx.stroke(); ctx.setLineDash([]);
+    ctx.strokeStyle = "#c8372d"; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(kx, ky); ctx.stroke();
+    ctx.fillStyle = "#f7a531"; ctx.strokeStyle = "#333"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(kx, ky, 7, 0, 6.283); ctx.fill(); ctx.stroke();
+    const deg = Math.hypot(a.x, a.y);
+    label(aiming || aj.aim ? `${deg.toFixed(deg < 5 && M.max < 10 ? 1 : 0)}\u00b0 lean` : "Aim", px, py - AIM_R - 6, "#222", 12);
+  }
+
   // Rockets lying where they came down, and the truck.
   for (const j of state.jobs) {
     if (j.status !== "down" || !j.land) continue;
@@ -787,52 +983,27 @@ function draw() {
 
   // Flights: a shadow on the ground, and the rocket or parachute lifted above it by its height.
   for (const f of flights) {
-    const a = flightAt(f), x = sx(a.x), y = sy(a.y), lift = a.h * Math.min(LIFT, 230 / f.job.apogee);
+    const s = f.sim, a = at(s), x = sx(a.x), y = sy(a.y), lift = a.h * Math.min(LIFT, 230 / Math.max(f.top, s.apogee));
+    ctx.strokeStyle = "rgba(0,0,0,0.3)"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(sx(PAD.x), sy(PAD.y));
+    for (const p of s.trail) ctx.lineTo(sx(p.x), sy(p.y));
+    ctx.lineTo(x, y); ctx.stroke();
     ctx.fillStyle = `rgba(0,0,0,${0.3 - 0.15 * Math.min(1, a.h / 10)})`;
     ctx.beginPath(); ctx.ellipse(x, y, 6, 3, 0, 0, 6.283); ctx.fill();
-    ctx.strokeStyle = "rgba(255,255,255,0.7)"; ctx.lineWidth = a.rising ? 3 : 1; ctx.setLineDash(a.rising ? [] : [2, 4]);
+    const rising = s.phase !== "chute";
+    ctx.strokeStyle = "rgba(255,255,255,0.7)"; ctx.lineWidth = rising ? 3 : 1; ctx.setLineDash(rising ? [] : [2, 4]);
     ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y - lift); ctx.stroke(); ctx.setLineDash([]);
-    if (state.dish && f.job.needs === "data" && inRange(a)) {
+    if (state.dish && f.job.needs === "data" && s.near) {
       ctx.strokeStyle = "rgba(40,150,70,0.9)"; ctx.lineWidth = 1.5; ctx.setLineDash([2, 3]);
       ctx.beginPath(); ctx.moveTo(sx(DISH_AT.x) + 1, sy(DISH_AT.y) - 12); ctx.lineTo(x, y - lift); ctx.stroke(); ctx.setLineDash([]);
     }
-    if (a.rising) rocketIcon(x, y - lift, MOTORS[f.job.motor].tall + 2, f.p < 0.12); else chuteIcon(x, y - lift);
-    if (f.p > 0.93 && f.job.sea) {
-      ctx.strokeStyle = "rgba(255,255,255,0.9)"; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(x, y, (f.p - 0.93) * 300, 0, 6.283); ctx.stroke();
-    }
+    if (s.phase === "debris") { ctx.fillStyle = "#555"; for (let i = 0; i < 4; i++) ctx.fillRect(x - 6 + i * 4, y - lift - (i % 2) * 5, 3, 3); }
+    else if (rising) rocketIcon(x, y - lift, MOTORS[f.job.motor].tall + 2, s.burning); else chuteIcon(x, y - lift);
   }
-  // The height of the flight being watched, against what the customer wants.
+  // From the side: the flight being watched, or the one being planned.
   const mf = flights.find((f) => f.manual);
-  if (mf) {
-    const j = mf.job, a = flightAt(mf), top = Math.max(j.H * 1.3, j.apogee * 1.12), x = W - 120, y0 = H - 90, y1 = 175;
-    const yy = (h: number) => y0 + ((y1 - y0) * h) / top;
-    ctx.fillStyle = "rgba(255,255,255,0.8)"; ctx.fillRect(x - 40, y1 - 28, 150, y0 - y1 + 50);
-    ctx.strokeStyle = "#555"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x, y0); ctx.lineTo(x, y1); ctx.stroke();
-    ctx.lineWidth = 1;
-    for (let h = 0; h <= top; h += top > 60 ? 20 : top > 20 ? 5 : top > 8 ? 2 : 1) {
-      ctx.beginPath(); ctx.moveTo(x - 4, yy(h)); ctx.lineTo(x, yy(h)); ctx.stroke();
-      label(`${h}`, x - 8, yy(h) + 4, "#555", 10, "right");
-    }
-    ctx.strokeStyle = "#1c6b2c"; ctx.lineWidth = 2; ctx.setLineDash([5, 3]);
-    ctx.beginPath(); ctx.moveTo(x - 4, yy(j.H)); ctx.lineTo(x + 40, yy(j.H)); ctx.stroke(); ctx.setLineDash([]);
-    label(`${j.H} km wanted`, x + 4, yy(j.H) - 5, "#1c6b2c", 11, "left");
-    if (state.dish && j.needs === "data") {
-      // What the dish has heard so far, as a green bar beside the scale.
-      const heard = a.rising ? Math.min(a.h, j.heard) : j.heard;
-      ctx.fillStyle = "rgba(40,150,70,0.85)"; ctx.fillRect(x + 3, yy(heard), 5, y0 - yy(heard));
-      if (!a.rising && j.heard < Math.min(j.H, j.apogee)) label(`heard to ${j.heard.toFixed(0)}`, x + 12, yy(j.heard) + 4, "#8a5a00", 11, "left");
-    }
-    ctx.fillStyle = "#c8372d"; ctx.beginPath(); ctx.arc(x, yy(a.h), 5, 0, 6.283); ctx.fill();
-    if (!a.rising) {
-      const ok = j.apogee >= j.H;
-      ctx.strokeStyle = ok ? "#1c6b2c" : "#b3261e"; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.moveTo(x - 6, yy(j.apogee)); ctx.lineTo(x + 6, yy(j.apogee)); ctx.stroke();
-      label(`reached ${j.apogee.toFixed(1)}`, x + 4, yy(j.apogee) + (ok ? -18 : 14), ok ? "#1c6b2c" : "#b3261e", 11, "left");
-    }
-    label("km", x, y1 - 12, "#555", 10);
-    if (top > SPACE && j.H !== SPACE) { ctx.strokeStyle = "#555"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x - 4, yy(SPACE)); ctx.lineTo(x + 40, yy(SPACE)); ctx.stroke(); label("space", x + 12, yy(SPACE) - 4, "#555", 10, "left"); }
-  }
+  if (mf) sideView(mf.job, mf.pred, mf);
+  else if (sel && pred) sideView(sel, pred);
   const sites = el("sites");
   sites.style.left = sx(DISH_AT.x) + "px"; sites.style.top = sy(DISH_AT.y) - 30 + "px";
   const stand = el("stand");
@@ -908,7 +1079,7 @@ function render() {
     const open = j.id === selected && ask === null && (j.status === "open" || j.status === "planned");
     const motors = open ? `<div class="sizes">${MOTORS.map((m, i) => {
       if (!shown(i)) return "";
-      const still = reach(i, j, 0), due = onOrder(i)[0];
+      const still = stillAir(i, j.heavy), due = onOrder(i)[0];
       const have = state.fleet[i] ? (state.fleet[i] > 1 ? `x${state.fleet[i]}` : "") : state.away[i] ? "away" : due ? `here ${dayName(due.day)}` : null;
       return `<div data-act="motor" data-v="${i}" class="size${j.motor === i ? " on" : ""}${still < j.H ? " short" : ""}${have === null ? " none" : ""}">
         <b>${m.name}</b><span class="km">up to ${still.toFixed(1)} km</span><span class="fuel">${money(m.cost)} fuel</span>
@@ -930,7 +1101,7 @@ function render() {
     // What the range lacks for this job, so the player knows before saying yes.
     const lack: string[] = [];
     if (o.kind === "prize") { lack.push("a two-stage rocket"); if (state.dish < 3) lack.push(`a dish with ${DISHES[3].range} km range`); }
-    else if (!MOTORS.some((_, k) => reach(k, o, 4) >= o.H && owned(k) > 0)) lack.push(o.H > 15 ? "a booster rocket" : "a bigger rocket");
+    else if (!MOTORS.some((_, k) => stillAir(k, o.heavy) * 0.95 >= o.H && owned(k) > 0)) lack.push(o.H > 15 ? "a booster rocket" : "a bigger rocket");
     if (o.kind !== "prize" && o.H > 15 && o.needs === "data" && !state.dish) lack.push("a dish to receive the data");
     if (o.H > 15 && o.needs === "back" && !state.boat) lack.push("a boat to recover it from the sea");
     const left = o.due - d;
@@ -969,12 +1140,15 @@ function render() {
     const out = outlook(a, a.motor, d), m = MOTORS[a.motor];
     const radio = a.needs === "data" && state.dish > 0, fetch = state.boat && out.calm;
     const unsure = a.motor === TWO ? state.unknowns.filter((k) => k.state !== "proven") : [];
-    const stake = out.sea <= 0.04 || fetch ? "" : `A sea landing loses the ${m.name} rocket (${money(m.price)})${radio ? "" : " and the instrument"}.`;
+    const over = out.high && out.land > 0.04; // a big rocket may not come down on land
+    const low = out.h < a.H;
+    const stake = over ? "It could come down on land. Lean the launcher toward the sea." : out.sea <= 0.04 || fetch ? "" : `A sea landing loses the ${m.name} rocket (${money(m.price)})${radio ? "" : " and the instrument"}.`;
     el("ask").innerHTML = `<div class="card"><div class="who">Launch today?</div>
       <div class="what">${a.who}, ${a.H} km. Wind ${speedOf(out.wind).toFixed(0)} m/s ${toward(out.wind)}.</div>
+      ${low ? `<div class="need">Expected height ${out.h.toFixed(1)} km.</div>` : ""}
       ${unsure.length ? `<div class="need">Untested: ${unsure.map((k) => { const t = UNKNOWNS.find((x) => x.key === k.key)!; return `${t.short} (${k.state === "fixing" ? "known fault" : `fails 1 in ${Math.round(1 / t.odds)}`})`; }).join(", ")}.</div>` : ""}
       ${stake ? `<div class="need">${stake}</div>` : ""}
-      <div class="row"><button data-act="go" class="go">Launch (${money(m.cost)} fuel)</button><button data-act="wait">Wait a day</button></div></div>`;
+      <div class="row"><button data-act="go" class="go"${over ? " disabled" : ""}>Launch (${money(m.cost)} fuel)</button><button data-act="wait">Wait a day</button></div></div>`;
   } else el("ask").innerHTML = "";
 
   if (!a && state.result) el("ask").innerHTML = `<div class="card"><div class="who">${state.result}</div><div class="row"><button data-act="ok" class="go">OK</button></div></div>`;
@@ -992,9 +1166,11 @@ function render() {
 document.addEventListener("pointerdown", (e) => {
   const t = (e.target as HTMLElement).closest<HTMLElement>("[data-act]");
   if (!t) {
-    const mf = flights.find((f) => f.manual);
-    if (mf && e.target === cv) mf.seconds = Math.min(mf.seconds, 1.2 / Math.max(0.05, 1 - mf.p)); // the rest in about a second
-    else if (e.target === cv && ask === null) { selected = null; dirty = true; }
+    if (e.target !== cv) return;
+    const aj = aimJob();
+    if (flights.length) { for (const f of flights) f.fast = true; record("hurry"); }
+    else if (aj && Math.hypot(e.clientX - sx(PAD.x), e.clientY - sy(PAD.y)) < AIM_R + 14) { aiming = aj; setAim(e); }
+    else if (ask === null) { selected = null; dirty = true; }
     return;
   }
   const act = t.dataset.act!, v = Number(t.dataset.v);
@@ -1040,17 +1216,37 @@ document.addEventListener("pointerdown", (e) => {
   if (act === "decline" && offered) state.jobs = state.jobs.filter((j) => j !== offered);
   if (act === "job") selected = v;
   const sel = state.jobs.find((j) => j.id === selected && (j.status === "open" || j.status === "planned"));
-  if (act === "motor" && sel) sel.motor = v;
+  if (act === "motor" && sel && sel.motor !== v) { sel.motor = v; sel.aim = undefined; }
   if (act === "day" && sel && ask === null && !t.classList.contains("closed")) {
     sel.day = v; sel.status = "planned"; sel.blocked = undefined; sel.news = undefined; sel.later = false;
     record("plan", { job: sel.id, day: v, motor: MOTORS[sel.motor].name, lead: v - today(), sea: r1(outlook(sel, sel.motor, v).sea) });
     selected = null; hoverDay = null;
   }
   const a = state.jobs.find((j) => j.id === ask);
-  if (act === "go" && a) { record("go", { job: a.id, sea: r1(outlook(a, a.motor, today()).sea) }); ask = null; launch(a, true); }
+  const o2 = a ? outlook(a, a.motor, today()) : null;
+  if (act === "go" && a && !(o2!.high && o2!.land > 0.04)) { record("go", { job: a.id, sea: r1(outlook(a, a.motor, today()).sea) }); ask = null; launch(a, true); }
   if (act === "wait" && a) { ask = null; wait(a); selected = null; }
   if (act === "again") { localStorage.removeItem(SAVE); location.href = location.pathname + "?new"; }
   dirty = true;
+});
+// Leaning the launcher: drag the knob at the pad.
+let aiming: Job | null = null;
+function aimJob() {
+  return state.jobs.find((j) => j.id === (ask ?? selected) && (j.status === "open" || j.status === "planned")) ?? null;
+}
+function setAim(e: PointerEvent) {
+  if (!aiming) return;
+  const M = MOTORS[aiming.motor], grain = M.max < 10 ? 0.1 : 0.5;
+  let x = ((e.clientX - sx(PAD.x)) / AIM_R) * M.max, y = ((e.clientY - sy(PAD.y)) / AIM_R) * M.max;
+  const n = Math.hypot(x, y);
+  if (n > M.max) { x *= M.max / n; y *= M.max / n; }
+  aiming.aim = { x: Math.round(x / grain) * grain, y: Math.round(y / grain) * grain };
+  dirty = true;
+}
+document.addEventListener("pointermove", setAim);
+document.addEventListener("pointerup", () => {
+  if (aiming) record("aim", { job: aiming.id, aim: aiming.aim });
+  aiming = null; dirty = true;
 });
 el("strip").addEventListener("mouseover", (e) => {
   const t = (e.target as HTMLElement).closest<HTMLElement>("[data-day]");
@@ -1063,7 +1259,7 @@ addEventListener("keydown", (e) => {
 
 // ---------- Go ----------
 // A flight that was in the air when the page closed has come down by now.
-for (const j of [...state.jobs]) if (j.status === "flying") landed(j);
+for (const j of [...state.jobs]) if (j.status === "flying") { const f = begin(j, false); flights.pop(); fly(f.sim); touchdown(f); }
 resize();
 let last = performance.now();
 function frame(now: number) {
@@ -1071,11 +1267,11 @@ function frame(now: number) {
   last = now;
   tick(dt);
   const sel = state.jobs.find((j) => j.id === selected && (j.status === "open" || j.status === "planned"));
-  const out = (sel && isHigh(sel.motor)) || flights.some((f) => isHigh(f.job.motor)) || state.boatOut !== null;
+  const out = (sel && isHigh(sel.motor)) || flights.some((f) => isHigh(f.job.motor) || at(f.sim).x > 14.8) || state.boatOut !== null;
   if (zoom !== (out ? 1 : 0)) { zoom = Math.max(0, Math.min(1, zoom + (out ? dt : -dt) / 0.9)); setView(); dirty = true; }
   if (dirty) render();
   draw();
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-(window as unknown as { rangeDebug: () => object }).rangeDebug = () => ({ state, flights, ask, selected, sx, sy, outlook, windOn });
+(window as unknown as { rangeDebug: () => object }).rangeDebug = () => ({ state, flights, ask, selected, sx, sy, outlook, windOn, crewAim, MOTORS, PAD });
