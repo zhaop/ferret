@@ -1350,13 +1350,11 @@ function render() {
     const blocked = j.blocked && j.status === "open" ? `<div class="blocked">${j.blocked}</div>` : "";
     return `<div class="job${j.id === selected ? " sel" : ""}${j.routine ? " routine" : ""}${j.kind === "prize" ? " prize" : ""}" data-act="job" data-v="${j.id}">
       <div class="who">${j.who} <span class="status${cue ? " cue" : ""}">${status}</span></div>
-      <div class="what">${j.what}</div>
-      ${want(j, d)}${news}${blocked}${motors}${leave}</div>`;
+      ${j.id === selected ? `<div class="what">${j.what}</div>` : ""}
+      ${j.id === selected || (j.status === "open" && !crewOn(j)) ? want(j, d) : ""}${news}${blocked}${motors}${leave}</div>`;
   }).join("") + state.regulars.map((r, i) => state.jobs.some((j) => j.routine && j.who === r.who) ? "" : `<div class="job routine idle">
       <div class="who">${r.who} <span class="status">${r.crew ? "Crew, next" : "Next"} ${dayName(r.next)}</span></div>
-      <div class="what">${r.what}, ${r.every === 7 ? "every week" : `every ${r.every} days`}</div>
-      <div class="want"><b>${r.H} km</b>, ${r.needs === "data" ? "data" : "instrument"}${r.heavy ? ", heavy" : ""} <b class="pay">${money(r.pay)}</b></div>
-      ${r.good >= 1 || r.crew ? `<div class="row"><button data-act="crew" data-v="${i}">${r.crew ? "Fly them myself" : "Give to the crew"}</button></div>` : ""}</div>`).join("");
+      ${r.good >= 1 || r.crew ? `<div class="row"><span class="tip">${r.H} km, ${money(r.pay)}, ${r.every === 7 ? "every week" : `every ${r.every} days`}</span><button data-act="crew" data-v="${i}">${r.crew ? "Fly them myself" : "Give to the crew"}</button></div>` : ""}</div>`).join("");
 
   const o = state.jobs.find((j) => j.status === "offer");
   const box = el("offer");
