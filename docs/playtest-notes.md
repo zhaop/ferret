@@ -932,3 +932,9 @@ locked parts.
   that the point where we stopped happened to feel solved. "Anyway, I'm just theorycrafting."
 - Suggested thinking about Tynan Sylvester's game design book and Jesse Schell's book of
   lenses.
+- Agreed to a proper pass on both books, and wants outside voices from the industry brought
+  in alongside the back-and-forth between lead and agent, which "made decent progress".
+- What the lead is converging toward: "what is the game loop that is aligned with my vision
+  and will be really fun in the way I'm looking for?" Hard because a fun loop has many
+  elements that are tricky to discover or describe, and the vision and what the lead is
+  looking for have been hard to verbalize "except as reactions to things or playtests".
