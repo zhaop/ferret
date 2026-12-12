@@ -33,7 +33,8 @@ const UNKNOWNS = [
   { key: "light", short: "Upper-stage ignition", odds: 0.35, cost: 400, days: 4, top: 33, failed: "the upper stage did not ignite" },
 ];
 const BOOSTER = 4; // too big to come down on land: it must be aimed out over the sea
-const DISHES = [{ range: 0, cost: 0, days: 0 }, { range: 20, cost: 1500, days: 5 }, { range: 45, cost: 2500, days: 6 }, { range: 130, cost: 4500, days: 8 }];
+const DISHES = [{ range: 0, cost: 0, days: 0 }, { range: 20, cost: 1000, days: 5 }, { range: 45, cost: 2500, days: 6 }, { range: 130, cost: 4500, days: 8 }];
+const HUT = { cost: 500, days: 3 }; // the balloon hut
 const BOAT_COST = 1200, BOAT_WAGE = 15, BOAT_DAYS = 3;
 const CALM = 6; // m/s of wind above which the boat stays in
 const BURN = 30; // dollars a day for rent and three wages
@@ -76,6 +77,7 @@ function n2(x: number, y: number) {
 // ---------- The land ----------
 const STAND_AT = { x: SHED.x - 1.0, y: SHED.y + 1.1 };
 const DISH_AT = { x: SHED.x + 0.2, y: SHED.y - 0.55 };
+const HUT_AT = { x: SHED.x - 0.55, y: SHED.y - 0.4 };
 const coastX = (y: number) => 11.2 + 0.55 * n1(y * 0.45 + 7) + 0.25 * n1(y * 1.7 + 3) + 0.5 * Math.exp(-(((y - 4.5) / 1.6) ** 2));
 const hillsX = (y: number) => 5.6 + 0.9 * n1(y * 0.4 + 20) + 0.3 * n1(y * 1.5 + 40);
 const JETTY = { x: coastX(5.4), y: 5.4 };
@@ -104,9 +106,10 @@ type Job = {
   nagged?: boolean;
   paid: boolean; // already paid for a record that came down by radio
   aim?: Aim; // how the launcher is leaned, if the player has set it
+  byCrew?: boolean; // the crew chose this day and lean
 };
 type Trip = { id: number; t0: number; dur: number };
-type Regular = { who: string; what: string; H: number; heavy: boolean; needs: "back" | "data"; pay: number; every: number; next: number; misses: number };
+type Regular = { who: string; what: string; H: number; heavy: boolean; needs: "back" | "data"; pay: number; every: number; next: number; misses: number; good: number; crew: boolean };
 type State = {
   seed: number; t: number; money: number; rep: number; jobs: Job[]; nextId: number; nextOffer: number;
   fleet: number[]; // rockets in the shed, by size
@@ -114,11 +117,12 @@ type State = {
   orders: { size: number; day: number }[];
   done: number; lost: number;
   // Customers with a standing order: the same flight again every so many days.
-  regulars: Regular[]; crewFlies: boolean; routineGood: number; contractAsked: boolean; teased: boolean;
+  regulars: Regular[]; contractAsked: boolean; teased: boolean;
   morning: number; lastDay: number; speed: number; over: boolean;
   truck: Trip | null;
   high: boolean; dish: number; boat: boolean; boatOut: Trip | null;
-  building: { what: "dish" | "boat" | "stand"; day: number }[];
+  building: { what: "dish" | "boat" | "stand" | "hut"; day: number }[];
+  hut: boolean; // balloons go up each morning, and the forecast is sharper for it
   space: number; // 0 before the prize is taken on, 1 while working toward it, 2 once won
   stand: boolean;
   unknowns: { key: string; flaw: boolean; state: "untested" | "testing" | "fixing" | "proven"; day: number }[];
@@ -127,13 +131,13 @@ type State = {
 function fresh(): State {
   return {
     seed: Math.floor(Math.random() * 1000), t: 0.05, money: 2400, rep: 1, jobs: [], nextId: 1, nextOffer: 0,
-    fleet: [1, 1, 1, 0, 0, 0], away: [0, 0, 0, 0, 0, 0], orders: [], done: 0, lost: 0, regulars: [], crewFlies: false, routineGood: 0, contractAsked: false, teased: false,
+    fleet: [1, 1, 1, 0, 0, 0], away: [0, 0, 0, 0, 0, 0], orders: [], done: 0, lost: 0, regulars: [], contractAsked: false, teased: false,
     morning: -1, lastDay: -1, speed: 1, over: false, truck: null,
-    high: false, dish: 0, boat: false, boatOut: null, building: [],
+    high: false, dish: 0, boat: false, boatOut: null, building: [], hut: false,
     space: 0, stand: false, unknowns: [], result: null,
   };
 }
-const SAVE = "range-save-6";
+const SAVE = "range-save-7";
 let state: State = fresh();
 if (!new URLSearchParams(location.search).has("new")) {
   try {
@@ -184,7 +188,7 @@ function windOn(d: number): Wind {
   };
 }
 function forecast(d: number, today: number) {
-  const w = windOn(d), lead = Math.max(0, d - today);
+  const w = windOn(d), lead = Math.max(0, d - today) * (state.hut ? 0.5 : 1); // balloons halve how far off it can be
   const r = DRIFT_PER_DAY * Math.sqrt(hash(d * 3.1 + state.seed)), a = 6.283 * hash(d * 7.7 + state.seed + 9);
   const jr = JDRIFT * Math.sqrt(hash(d * 5.3 + state.seed + 4)), ja = 6.283 * hash(d * 9.1 + state.seed + 2);
   return { u: w.u + lead * r * Math.cos(a), v: w.v + lead * r * Math.sin(a), ju: w.ju + lead * jr * Math.cos(ja), jv: w.jv + lead * jr * Math.sin(ja), lead };
@@ -341,7 +345,9 @@ function cheapest(job: Job) {
 }
 // Whether the crew has anything to fly a routine job with.
 const crewCan = (job: Job) => MOTORS.some((_, k) => k < BOOSTER && stillAir(k, job.heavy) * 0.95 >= job.H && owned(k) > 0);
-const needsYou = (j: Job) => j.status === "open" && j.kind !== "prize" && !j.later && !(j.routine && state.crewFlies && crewCan(j));
+const regularOf = (j: Job) => (j.routine ? state.regulars.find((r) => r.who === j.who) : undefined);
+const crewOn = (j: Job) => !!regularOf(j)?.crew; // the player has handed this customer's flights to the crew
+const needsYou = (j: Job) => j.status === "open" && j.kind !== "prize" && !j.later && !(crewOn(j) && crewCan(j));
 const railTaken = (day: number, but?: Job) => state.jobs.some((j) => j !== but && j.status === "planned" && j.day === day);
 
 function launch(job: Job, manual: boolean) {
@@ -462,11 +468,7 @@ function settle(job: Job, share: number, late: boolean, note: string) {
   state.rep = Math.max(0, Math.min(8, state.rep + (share === 1 && !late ? 1 : 0)));
   if (job.routine) {
     const c = state.regulars.find((r) => r.who === job.who);
-    if (share === 1) { state.routineGood++; if (c) c.misses = 0; } else missed(job);
-    if (state.routineGood >= 3 && !state.crewFlies) {
-      state.crewFlies = true;
-      say("The crew now flies the regular flights without you.");
-    }
+    if (share === 1 && c) { c.good++; c.misses = 0; } else if (share < 1) missed(job);
   }
   record("deliver", { job: job.id, who: job.who, pay, apogee: r1(job.apogee), heard: r1(job.heard), want: job.H, late, radio: job.paid });
 }
@@ -497,7 +499,7 @@ function offer() {
   if (state.done >= 2 && !state.contractAsked) {
     state.contractAsked = true;
     job = { ...base, kind: "contract", who: "Northcape Weather Service", what: "a weather flight", every: 7, H: 3.5, heavy: false, pay: 170, due: d + 6, needs: "data" };
-  } else if (state.crewFlies && state.regulars.length < 4 && Math.random() < 0.45 && CUSTOMERS.some((c) => !state.regulars.some((r) => r.who === c.who))) {
+  } else if (state.regulars.length >= 1 && state.done >= 4 && state.regulars.length < 4 && Math.random() < 0.45 && CUSTOMERS.some((c) => !state.regulars.some((r) => r.who === c.who))) {
     // A customer who wants the same flight again and again.
     const pool = CUSTOMERS.filter((c) => !state.regulars.some((r) => r.who === c.who) && c.lo <= 5 + state.rep);
     const c = pool[Math.floor(Math.random() * pool.length)] ?? CUSTOMERS[0];
@@ -536,6 +538,7 @@ function newDay(d: number) {
   for (const b of state.building.filter((x) => x.day <= d)) {
     if (b.what === "dish") { state.dish++; say(`Dish built. Radio range ${DISHES[state.dish].range} km.`); }
     else if (b.what === "stand") { state.stand = true; say("Test stand built."); }
+    else if (b.what === "hut") { state.hut = true; say("Balloon hut built."); }
     else { state.boat = true; say("Boat hired."); }
   }
   state.building = state.building.filter((x) => x.day > d);
@@ -566,10 +569,11 @@ function newDay(d: number) {
     const j = state.jobs[state.jobs.length - 1];
     j.motor = cheapest(j);
   }
-  if (!balloon) release(d);
+  if (state.hut && !balloon) release(d);
+  crewPlan(d);
   if (d >= state.nextOffer && !state.jobs.some((j) => j.status === "offer")) offer();
   if (state.money < 0) { state.over = true; record("over", { done: state.done, lost: state.lost }); }
-  if (d % 7 === 0) record("week", { done: state.done, lost: state.lost, fleet: state.fleet, jobs: state.jobs.length, regulars: state.regulars.map((r) => r.who), crew: state.crewFlies });
+  if (d % 7 === 0) record("week", { done: state.done, lost: state.lost, fleet: state.fleet, jobs: state.jobs.length, regulars: state.regulars.map((r) => r.who), crew: state.regulars.filter((r) => r.crew).length });
   save();
   dirty = true;
 }
@@ -583,20 +587,30 @@ function morning(d: number) {
       due.blocked = `No ${MOTORS[due.motor].name} rocket was ready on ${dayName(d)}.`;
       record("blocked", { job: due.id, size: MOTORS[due.motor].name });
     }
-    else if (due.routine && state.crewFlies) launch(due, false);
+    else if (due.byCrew) launch(due, false);
     else { ask = due.id; selected = due.id; }
-  } else if (state.crewFlies) {
-    // The crew flies the regular work on a day that looks safe, or on its last day whatever the weather.
-    const open = state.jobs.filter((k) => k.routine && k.status === "open").sort((a, b) => a.due - b.due);
-    crew: for (const j of open) for (let m = 0; m < BOOSTER; m++) {
-      if (state.fleet[m] < 1 || !free(m, d, j)) continue;
-      const c = crewAim(j, m, d);
-      if (!c) continue;
-      if ((c.o.sea === 0 && c.o.hills === 0) || j.due <= d) { j.motor = m; j.aim = c.aim; j.day = d; launch(j, false); break crew; }
-      break;
-    }
   }
   dirty = true;
+}
+// The crew plans the flights handed to it: the first day that looks safe, or failing that the
+// least bad one, with the cheapest rocket that reaches. It looks again each day as the forecast firms up.
+function crewPlan(d: number) {
+  for (const j of state.jobs) {
+    if (!crewOn(j) || !(j.status === "open" || (j.status === "planned" && j.byCrew))) continue;
+    if (j.status === "planned" && j.day === d && state.morning === d) continue; // already on the pad
+    let best: { m: number; day: number; aim: Aim; bad: number } | null = null;
+    for (let m = 0; m < BOOSTER && !best; m++) {
+      if (stillAir(m, j.heavy) * 0.95 < j.H || owned(m) < 1) continue;
+      for (let day = state.morning === d ? d + 1 : d; day <= j.due; day++) {
+        if (railTaken(day, j) || !free(m, day, j)) continue;
+        const c = crewAim(j, m, day);
+        if (c && (!best || c.bad < best.bad - 0.001)) best = { m, day, aim: c.aim, bad: c.bad };
+        if (best && best.bad < 0.02) break;
+      }
+    }
+    if (best) { j.motor = best.m; j.day = best.day; j.aim = best.aim; j.status = "planned"; j.byCrew = true; j.blocked = undefined; }
+    else if (j.byCrew) { j.status = "open"; j.day = null; j.byCrew = false; }
+  }
 }
 function wait(job: Job) {
   let d = today() + 1;
@@ -621,7 +635,7 @@ type Balloon = { x: number; y: number; h: number; wind: Wind; trail: { x: number
 let balloon: Balloon | null = null;
 const BALLOON_TOP = 16, BALLOON_SECONDS = 12;
 function release(d: number) {
-  balloon = { x: PAD.x - 0.12, y: PAD.y + 0.1, h: 0, wind: windOn(d), trail: [] };
+  balloon = { x: HUT_AT.x, y: HUT_AT.y, h: 0, wind: windOn(d), trail: [] };
 }
 function floatUp(dt: number) {
   const b = balloon;
@@ -641,10 +655,11 @@ function crewMove(dt: number) {
   const onPad = state.jobs.some((j) => j.status === "planned" && j.day === d) && frac < 0.5;
   const up = flights.some((f) => f.sim.phase !== "chute" && f.sim.t < 30);
   const goal = crew.map(() => ({ x: SHED.x, y: SHED.y }));
-  if (onPad || up || (balloon && balloon.h < 1.5)) goal[0] = { x: PAD.x - 0.14, y: PAD.y + 0.02 };
+  if (balloon && balloon.h < 2) goal[0] = { x: HUT_AT.x + 0.1, y: HUT_AT.y };
+  if (onPad || up) goal[0] = { x: PAD.x - 0.14, y: PAD.y + 0.02 };
   if (onPad || up) goal[1] = { x: PAD.x - 0.2, y: PAD.y + 0.08 };
   if (state.unknowns.some((k) => k.state === "testing" || k.state === "fixing")) goal[2] = { x: STAND_AT.x + 0.18, y: STAND_AT.y };
-  if (state.building.length) goal[2] = state.building[0].what === "dish" ? { x: DISH_AT.x - 0.12, y: DISH_AT.y } : state.building[0].what === "stand" ? { x: STAND_AT.x + 0.18, y: STAND_AT.y } : { x: JETTY.x - 0.1, y: JETTY.y };
+  if (state.building.length) goal[2] = state.building[0].what === "dish" ? { x: DISH_AT.x - 0.12, y: DISH_AT.y } : state.building[0].what === "stand" ? { x: STAND_AT.x + 0.18, y: STAND_AT.y } : state.building[0].what === "hut" ? { x: HUT_AT.x + 0.12, y: HUT_AT.y } : { x: JETTY.x - 0.1, y: JETTY.y };
   if (state.dish && flights.some((f) => f.job.needs === "data")) goal[2] = { x: DISH_AT.x - 0.12, y: DISH_AT.y };
   crew[1].hidden = !!state.truck && !onPad; // driving the truck
   for (let i = 0; i < 3; i++) {
@@ -973,9 +988,24 @@ function draw() {
     ctx.fillStyle = "#2c5d8a"; ctx.fillRect(hx - 12, hy + 18, 16, 8); ctx.strokeRect(hx - 12, hy + 18, 16, 8);
     ctx.fillStyle = "#cfe3f2"; ctx.fillRect(hx - 2, hy + 19, 5, 4);
   }
-  if (state.dish || state.building.some((b) => b.what === "dish")) {
-    const up = state.building.some((b) => b.what === "dish");
-    dishIcon(sx(DISH_AT.x), sy(DISH_AT.y), state.dish + (up ? 1 : 0) > 1, state.dish === 0);
+  const plus = (x: number, y: number) => {
+    ctx.fillStyle = "#fff"; ctx.strokeStyle = "#333"; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(x, y, 6, 0, 6.283); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = "#1c6b2c"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x - 3, y); ctx.lineTo(x + 3, y); ctx.moveTo(x, y - 3); ctx.lineTo(x, y + 3); ctx.stroke();
+  };
+  const busy = (w: string) => state.building.some((b) => b.what === w);
+  {
+    const x = sx(DISH_AT.x), y = sy(DISH_AT.y);
+    dishIcon(x, y, state.dish + (busy("dish") ? 1 : 0) > 1, state.dish === 0);
+    if (!busy("dish") && DISHES[state.dish + 1]) plus(x + 13, y - 2);
+    const hx2 = sx(HUT_AT.x), hy2 = sy(HUT_AT.y);
+    ctx.globalAlpha = state.hut ? 1 : 0.45;
+    ctx.fillStyle = "#e9e4d4"; ctx.strokeStyle = "#333"; ctx.lineWidth = 1;
+    ctx.fillRect(hx2 - 7, hy2 - 6, 14, 10); ctx.strokeRect(hx2 - 7, hy2 - 6, 14, 10);
+    ctx.fillStyle = "#d8443a"; ctx.beginPath(); ctx.arc(hx2 + 9, hy2 - 9, 4, 0, 6.283); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(hx2 + 9, hy2 - 5); ctx.lineTo(hx2 + 6, hy2 + 3); ctx.stroke();
+    ctx.globalAlpha = 1;
+    if (!state.hut && !busy("hut")) plus(hx2 - 11, hy2 - 2);
   }
   if (state.stand || state.building.some((b) => b.what === "stand")) {
     const x = sx(STAND_AT.x), y = sy(STAND_AT.y);
@@ -989,10 +1019,11 @@ function draw() {
       ctx.fillStyle = "#f7a531"; ctx.beginPath(); ctx.moveTo(x - 3, y); ctx.lineTo(x + 14 + 8 * Math.random(), y + 3); ctx.lineTo(x + 3, y + 5); ctx.fill();
     }
   }
-  if (state.high) {
+  {
     const jx = sx(JETTY.x), jy = sy(JETTY.y);
     ctx.strokeStyle = "#7a5c3a"; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(jx - 4, jy); ctx.lineTo(jx + 14, jy); ctx.stroke();
-    if (state.boat && !state.boatOut) boatIcon(jx + 18, jy + 7, false);
+    if (!state.boat) { ctx.globalAlpha = 0.45; boatIcon(jx + 18, jy + 7, false); ctx.globalAlpha = 1; if (!busy("boat")) plus(jx + 33, jy + 4); }
+    else if (!state.boatOut) boatIcon(jx + 18, jy + 7, false);
   }
   const px = sx(PAD.x), py = sy(PAD.y);
   ctx.fillStyle = "#9a9a94"; ctx.beginPath(); ctx.ellipse(px, py + 2, 11, 5, 0, 0, 6.283); ctx.fill(); ctx.stroke();
@@ -1068,6 +1099,7 @@ function draw() {
 
   // Flights: a shadow on the ground, and the rocket or parachute lifted above it by its height.
   for (const f of flights) {
+    if (!f.manual) { const q = at(f.sim); label(f.job.who, sx(q.x), sy(q.y) + 16, "#333", 10); }
     const s = f.sim, a = at(s), x = sx(a.x), y = sy(a.y), k = liftOf(Math.max(f.top, s.apogee)), lift = a.h * k;
     const rising = s.phase !== "chute";
     // Its shadow and the track of the shadow over the ground.
@@ -1107,6 +1139,8 @@ function draw() {
   sites.style.left = sx(DISH_AT.x) + "px"; sites.style.top = sy(DISH_AT.y) - 30 + "px";
   const stand = el("stand");
   stand.style.left = sx(STAND_AT.x) + "px"; stand.style.top = sy(STAND_AT.y) + 14 + "px";
+  const hut = el("hut");
+  hut.style.left = sx(HUT_AT.x) + "px"; hut.style.top = sy(HUT_AT.y) - 34 + "px"; hut.style.transform = "translate(-100%, 0)";
   const dock = el("dock");
   dock.style.left = sx(JETTY.x) + 30 + "px"; dock.style.top = sy(JETTY.y) + 16 + "px";
   for (const f of floaters) {
@@ -1171,9 +1205,9 @@ function render() {
     let status = "", cue = false;
     if (j.status === "open") { status = j.later ? "Later" : "Plan flight"; cue = !j.later && j.id !== selected; }
     if (j.kind === "prize" && j.status === "open") { status = "Your project"; cue = false; }
-    if (j.status === "planned") status = `Launch ${j.day === d ? "today" : dayName(j.day!)}`;
+    if (j.status === "planned") status = `${j.byCrew ? "Crew launches" : "Launch"} ${j.day === d ? "today" : dayName(j.day!)}`;
     if (j.status === "flying") status = "In flight";
-    if (j.status === "open" && j.routine && state.crewFlies) { status = crewCan(j) ? "Crew flies it" : "Crew has no rocket for it"; cue = !crewCan(j) && j.id !== selected; }
+    if (j.status === "open" && crewOn(j)) { status = crewCan(j) ? "Crew is looking for a day" : "Crew has no rocket for it"; cue = !crewCan(j) && j.id !== selected; }
     if (j.status === "down") status = (j.paid && j.kind !== "spent" ? "Paid. " : "") + (j.sea ? "Boat recovering" : state.truck?.id === j.id ? "Truck recovering" : "Waiting for the truck");
     const open = j.id === selected && ask === null && (j.status === "open" || j.status === "planned");
     const motors = open ? `<div class="sizes">${MOTORS.map((m, i) => {
@@ -1187,13 +1221,19 @@ function render() {
     const news = j.news && j.status === "open" ? `<div class="news">${j.news}</div>` : "";
     const set = open && pick !== null && pick !== j.day ? `<button data-act="plan" class="go">${j.status === "planned" ? "Move launch to" : "Set launch:"} ${pick === d ? "today" : dayName(pick)}</button>` : "";
     const later = open && j.status === "open" && j.kind !== "prize" ? `<button data-act="later">Decide later</button>` : "";
-    const leave = set || later ? `<div class="row">${set}${later}</div>` : "";
+    const reg = regularOf(j), ri = reg ? state.regulars.indexOf(reg) : -1;
+    const hand = reg && (reg.good >= 1 || reg.crew) && (j.status === "open" || j.status === "planned") ? `<button data-act="crew" data-v="${ri}">${reg.crew ? "Fly it myself" : "Give to the crew"}</button>` : "";
+    const leave = set || later || hand ? `<div class="row">${set}${later}${hand}</div>` : "";
     const blocked = j.blocked && j.status === "open" ? `<div class="blocked">${j.blocked}</div>` : "";
     return `<div class="job${j.id === selected ? " sel" : ""}${j.routine ? " routine" : ""}${j.kind === "prize" ? " prize" : ""}" data-act="job" data-v="${j.id}">
       <div class="who">${j.who} <span class="status${cue ? " cue" : ""}">${status}</span></div>
       <div class="what">${j.what}</div>
       ${want(j, d)}${news}${blocked}${motors}${leave}</div>`;
-  }).join("");
+  }).join("") + state.regulars.map((r, i) => state.jobs.some((j) => j.routine && j.who === r.who) ? "" : `<div class="job routine idle">
+      <div class="who">${r.who} <span class="status">${r.crew ? "Crew, next" : "Next"} ${dayName(r.next)}</span></div>
+      <div class="what">${r.what}, ${r.every === 7 ? "every week" : `every ${r.every} days`}</div>
+      <div class="want"><b>${r.H} km</b>, ${r.needs === "data" ? "data" : "instrument"}${r.heavy ? ", heavy" : ""} <b class="pay">${money(r.pay)}</b></div>
+      ${r.good >= 1 || r.crew ? `<div class="row"><button data-act="crew" data-v="${i}">${r.crew ? "Fly them myself" : "Give to the crew"}</button></div>` : ""}</div>`).join("");
 
   const o = state.jobs.find((j) => j.status === "offer");
   const box = el("offer");
@@ -1219,10 +1259,13 @@ function render() {
   const quiet = !!o || flights.some((f) => f.manual); // nothing to buy while a card or a flight has the screen
   const dishUp = state.building.find((b) => b.what === "dish"), boatUp = state.building.find((b) => b.what === "boat");
   const next = DISHES[state.dish + 1];
-  el("sites").innerHTML = !state.high || quiet ? "" : dishUp ? `<div class="note">Dish ready ${dayName(dishUp.day)}</div>`
-    : next ? `<button data-act="dish">${state.dish ? "Upgrade dish" : "Build dish"}: ${money(next.cost)}, ${next.days} days</button><div class="note">radio range ${next.range} km</div>` : "";
-  el("dock").innerHTML = !state.high || state.boat || quiet ? "" : boatUp ? `<div class="note">Boat here ${dayName(boatUp.day)}</div>`
-    : `<button data-act="boat">Hire boat: ${money(BOAT_COST)}, ${BOAT_DAYS} days</button><div class="note">recovers sea landings in calm wind, ${money(BOAT_WAGE)}/day</div>`;
+  const hutUp = state.building.find((b) => b.what === "hut");
+  el("sites").innerHTML = quiet ? "" : dishUp ? `<div class="note">Dish ready ${dayName(dishUp.day)}</div>`
+    : next && site === "dish" ? `<button data-act="dish">${state.dish ? "Upgrade dish" : "Build dish"}: ${money(next.cost)}, ${next.days} days</button><div class="note">receives data during a flight, up to ${next.range} km away</div>` : "";
+  el("dock").innerHTML = state.boat || quiet ? "" : boatUp ? `<div class="note">Boat here ${dayName(boatUp.day)}</div>`
+    : site === "boat" ? `<button data-act="boat">Hire boat: ${money(BOAT_COST)}, ${BOAT_DAYS} days</button><div class="note">recovers sea landings in calm wind, ${money(BOAT_WAGE)}/day</div>` : "";
+  el("hut").innerHTML = state.hut || quiet ? "" : hutUp ? `<div class="note">Balloon hut ready ${dayName(hutUp.day)}</div>`
+    : site === "hut" ? `<button data-act="hut">Build balloon hut: ${money(HUT.cost)}, ${HUT.days} days</button><div class="note">a balloon every morning, for a sharper wind forecast</div>` : "";
 
   const standUp = state.building.find((b) => b.what === "stand"), testing = state.unknowns.some((k) => k.state === "testing");
   el("stand").innerHTML = state.space !== 1 || quiet ? ""
@@ -1271,7 +1314,15 @@ document.addEventListener("pointerdown", (e) => {
     const aj = aimJob();
     if (flights.length) { for (const f of flights) f.fast = true; record("hurry"); }
     else if (aj && Math.hypot(e.clientX - sx(PAD.x), e.clientY - sy(PAD.y)) < AIM_R + 14) { aiming = aj; setAim(e); }
-    else if (ask === null) { selected = null; pick = null; dirty = true; }
+    else {
+      // The plots on the base: the dish, the balloon hut and the boat.
+      const spots: [string, number, number][] = [["dish", sx(DISH_AT.x), sy(DISH_AT.y) - 8], ["hut", sx(HUT_AT.x), sy(HUT_AT.y) - 4], ["boat", sx(JETTY.x) + 20, sy(JETTY.y) + 6]];
+      const hit = spots.find(([, x, y]) => Math.hypot(e.clientX - x, e.clientY - y) < 24);
+      site = hit && site !== hit[0] ? hit[0] : null;
+      if (hit) record("site", { site: hit[0] });
+      if (ask === null && !hit) { selected = null; pick = null; }
+      dirty = true;
+    }
     return;
   }
   const act = t.dataset.act!, v = Number(t.dataset.v);
@@ -1286,6 +1337,15 @@ document.addEventListener("pointerdown", (e) => {
   const nextDish = DISHES[state.dish + 1];
   if (act === "dish" && nextDish && state.money >= nextDish.cost && !state.building.some((b) => b.what === "dish")) {
     state.money -= nextDish.cost; state.building.push({ what: "dish", day: today() + nextDish.days });
+  }
+  if (act === "hut" && !state.hut && state.money >= HUT.cost && !state.building.some((b) => b.what === "hut")) {
+    state.money -= HUT.cost; state.building.push({ what: "hut", day: today() + HUT.days });
+  }
+  const reg = state.regulars[v];
+  if (act === "crew" && reg) {
+    reg.crew = !reg.crew;
+    for (const j of state.jobs) if (j.routine && j.who === reg.who && j.status === "planned" && (j.byCrew || reg.crew) && ask !== j.id) { j.status = "open"; j.day = null; j.byCrew = false; }
+    if (reg.crew) { crewPlan(today()); if (state.jobs.some((j) => j.id === selected && j.who === reg.who)) { selected = null; pick = null; } }
   }
   if (act === "boat" && !state.boat && state.money >= BOAT_COST && !state.building.some((b) => b.what === "boat")) {
     state.money -= BOAT_COST; state.building.push({ what: "boat", day: today() + BOAT_DAYS });
@@ -1303,12 +1363,12 @@ document.addEventListener("pointerdown", (e) => {
   if (act === "accept" && offered) {
     if (offered.kind === "contract") {
       const every = offered.every ?? 7;
-      state.regulars.push({ who: offered.who, what: offered.what, H: offered.H, heavy: offered.heavy, needs: offered.needs, pay: offered.pay, every, next: today() + every, misses: 0 });
+      state.regulars.push({ who: offered.who, what: offered.what, H: offered.H, heavy: offered.heavy, needs: offered.needs, pay: offered.pay, every, next: today() + every, misses: 0, good: 0, crew: false });
       state.jobs = state.jobs.filter((j) => j !== offered);
       const first: Job = { ...offered, id: state.nextId++, kind: "flight", routine: true, status: "open", due: today() + Math.min(6, every - 1) };
       first.motor = cheapest(first);
       state.jobs.push(first);
-      if (!state.crewFlies) selected = first.id;
+      selected = first.id;
     } else if (offered.kind === "prize") {
       state.space = 1;
       state.unknowns = UNKNOWNS.map((t) => ({ key: t.key, flaw: Math.random() < t.odds, state: "untested" as const, day: 0 }));
@@ -1325,7 +1385,7 @@ document.addEventListener("pointerdown", (e) => {
   if (act === "plan" && sel && ask === null && pick !== null) {
     const v = pick;
     pick = null;
-    sel.day = v; sel.status = "planned"; sel.blocked = undefined; sel.news = undefined; sel.later = false;
+    sel.day = v; sel.status = "planned"; sel.blocked = undefined; sel.news = undefined; sel.later = false; sel.byCrew = false;
     record("plan", { job: sel.id, day: v, motor: MOTORS[sel.motor].name, lead: v - today(), sea: r1(outlook(sel, sel.motor, v).sea) });
     selected = null; hoverDay = null;
   }
@@ -1338,6 +1398,7 @@ document.addEventListener("pointerdown", (e) => {
 });
 // Leaning the launcher: drag the knob at the pad.
 let aiming: Job | null = null;
+let site: string | null = null; // the plot whose card is open
 function aimJob() {
   return state.jobs.find((j) => j.id === (ask ?? selected) && (j.status === "open" || j.status === "planned")) ?? null;
 }
