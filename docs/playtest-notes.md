@@ -949,3 +949,24 @@ locked parts.
   most are on a budget. Ultimately, different people want to get from A to B for different
   purposes, with different needs along different axes, but most importantly, they want to
   stay alive and well throughout the trip. Does this produce interesting choices to a player?"
+- On "one ship suits everyone": it depends on the problem the player is asked to solve.
+  Whenever it becomes a risk, ask: "imagine I'm one of these potential passengers. What would
+  make me dissatisfied with this ship?"
+- On people turning out to be freight: "that is a worry". The idea is "people are not
+  expendable, unlike freight", but "that distinction needs to be felt somewhere".
+- On taking every traveler: ask "as a potential passenger in this universe, what would I not
+  be able to do under the player's current system? Be open to being unreasonable, e.g. 'I want
+  to be at Shackleton base tomorrow.'"
+- Scope for a start: Earth and Moon, with various moonside destinations, lunar orbit trips,
+  Earth orbital stations, "perhaps even Earth-to-Earth". Doubts people would service
+  satellites through the network; they would go up in their own specialized ship.
+- The lead's "yes": "you keep finding reasons to rerun the game / keep playing to try out
+  different ways to organize your network to see how they would work out through the stats
+  about your operation (travelers transported, souls lost, etc.), and in the process learn
+  more about / get a better mental model of the game's world, and thus real world physics and
+  engineering constraints."
+- Travel time: within Earth and Moon it is fine (days). Wants near-future engine technology,
+  and eventually maybe efficient constant-acceleration, minimal-time trips.
+- "In my brain there is a lot of fighting between 'what is a small prototype that answers the
+  question' and 'the reason this prototype didn't work out is because we haven't added enough
+  depth / mechanics'."
