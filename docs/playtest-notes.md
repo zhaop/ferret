@@ -913,3 +913,22 @@ locked parts.
   systems interlock so much that working out how to scale and balance each is the whole game.
   Internal needs come from that: "a thing duplicated a few times works, but as it continues
   scaling, other needs are generated."
+- Factorio's world does push back: "have you met the biters and their cousins??"
+- The unit that gets copied: "I really don't know", and suspects it is downstream of designing
+  the external and internal needs the player is trying to fulfill.
+- Not sure "scaling creates a new need" is the main point of the loop pictured. Scaling is one
+  way to get qualitatively different needs, not the only one, and there are many kinds of
+  scaling. KSP's is mass to orbit and delta-v: you cannot just add boosters or make the tank
+  bigger, and the rocket equation forces staging, refueling, off-world propellant. The breadth
+  of the world generates needs too: Simutrans has many goods, passengers, mail; speed bonuses
+  can justify a whole new express line; and lines spread across limited land run into each
+  other, which needs separation and traffic management, then tunnels and bridges. "It doesn't
+  have to be that every single thing you make a first time needs to horizontally scale into
+  many many things"; the world also has breadth, with other needs that need satisfying.
+- On the imaging game being "solved": maybe it lacked breadth more than scale. Any game runs
+  out of scale eventually (KSP: every body explored; Factorio: a tileable megabase). The
+  imaging game had some of both (limited revisits, more satellites, stations limited, more
+  stations; cameras and radars with different physics sharing stations), and it may just be
+  that the point where we stopped happened to feel solved. "Anyway, I'm just theorycrafting."
+- Suggested thinking about Tynan Sylvester's game design book and Jesse Schell's book of
+  lenses.
