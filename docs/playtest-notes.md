@@ -871,3 +871,9 @@ locked parts.
   really a reason to order more than needed", only to not have fewer than needed. Much of it
   felt like "fake choices", or overly simple ones, "where I just needed to click at the right
   time (and it's obvious when that is)".
+- Asked what they are forgetting now that felt important enough to steer toward the coast and
+  small rockets and spend a whole set of iterations there.
+- On the process: "it's really hard for me to articulate what I'm looking for, and the things
+  I propose or say tend to include a mix of things I really care about and things I care less
+  about." So the work is "taking a lot of shots at the problem", and the lead's reactions to
+  those are what point toward where they really want to go.
