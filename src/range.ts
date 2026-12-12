@@ -8,7 +8,8 @@ import "./range.css";
 // A rocket is bought whole, in a size. It comes back if it is fetched, and each flight burns
 // a load of fuel. "cost" is the fuel for one flight, "price" a new rocket of that size.
 type Motor = { name: string; cost: number; reach: number; price: number; days: number; tall: number;
-  burn: number; rail: number; tilt: number; hold: number; max: number; burn2?: number; gap?: number };
+  burn: number; rail: number; tilt: number; hold: number; max: number; burn2?: number; gap?: number;
+  acc?: number; up2?: number; burn3?: number; acc3?: number; follow?: boolean };
 // "reach" is the height in still air. "burn" is seconds of thrust, "rail" the metres of launcher,
 // "tilt" the lean it is given unless the player aims it, "max" the most it can lean, and "hold"
 // how firmly it keeps its heading instead of turning into the wind.
@@ -19,7 +20,13 @@ const MOTORS: Motor[] = [
   { name: "extra large", cost: 320, reach: 13.5, price: 500, days: 4, tall: 23, burn: 4.5, rail: 6, tilt: 0, hold: 0, max: 20 },
   { name: "booster", cost: 600, reach: 32, price: 500, days: 5, tall: 28, burn: 9, rail: 12, tilt: 8, hold: 0.85, max: 16 },
   { name: "two-stage", cost: 900, reach: 112, price: 1400, days: 8, tall: 34, burn: 9, rail: 12, tilt: 1.5, hold: 0.95, max: 4, burn2: 14, gap: 3 },
+  // Three stages. It holds its lean for the first 5 km, then thrusts the way it is moving, and
+  // the third stage lights at the highest point. Its thrust is given, not fitted to a height.
+  { name: "three-stage", cost: 2000, reach: 0, price: 6000, days: 10, tall: 42, burn: 110, rail: 5000, tilt: 4, hold: 0, max: 30,
+    burn2: 130, gap: 0, acc: 22, up2: 32 / 22, burn3: 135, acc3: 30, follow: true },
 ];
+const ORB = 6;
+const ORBIT_PRIZE = 60000;
 const TWO = 5; // a booster with a second rocket on top, which nobody here has flown
 const SPACE = 100; // km, the line where space starts
 const PRIZE = 12000;
@@ -107,6 +114,8 @@ type Job = {
   paid: boolean; // already paid for a record that came down by radio
   aim?: Aim; // how the launcher is leaned, if the player has set it
   byCrew?: boolean; // the crew chose this day and lean
+  orbitJob?: boolean; // the prize for the first thing that stays up
+  far?: number; // km away it came down, when that is beyond the range's own waters
 };
 type Trip = { id: number; t0: number; dur: number };
 type Regular = { who: string; what: string; H: number; heavy: boolean; needs: "back" | "data"; pay: number; every: number; next: number; misses: number; good: number; crew: boolean };
@@ -124,6 +133,7 @@ type State = {
   building: { what: "dish" | "boat" | "stand" | "hut"; day: number }[];
   hut: boolean; // balloons go up each morning, and the forecast is sharper for it
   space: number; // 0 before the prize is taken on, 1 while working toward it, 2 once won
+  orbit: number; // the same for the prize for staying up
   stand: boolean;
   unknowns: { key: string; flaw: boolean; state: "untested" | "testing" | "fixing" | "proven"; day: number }[];
   result: string | null; // a test result waiting to be read
@@ -131,13 +141,13 @@ type State = {
 function fresh(): State {
   return {
     seed: Math.floor(Math.random() * 1000), t: 0.05, money: 2400, rep: 1, jobs: [], nextId: 1, nextOffer: 0,
-    fleet: [1, 1, 1, 0, 0, 0], away: [0, 0, 0, 0, 0, 0], orders: [], done: 0, lost: 0, regulars: [], contractAsked: false, teased: false,
+    fleet: [1, 1, 1, 0, 0, 0, 0], away: [0, 0, 0, 0, 0, 0, 0], orders: [], done: 0, lost: 0, regulars: [], contractAsked: false, teased: false,
     morning: -1, lastDay: -1, speed: 1, over: false, truck: null,
     high: false, dish: 0, boat: false, boatOut: null, building: [], hut: false,
-    space: 0, stand: false, unknowns: [], result: null,
+    space: 0, orbit: 0, stand: false, unknowns: [], result: null,
   };
 }
-const SAVE = "range-save-7";
+const SAVE = "range-save-8";
 let state: State = fresh();
 if (!new URLSearchParams(location.search).has("new")) {
   try {
@@ -211,65 +221,97 @@ const dayName = (d: number) => WEEKDAYS[((d % 7) + 7) % 7];
 // moves through, gravity, and then a parachute that the wind carries. A light rocket turns its
 // nose into the wind as it leaves the launcher, so it climbs upwind and drifts back down.
 type Aim = { x: number; y: number }; // degrees the launcher leans toward the east and the south
-type Pt = { x: number; y: number; h: number; r: boolean; c: boolean }; // r: the dish hears it, c: under the parachute
+type Pt = { x: number; y: number; h: number; r: boolean; c: boolean; d: number; z: number }; // r: the dish hears it, c: under the parachute, d and z: km east of the pad and above its level, in a straight line
 type Sim = {
   m: number; acc: number; wind: Wind; fail?: string;
   dx: number; dy: number; dz: number; // the way the launcher points
   px: number; py: number; pz: number; vx: number; vy: number; vz: number; // metres from the pad, m/s
   t: number; phase: "rail" | "fly" | "debris" | "chute" | "down"; burning: boolean; near: boolean;
   apogee: number; heard: number; tUp: number; sG: number; sJ: number; trail: Pt[]; last: number;
+  t3: number; // when the third stage lit, or -1
+  checked: boolean; orbit: boolean; peri: number; apo: number; sweep: number; // how far round the Earth it has gone, once it is staying up
 };
 const G0 = 9.81, DRAG = 0.00018, CHUTE = 10, STREAMER = 35, MAIN = 5; // the main parachute opens at 5 km
 const stillAir = (m: number, heavy: boolean) => MOTORS[m].reach * (heavy ? 0.88 : 1);
-const at = (s: Sim) => ({ x: PAD.x + s.px / 1000, y: PAD.y + s.py / 1000, h: Math.max(0, s.pz / 1000) });
+const RE = 6371000, MU = G0 * RE * RE; // the Earth: its radius, and how hard it pulls
+// Where it is over the ground, measured along the curve of the Earth, and how high.
+const at = (s: Sim) => {
+  const cz = s.pz + RE, r = Math.hypot(s.px, s.py, cz);
+  return { x: PAD.x + (RE * Math.atan2(s.px, cz)) / 1000, y: PAD.y + (RE * Math.atan2(s.py, cz)) / 1000, h: Math.max(0, (r - RE) / 1000) };
+};
+const heightOf = (s: Sim) => (Math.hypot(s.px, s.py, s.pz + RE) - RE) / 1000;
 function newSim(m: number, acc: number, aim: Aim, wind: Wind, fail?: string): Sim {
   const deg = Math.hypot(aim.x, aim.y), th = (deg * Math.PI) / 180, n = deg || 1;
   return { m, acc, wind, fail, dx: (Math.sin(th) * aim.x) / n, dy: (Math.sin(th) * aim.y) / n, dz: Math.cos(th),
     px: 0, py: 0, pz: 0, vx: 0, vy: 0, vz: 0, t: 0, phase: "rail", burning: true, near: false,
-    apogee: 0, heard: 0, tUp: 0, sG: 0, sJ: 0, trail: [], last: -9 };
+    apogee: 0, heard: 0, tUp: 0, sG: 0, sJ: 0, trail: [], last: -9,
+    t3: -1, checked: false, orbit: false, peri: 0, apo: 0, sweep: 0 };
 }
 function step(s: Sim, dt: number) {
-  const M = MOTORS[s.m], hk = s.pz / 1000, w = windAt(s.wind, hk), rho = Math.exp(-hk / 7.5);
-  const rx = s.vx - w.u, ry = s.vy - w.v;
-  let rz = s.vz, rs = Math.hypot(rx, ry, rz) || 1e-6;
+  const M = MOTORS[s.m];
+  const cz = s.pz + RE, r = Math.hypot(s.px, s.py, cz), ux = s.px / r, uy = s.py / r, uz = cz / r; // which way is up, here
+  const hk = (r - RE) / 1000, g = MU / (r * r), rho = Math.exp(-hk / 7.5);
+  const w = Math.hypot(s.px, s.py) > 150000 ? { u: 0, v: 0 } : windAt(s.wind, hk); // the day's wind is the range's own
+  const climb = s.vx * ux + s.vy * uy + s.vz * uz;
   if (s.phase === "chute") {
-    s.vz -= G0 * dt; rz = s.vz; rs = Math.hypot(rx, ry, rz);
+    s.vx -= g * ux * dt; s.vy -= g * uy * dt; s.vz -= g * uz * dt;
+    const rx = s.vx - w.u, ry = s.vy - w.v, rz = s.vz, rs = Math.hypot(rx, ry, rz);
     const v0 = hk > MAIN ? STREAMER : CHUTE, f = 1 / (1 + ((G0 * rho) / (v0 * v0)) * rs * dt);
     s.vx = w.u + rx * f; s.vy = w.v + ry * f; s.vz = rz * f;
     s.sG += low(hk) * dt; s.sJ += jet(hk) * dt;
   } else {
+    const rx = s.vx - w.u, ry = s.vy - w.v, rz = s.vz, rs = Math.hypot(rx, ry, rz) || 1e-6;
     const t2 = M.burn + (M.gap ?? 0);
     const second = !!M.burn2 && !s.fail && s.t >= t2 && s.t < t2 + M.burn2;
+    if (M.burn3 && s.t3 < 0 && s.t >= t2 + M.burn2! && climb < 0) s.t3 = s.t; // the third stage lights at the highest point
+    const third = !!M.burn3 && s.t3 >= 0 && s.t < s.t3 + M.burn3;
     if (s.fail === "joint" && s.phase === "fly" && s.t >= 6) s.phase = "debris";
-    s.burning = s.phase !== "debris" && (s.t < M.burn || second);
-    const a = s.burning ? s.acc * (second ? 1.6 : 1) : 0;
+    s.burning = s.phase !== "debris" && (s.t < M.burn || second || third);
+    const a = !s.burning ? 0 : third ? M.acc3! : s.acc * (second ? M.up2 ?? 1.6 : 1);
     if (s.phase === "rail") {
-      const g = a - G0 * s.dz;
-      s.vx += s.dx * g * dt; s.vy += s.dy * g * dt; s.vz += s.dz * g * dt;
+      const push = a - g * s.dz;
+      s.vx += s.dx * push * dt; s.vy += s.dy * push * dt; s.vz += s.dz * push * dt;
       if (Math.hypot(s.px, s.py, s.pz) > M.rail) s.phase = "fly";
     } else {
-      const k = DRAG * rho * rs * (s.phase === "debris" ? 4 : 1), hold = M.hold;
-      const tx = (rx / rs) * (1 - hold) + s.dx * hold, ty = (ry / rs) * (1 - hold) + s.dy * hold, tz = (rz / rs) * (1 - hold) + s.dz * hold;
+      const k = DRAG * rho * rs * (s.phase === "debris" ? 4 : 1), hold = M.hold, sp = Math.hypot(s.vx, s.vy, s.vz) || 1e-6;
+      // A small rocket points into the air it meets. A guided one points the way it is going.
+      const ax = M.follow ? s.vx / sp : rx / rs, ay = M.follow ? s.vy / sp : ry / rs, az = M.follow ? s.vz / sp : rz / rs;
+      const tx = ax * (1 - hold) + s.dx * hold, ty = ay * (1 - hold) + s.dy * hold, tz = az * (1 - hold) + s.dz * hold;
       const tn = Math.hypot(tx, ty, tz) || 1;
-      s.vx += ((a * tx) / tn - k * rx) * dt; s.vy += ((a * ty) / tn - k * ry) * dt; s.vz += ((a * tz) / tn - k * rz - G0) * dt;
-      if (s.phase === "fly" && !s.burning && s.vz < 0) { s.phase = "chute"; s.tUp = s.t; s.last = -9; }
+      s.vx += ((a * tx) / tn - k * rx - g * ux) * dt; s.vy += ((a * ty) / tn - k * ry - g * uy) * dt; s.vz += ((a * tz) / tn - k * rz - g * uz) * dt;
+      if (M.burn3 && s.t3 >= 0 && !third && !s.checked) {
+        // All three stages are spent. Whether it stays up depends on the lowest point of the path it is now on.
+        s.checked = true;
+        const v2 = s.vx * s.vx + s.vy * s.vy + s.vz * s.vz, e = v2 / 2 - MU / r;
+        const hx = s.py * s.vz - cz * s.vy, hy = cz * s.vx - s.px * s.vz, hz = s.px * s.vy - s.py * s.vx, h2 = hx * hx + hy * hy + hz * hz;
+        const sma = -MU / (2 * e), ecc = Math.sqrt(Math.max(0, 1 + (2 * e * h2) / (MU * MU)));
+        s.peri = e >= 0 ? 1e6 : (sma * (1 - ecc) - RE) / 1000; s.apo = e >= 0 ? 1e6 : (sma * (1 + ecc) - RE) / 1000;
+        s.orbit = s.peri > SPACE;
+      }
+      if (s.phase === "fly" && !s.burning && climb < 0 && !s.orbit && !(M.burn3 && s.t3 < 0)) { s.phase = "chute"; s.tUp = s.t; s.last = -9; }
     }
   }
+  if (s.orbit) s.sweep += (Math.hypot(s.vx, s.vy, s.vz) / r) * dt;
   s.px += s.vx * dt; s.py += s.vy * dt; s.pz += s.vz * dt; s.t += dt;
   const p = at(s);
   s.apogee = Math.max(s.apogee, p.h);
   s.near = state.dish > 0 && Math.hypot(p.x - DISH_AT.x, p.y - DISH_AT.y, p.h) <= DISHES[state.dish].range;
   if (s.near) s.heard = Math.max(s.heard, p.h);
-  if (s.pz <= 0 && s.t > 1) { s.phase = "down"; s.last = -9; }
-  if (s.t - s.last >= (s.phase === "chute" ? 6 : 0.5)) { s.last = s.t; s.trail.push({ ...p, r: s.near, c: s.phase === "chute" }); }
+  if (Math.hypot(s.px, s.py, s.pz + RE) <= RE && s.t > 1) { s.phase = "down"; s.last = -9; }
+  const gap = s.phase === "chute" ? (p.h > 100 ? 30 : 6) : s.burning || p.h < 80 ? 0.5 : 15;
+  if (s.t - s.last >= gap) { s.last = s.t; s.trail.push({ ...p, r: s.near, c: s.phase === "chute", d: s.px / 1000, z: s.pz / 1000 }); }
 }
-const stepSize = (s: Sim) => (s.phase === "chute" ? 0.25 : 0.05);
-function fly(s: Sim) { while (s.phase !== "down" && s.t < 9000) step(s, stepSize(s)); return s; }
+function stepSize(s: Sim) {
+  const h = heightOf(s);
+  return s.phase === "chute" ? (h > 100 ? 2 : 0.25) : s.burning || h < 80 ? 0.05 : 1;
+}
+const done = (s: Sim) => s.phase === "down" || (s.orbit && s.sweep >= 6.283); // landed, or once round the Earth
+function fly(s: Sim) { while (!done(s) && s.t < 60000) step(s, stepSize(s)); return s; }
 // The thrust that carries each size to its height in still air, found once by trying.
 const accs = new Map<string, number>();
 function accel(m: number, heavy: boolean) {
   const key = `${m}${heavy}`;
-  let v = accs.get(key);
+  let v = MOTORS[m].acc ?? accs.get(key);
   if (v === undefined) {
     let lo = 5, hi = 500;
     for (let i = 0; i < 36; i++) {
@@ -295,17 +337,19 @@ function look(job: Job, m: number, day: number, aim: Aim) {
   const f = forecast(day, today()), high = isHigh(m);
   const s = fly(newSim(m, accel(m, job.heavy), aim, f)), end = at(s);
   const h = s.apogee, cx = end.x, cy = end.y;
+  const range = Math.hypot(cx - PAD.x, cy - PAD.y), far = range > 60 || s.orbit; // beyond the range's own waters
   const r = (s.sG * (GUST + DRIFT_PER_DAY * f.lead) + s.sJ * (JGUST + JDRIFT * f.lead)) / 1000;
   let n = 0, sea = 0, hills = 0;
   const dots: { x: number; y: number; g: Ground }[] = [];
-  for (let i = -6; i <= 6; i++) for (let j = -6; j <= 6; j++) {
+  if (!far) for (let i = -6; i <= 6; i++) for (let j = -6; j <= 6; j++) {
     if (i * i + j * j > 36) continue;
     const x = cx + (i / 6) * r, y = cy + (j / 6) * r, g = ground(x, y);
     n++; if (g === "sea") sea++; if (g === "hills") hills++;
     dots.push({ x, y, g });
   }
-  return { h, cx, cy, r, sea: sea / n, hills: hills / n, land: 1 - sea / n, dots, wind: f, high, calm: speedOf(f) < CALM,
-    heard: Math.min(h, s.heard), trail: s.trail, up: s.tUp, total: s.t };
+  if (far) { n = 1; sea = s.orbit ? 0 : 1; }
+  return { h, cx, cy, r, sea: sea / n, hills: hills / n, land: far ? 0 : 1 - sea / n, dots, wind: f, high, calm: speedOf(f) < CALM && !far,
+    heard: Math.min(h, s.heard), trail: s.trail, up: s.tUp, total: s.t, far, range, orbit: s.orbit, peri: s.peri, apo: s.apo };
 }
 // The lean the crew would give the launcher: the one that keeps it off the sea and the hills.
 function crewAim(job: Job, m: number, day: number) {
@@ -318,7 +362,7 @@ function crewAim(job: Job, m: number, day: number) {
   return best;
 }
 const isHigh = (m: number) => m >= BOOSTER; // aimed out over the sea
-const shown = (i: number) => i < BOOSTER || (i === BOOSTER ? state.high : state.space > 0);
+const shown = (i: number) => i < BOOSTER || (i === BOOSTER ? state.high : i === TWO ? state.space > 0 : state.orbit > 0);
 const onOrder = (size: number) => state.orders.filter((o) => o.size === size);
 const owned = (size: number) => state.fleet[size] + state.away[size] + onOrder(size).length;
 // A rocket is tied up on the day it flies and the day after, while it is fetched. One that is
@@ -378,14 +422,33 @@ function begin(job: Job, manual: boolean) {
   const gr = GUST * Math.sqrt(Math.random()), ga = Math.random() * 6.283, jr = JGUST * Math.sqrt(Math.random()), ja = Math.random() * 6.283;
   const wind = { u: w.u + gr * Math.cos(ga), v: w.v + gr * Math.sin(ga), ju: w.ju + jr * Math.cos(ja), jv: w.jv + jr * Math.sin(ja) };
   const sim = newSim(job.motor, accel(job.motor, job.heavy) * (0.992 + 0.016 * Math.random()), aimOf(job), wind, job.fail);
-  const f: Flight = { job, sim, manual, up: pred.up / (manual ? 3.5 : 2.5), down: (pred.total - pred.up) / (manual ? 4.5 : 3), rate: pred.up / (manual ? 3.5 : 2.5), fast: false, top: pred.h, pred };
+  const M = MOTORS[job.motor], climb = M.follow ? M.burn + M.burn2! : pred.up; // a long flight is shown at the pace of its burn, then of its coast
+  const up = climb / (M.follow ? 6 : manual ? 3.5 : 2.5), down = (pred.total - climb) / (M.follow ? 9 : manual ? 4.5 : 3);
+  const f: Flight = { job, sim, manual, up, down, rate: up, fast: false, top: pred.h, pred };
   flights.push(f);
   return f;
+}
+// It has gone once round the Earth and is still up.
+function inOrbit(f: Flight) {
+  const job = f.job, s = f.sim;
+  state.away[job.motor]--;
+  record("orbit", { job: job.id, peri: Math.round(s.peri), apo: Math.round(s.apo), aim: aimOf(job) });
+  if (job.orbitJob) {
+    state.money += job.pay; state.orbit = 2; state.done++;
+    state.result = `Orbit. It went round the Earth and is still up, between ${Math.round(s.peri)} and ${Math.round(s.apo).toLocaleString("en-US")} km. Prize won: ${money(job.pay)}. This is the end of the prototype so far.`;
+    drop(job, 2);
+  } else {
+    say(`${job.who}: the rocket is in orbit. Nothing came back.`);
+    drop(job, -1);
+  }
+  dirty = true;
 }
 function touchdown(f: Flight) {
   const s = f.sim, p = at(s), job = f.job;
   job.apogee = s.apogee; job.land = { x: p.x, y: p.y }; job.heard = Math.min(s.apogee, s.heard);
-  job.sea = ground(p.x, p.y) === "sea";
+  const far = Math.hypot(p.x - PAD.x, p.y - PAD.y) > 60;
+  job.sea = far || ground(p.x, p.y) === "sea";
+  if (far) job.far = Math.round(Math.hypot(p.x - PAD.x, p.y - PAD.y));
   record("landing", { job: job.id, apogee: r1(job.apogee), expected: r1(f.pred.h), land: [r1(p.x), r1(p.y)], off: r1(Math.hypot(p.x - f.pred.cx, p.y - f.pred.cy)), sea: job.sea, heard: r1(job.heard), fail: job.fail });
   landed(job);
 }
@@ -401,15 +464,16 @@ function prizeLanded(job: Job) {
     landed(rocket);
   }
   record("attempt", { fail: job.fail, apogee: r1(job.apogee), heard: r1(job.heard), unknowns: state.unknowns.map((k) => k.state) });
-  if (job.heard >= SPACE) {
+  if (!job.orbitJob && job.heard >= SPACE) {
     state.money += job.pay; state.space = 2; state.done++;
     floaters.push({ x: DISH_AT.x, y: DISH_AT.y, text: `+$${job.pay}`, color: "#1c6b2c", age: 0 });
-    state.result = `Space! Tracked to ${job.heard.toFixed(0)} km. Prize won: ${money(PRIZE)}. This is the end of the prototype so far.`;
+    state.result = `Space! Tracked to ${job.heard.toFixed(0)} km. Prize won: ${money(PRIZE)}.`;
     drop(job, 2);
   } else {
     const t = UNKNOWNS.find((x) => x.key === job.fail);
     job.status = "open"; job.day = null; selected = job.id;
-    job.blocked = t ? `Failed at ${job.apogee.toFixed(0)} km: ${t.failed}. Fix: ${money(FIX.cost)}, ready ${dayName(today() + FIX.days)}.`
+    job.blocked = job.orbitJob ? `It came down ${(job.far ?? 0).toLocaleString("en-US")} km away, after reaching ${Math.round(job.apogee).toLocaleString("en-US")} km.`
+      : t ? `Failed at ${job.apogee.toFixed(0)} km: ${t.failed}. Fix: ${money(FIX.cost)}, ready ${dayName(today() + FIX.days)}.`
       : job.apogee < SPACE ? `Reached ${job.apogee.toFixed(0)} km. Not high enough.`
       : `Reached ${job.apogee.toFixed(0)} km, but the dish lost it at ${job.heard.toFixed(0)} km. No data, no prize.`;
   }
@@ -423,7 +487,7 @@ function landed(job: Job) {
     job.paid = true;
     settle(job, share, false, share === 1 ? "" : `${job.who}: data only up to ${job.heard.toFixed(0)} of ${job.H} km. Partial pay.`);
   }
-  if (job.sea && state.boat && speedOf(windOn(today())) < CALM) {
+  if (job.sea && !job.far && state.boat && speedOf(windOn(today())) < CALM) {
     job.status = "down";
   } else if (job.sea) {
     state.away[job.motor]--;
@@ -432,7 +496,7 @@ function landed(job: Job) {
       say(job.kind === "spent" ? `Lost at sea: the ${MOTORS[job.motor].name} rocket.` : `${job.who}: data received. The ${MOTORS[job.motor].name} rocket was lost at sea.`);
       drop(job, 0);
     } else {
-      say(`Lost at sea: ${job.who}'s instrument and the ${MOTORS[job.motor].name} rocket.${state.boat ? " Too rough for the boat." : ""}`);
+      say(`Lost at sea: ${job.who}'s instrument and the ${MOTORS[job.motor].name} rocket.${state.boat && !job.far ? " Too rough for the boat." : ""}`);
       drop(job, -1);
       state.lost++;
       if (job.routine) missed(job);
@@ -505,6 +569,8 @@ function offer() {
     const c = pool[Math.floor(Math.random() * pool.length)] ?? CUSTOMERS[0];
     const H = c.lo + Math.floor(Math.random() * 3), every = [7, 10, 14][Math.floor(Math.random() * 3)];
     job = { ...base, kind: "contract", who: c.who, what: c.what, every, H, heavy: c.heavy, pay: Math.round((120 + 45 * H + (c.heavy ? 50 : 0)) / 5) * 5, due: d + every - 1, needs: c.needs };
+  } else if (state.space === 2 && state.orbit === 0) {
+    job = { ...base, kind: "prize", orbitJob: true, who: "Calder Ventures", what: "a prize for the first thing put in orbit", needs: "data", H: SPACE, heavy: false, pay: ORBIT_PRIZE, due: 99999 };
   } else if (state.high && state.dish > 0 && state.done >= 6 && state.space === 0) {
     job = { ...base, kind: "prize", who: "Calder Ventures", what: "a prize for the first record from space", needs: "data", H: SPACE, heavy: false, pay: PRIZE, due: 99999 };
   } else if (state.done >= 5 && (!state.high || Math.random() < 0.4)) {
@@ -679,11 +745,12 @@ function tick(dt: number) {
   for (const f of [...flights]) {
     const s = f.sim;
     // The long fall is shown faster than the short climb. The change is eased in, so it does not look like a kick.
-    const want = s.phase === "chute" || s.phase === "debris" ? f.down : f.up;
+    const M = MOTORS[s.m];
+    const want = s.phase === "chute" || s.phase === "debris" || (M.follow && !s.burning && s.t > M.burn) ? f.down : f.up;
     f.rate += (want - f.rate) * Math.min(1, dt * 1.6);
     let left = dt * f.rate * (f.fast ? 8 : 1);
-    while (left > 0 && s.phase !== "down") { const h = Math.min(left, stepSize(s)); step(s, h); left -= h; }
-    if (s.phase === "down") { flights.splice(flights.indexOf(f), 1); touchdown(f); }
+    while (left > 0 && !done(s)) { const h = Math.min(left, stepSize(s)); step(s, h); left -= h; }
+    if (done(s)) { flights.splice(flights.indexOf(f), 1); if (s.phase === "down") touchdown(f); else inOrbit(f); }
   }
   if (waitingOn() !== "") return;
   // Days go by quickly when nothing is out, and slower while there is something to watch.
@@ -851,6 +918,60 @@ function boatIcon(x: number, y: number, loaded: boolean) {
 }
 
 // The flight seen from the south: the land on the left, the sea on the right, and height to scale.
+// A long flight seen from far to the south: the curve of the Earth, and the path over it.
+// The view pulls back as far as the path goes, until the whole Earth is in it.
+function farView(job: Job, o: Outlook, f?: Flight) {
+  const w = 340, x0 = 12, y0 = H - 38 - w, R = RE / 1000;
+  const pts = [...o.trail, ...(f ? f.sim.trail : [])];
+  let lo = -40, hi = 40, bot = -20, top = 60;
+  for (const p of pts) { lo = Math.min(lo, p.d); hi = Math.max(hi, p.d); bot = Math.min(bot, p.z); top = Math.max(top, p.z); }
+  if (hi - lo > 0.9 * R || top - bot > 0.9 * R) { lo = Math.min(lo, -R); hi = Math.max(hi, R); bot = Math.min(bot, -2 * R); top = Math.max(top, 0); } // the whole Earth
+  const pad = 0.12 * Math.max(hi - lo, top - bot);
+  lo -= pad; hi += pad; bot -= pad; top += pad;
+  const sc = Math.min(w / (hi - lo), w / (top - bot));
+  const X = (d: number) => x0 + w / 2 + (d - (lo + hi) / 2) * sc, Y = (z: number) => y0 + w / 2 - (z - (bot + top) / 2) * sc;
+  ctx.save();
+  ctx.beginPath(); ctx.rect(x0, y0, w, w); ctx.clip();
+  ctx.fillStyle = "#0e1a2b"; ctx.fillRect(x0, y0, w, w);
+  // The Earth, the air around it, and the line where space starts.
+  const ex = X(0), ey = Y(-R);
+  ctx.fillStyle = "rgba(120,170,220,0.18)"; ctx.beginPath(); ctx.arc(ex, ey, (R + 60) * sc, 0, 6.283); ctx.fill();
+  ctx.fillStyle = "#2f76a3"; ctx.beginPath(); ctx.arc(ex, ey, R * sc, 0, 6.283); ctx.fill();
+  ctx.strokeStyle = "#8fb56a"; ctx.lineWidth = 3; // the coast the range stands on
+  ctx.beginPath(); ctx.arc(ex, ey, R * sc - 1, -Math.PI / 2 - 0.12, -Math.PI / 2); ctx.stroke();
+  ctx.strokeStyle = "rgba(255,255,255,0.35)"; ctx.lineWidth = 1; ctx.setLineDash([3, 4]);
+  ctx.beginPath(); ctx.arc(ex, ey, (R + SPACE) * sc, 0, 6.283); ctx.stroke(); ctx.setLineDash([]);
+  // Where it is expected to go.
+  ctx.strokeStyle = o.orbit ? "rgba(140,230,150,0.9)" : "rgba(255,255,255,0.75)"; ctx.lineWidth = 1.5; ctx.setLineDash([4, 4]);
+  ctx.beginPath(); ctx.moveTo(X(0), Y(0));
+  for (const p of o.trail) ctx.lineTo(X(p.d), Y(p.z));
+  ctx.stroke(); ctx.setLineDash([]);
+  const last = o.trail[o.trail.length - 1];
+  if (last && !o.orbit) {
+    ctx.strokeStyle = "#fff"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(X(last.d) - 4, Y(last.z) - 4); ctx.lineTo(X(last.d) + 4, Y(last.z) + 4); ctx.moveTo(X(last.d) + 4, Y(last.z) - 4); ctx.lineTo(X(last.d) - 4, Y(last.z) + 4); ctx.stroke();
+  }
+  ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(X(0), Y(0), 3, 0, 6.283); ctx.fill();
+  if (f) {
+    const s = f.sim;
+    ctx.strokeStyle = "#f7a531"; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.moveTo(X(0), Y(0));
+    for (const p of s.trail) ctx.lineTo(X(p.d), Y(p.z));
+    ctx.lineTo(X(s.px / 1000), Y(s.pz / 1000)); ctx.stroke();
+    ctx.save(); ctx.translate(X(s.px / 1000), Y(s.pz / 1000)); ctx.rotate(Math.atan2(s.vx, s.vz));
+    if (s.phase === "chute") { ctx.fillStyle = "#f08a24"; ctx.beginPath(); ctx.arc(0, 0, 4, 0, 6.283); ctx.fill(); } else rocketIcon(0, 7, 15, s.burning);
+    ctx.restore();
+  }
+  ctx.restore();
+  ctx.strokeStyle = "rgba(255,255,255,0.5)"; ctx.lineWidth = 1; ctx.strokeRect(x0 + 0.5, y0 + 0.5, w, w);
+  const km = (n: number) => Math.round(n).toLocaleString("en-US");
+  const white = (text: string, y: number, color = "#fff") => { ctx.font = "600 12px system-ui, sans-serif"; ctx.textAlign = "left"; ctx.fillStyle = color; ctx.fillText(text, x0 + 10, y); };
+  const s = f?.sim;
+  if (s ? s.orbit : o.orbit) white(`Stays up: ${km(s ? s.peri : o.peri)} to ${km(s ? s.apo : o.apo)} km`, y0 + 20, "#9be8a4");
+  else if (s) white(`${km(heightOf(s))} km up, ${km(Math.hypot(s.vx, s.vy, s.vz) / 1000 * 3600)} km/h`, y0 + 20);
+  else { white(`Highest ${km(o.h)} km`, y0 + 20); white(`Comes down ${km(o.range)} km away`, y0 + 38); }
+}
+
 function sideView(job: Job, o: Outlook, f?: Flight) {
   const x0 = 12, w = 252, base = H - 38;
   let y1 = 300;
@@ -953,7 +1074,7 @@ function draw() {
     ctx.strokeStyle = "rgba(40,40,40,0.6)"; ctx.lineWidth = 1.5; ctx.setLineDash([5, 4]);
     ctx.beginPath(); ctx.arc(sx(o.cx), sy(o.cy), o.r * S, 0, 6.283); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(sx(PAD.x), sy(PAD.y));
-    for (const p of o.trail) ctx.lineTo(sx(p.x), sy(p.y));
+    for (const p of o.trail) { if (Math.abs(p.d) > 80) break; ctx.lineTo(sx(p.x), sy(p.y)); } // only as far as the range's own map
     ctx.stroke();
     ctx.setLineDash([]);
     const short = o.h < sel.H, ly = Math.max(175, sy(o.cy) - o.r * S - 5);
@@ -1133,8 +1254,9 @@ function draw() {
   }
   // From the side: the flight being watched, or the one being planned.
   const mf = flights.find((f) => f.manual);
-  if (mf) sideView(mf.job, mf.pred, mf);
-  else if (sel && pred) sideView(sel, pred);
+  const long = (o: Outlook, j: Job) => o.far || !!MOTORS[j.motor].follow;
+  if (mf) (long(mf.pred, mf.job) ? farView : sideView)(mf.job, mf.pred, mf);
+  else if (sel && pred) (long(pred, sel) ? farView : sideView)(sel, pred);
   const sites = el("sites");
   sites.style.left = sx(DISH_AT.x) + "px"; sites.style.top = sy(DISH_AT.y) - 30 + "px";
   const stand = el("stand");
@@ -1171,6 +1293,7 @@ function want(j: Job, d: number) {
   if (j.kind === "spent") return "";
   const left = j.due - d;
   const due = j.kind === "prize" ? "no deadline" : `due ${dayName(j.due)} <span class="${left <= 1 ? "soon" : ""}">(${left <= 0 ? "today" : left === 1 ? "tomorrow" : `${left} days`})</span>`;
+  if (j.orbitJob) return `<div class="want"><b>Orbit</b> <span class="due">no deadline</span> <b class="pay">${money(j.pay)}</b></div>`;
   return `<div class="want"><b>${j.H} km</b>, ${j.needs === "data" ? "data" : "instrument"}${j.heavy ? ", heavy" : ""} <span class="due">${due}</span> <b class="pay">${money(j.pay)}</b></div>`;
 }
 const MOUSE = `<svg width="14" height="20" viewBox="0 0 14 20"><rect x="1" y="1" width="12" height="18" rx="6" fill="#fff" stroke="#fff" stroke-width="1.5"/><path d="M7 1 H6 A5 5 0 0 0 1 7 V8 H7 Z" fill="#f7a531"/><path d="M7 1 V8 M1 8 H13" stroke="#333" stroke-width="1"/></svg>`;
@@ -1214,8 +1337,8 @@ function render() {
       if (!shown(i)) return "";
       const still = stillAir(i, j.heavy), due = onOrder(i)[0];
       const have = state.fleet[i] ? (state.fleet[i] > 1 ? `x${state.fleet[i]}` : "") : state.away[i] ? "away" : due ? `here ${dayName(due.day)}` : null;
-      return `<div data-act="motor" data-v="${i}" class="size${j.motor === i ? " on" : ""}${still < j.H ? " short" : ""}${have === null ? " none" : ""}">
-        <b>${m.name}</b><span class="km">up to ${still.toFixed(1)} km</span><span class="fuel">${money(m.cost)} fuel</span>
+      return `<div data-act="motor" data-v="${i}" class="size${j.motor === i ? " on" : ""}${still < j.H && !m.follow ? " short" : ""}${have === null ? " none" : ""}">
+        <b>${m.name}</b><span class="km">${m.follow ? "to orbit" : `up to ${still.toFixed(1)} km`}</span><span class="fuel">${money(m.cost)} fuel</span>
         <span class="have">${have ?? "not owned"}</span></div>`;
     }).join("")}</div>` : "";
     const news = j.news && j.status === "open" ? `<div class="news">${j.news}</div>` : "";
@@ -1241,15 +1364,16 @@ function render() {
     box.style.left = sx(SHED.x) + "px"; box.style.top = sy(SHED.y) - 30 + "px";
     // What the range lacks for this job, so the player knows before saying yes.
     const lack: string[] = [];
-    if (o.kind === "prize") { lack.push("a two-stage rocket"); if (state.dish < 3) lack.push(`a dish with ${DISHES[3].range} km range`); }
+    if (o.orbitJob) { if (!owned(ORB)) lack.push("a three-stage rocket"); }
+    else if (o.kind === "prize") { lack.push("a two-stage rocket"); if (state.dish < 3) lack.push(`a dish with ${DISHES[3].range} km range`); }
     else if (!MOTORS.some((_, k) => stillAir(k, o.heavy) * 0.95 >= o.H && owned(k) > 0)) lack.push(o.H > 15 ? "a booster rocket" : "a bigger rocket");
     if (o.kind !== "prize" && o.H > 15 && o.needs === "data" && !state.dish) lack.push("a dish to receive the data");
     if (o.H > 15 && o.needs === "back" && !state.boat) lack.push("a boat to recover it from the sea");
     const left = o.due - d;
     const rows = `<dl class="spec">
-      <dt>Height</dt><dd>${o.H} km${o.heavy ? ", heavy load" : ""}</dd>
+      ${o.orbitJob ? `<dt>Goal</dt><dd>once round the Earth, never below ${SPACE} km</dd>` : `<dt>Height</dt><dd>${o.H} km${o.heavy ? ", heavy load" : ""}</dd>
       <dt>Deliver</dt><dd>${o.kind === "prize" ? "tracking data from your own dish" : o.needs === "data" ? "the data" : "the instrument, recovered"}</dd>
-      <dt>Due</dt><dd>${o.kind === "prize" ? "no deadline" : o.kind === "contract" ? (o.every === 7 ? "every week" : `every ${o.every} days`) : `${dayName(o.due)} (${left} days)`}</dd>
+      `}<dt>Due</dt><dd>${o.kind === "prize" ? "no deadline" : o.kind === "contract" ? (o.every === 7 ? "every week" : `every ${o.every} days`) : `${dayName(o.due)} (${left} days)`}</dd>
       <dt>${o.kind === "prize" ? "Prize" : "Pays"}</dt><dd class="pay">${money(o.pay)}${o.kind === "contract" ? " per flight" : ""}</dd></dl>`;
     box.innerHTML = `<div class="card"><div class="who">${o.who}</div><div class="what">${o.what}</div>${rows}
       ${lack.length ? `<div class="need">You still need ${lack.join(" and ")}.</div>` : ""}
@@ -1286,10 +1410,10 @@ function render() {
     const unsure = a.motor === TWO ? state.unknowns.filter((k) => k.state !== "proven") : [];
     const over = out.high && out.land > 0.04; // a big rocket may not come down on land
     const low = out.h < a.H;
-    const stake = over ? "It could come down on land. Lean the launcher toward the sea." : out.sea <= 0.04 || fetch ? "" : `A sea landing loses the ${m.name} rocket (${money(m.price)})${radio ? "" : " and the instrument"}.`;
+    const stake = out.orbit ? "" : out.far ? `It comes down ${Math.round(out.range).toLocaleString("en-US")} km away. The ${m.name} rocket (${money(m.price)}) will not come back.` : over ? "It could come down on land. Lean the launcher toward the sea." : out.sea <= 0.04 || fetch ? "" : `A sea landing loses the ${m.name} rocket (${money(m.price)})${radio ? "" : " and the instrument"}.`;
     el("ask").innerHTML = `<div class="card"><div class="who">Launch today?</div>
       <div class="what">${a.who}, ${a.H} km. Wind ${speedOf(out.wind).toFixed(0)} m/s ${toward(out.wind)}.</div>
-      ${low ? `<div class="need">Expected height ${out.h.toFixed(1)} km.</div>` : ""}
+      ${low && !a.orbitJob ? `<div class="need">Expected height ${out.h.toFixed(1)} km.</div>` : ""}
       ${unsure.length ? `<div class="need">Untested: ${unsure.map((k) => { const t = UNKNOWNS.find((x) => x.key === k.key)!; return `${t.short} (${k.state === "fixing" ? "known fault" : `fails 1 in ${Math.round(1 / t.odds)}`})`; }).join(", ")}.</div>` : ""}
       ${stake ? `<div class="need">${stake}</div>` : ""}
       <div class="row"><button data-act="go" class="go"${over ? " disabled" : ""}>Launch (${money(m.cost)} fuel)</button><button data-act="wait">Wait a day</button></div></div>`;
@@ -1369,6 +1493,8 @@ document.addEventListener("pointerdown", (e) => {
       first.motor = cheapest(first);
       state.jobs.push(first);
       selected = first.id;
+    } else if (offered.orbitJob) {
+      state.orbit = 1; offered.status = "open"; offered.motor = ORB; selected = offered.id;
     } else if (offered.kind === "prize") {
       state.space = 1;
       state.unknowns = UNKNOWNS.map((t) => ({ key: t.key, flaw: Math.random() < t.odds, state: "untested" as const, day: 0 }));
@@ -1427,7 +1553,7 @@ addEventListener("keydown", (e) => {
 
 // ---------- Go ----------
 // A flight that was in the air when the page closed has come down by now.
-for (const j of [...state.jobs]) if (j.status === "flying") { const f = begin(j, false); flights.pop(); fly(f.sim); touchdown(f); }
+for (const j of [...state.jobs]) if (j.status === "flying") { const f = begin(j, false); flights.pop(); fly(f.sim); if (f.sim.phase === "down") touchdown(f); else inOrbit(f); }
 resize();
 let last = performance.now();
 function frame(now: number) {
@@ -1442,4 +1568,4 @@ function frame(now: number) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-(window as unknown as { rangeDebug: () => object }).rangeDebug = () => ({ state, crew, balloon: () => balloon, flights, ask, selected, sx, sy, outlook, windOn, crewAim, MOTORS, PAD });
+(window as unknown as { rangeDebug: () => object }).rangeDebug = () => ({ state, newSim, fly, at, crew, balloon: () => balloon, flights, ask, selected, sx, sy, outlook, windOn, crewAim, MOTORS, PAD });
