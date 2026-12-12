@@ -938,3 +938,14 @@ locked parts.
   and will be really fun in the way I'm looking for?" Hard because a fun loop has many
   elements that are tricky to discover or describe, and the vision and what the lead is
   looking for have been hard to verbalize "except as reactions to things or playtests".
+- On how precise a prototype's question must be: offered an imaging version only as an
+  example. The question the lead is personally interested in exploring, in their words:
+  "People want to go to all kinds of space for all kinds of reasons. 'To space', yes, but also
+  'to prospect the lunar south pole', 'to settle in Mariner Valley', 'to work on Ceres', 'on
+  roadtrips around the asteroid belt', 'to see the rings of Saturn', 'to get up close to the
+  heart on Pluto'. Some care how long they spend on the 'road'; others are taking a once in a
+  lifetime trip and don't mind the wait. A few are bringing their lives' possessions to a new
+  home. Some care more about comfort, or an experience befitting the price they are paying;
+  most are on a budget. Ultimately, different people want to get from A to B for different
+  purposes, with different needs along different axes, but most importantly, they want to
+  stay alive and well throughout the trip. Does this produce interesting choices to a player?"
