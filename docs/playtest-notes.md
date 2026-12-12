@@ -885,3 +885,31 @@ locked parts.
   unpredictable individually but have patterns in the aggregate, and don't require me to
   handle individually, as long as the network I've built can handle them, and they reward me
   when their need is fulfilled."
+- Your own things' needs as a source of demand: "yes definitely", and it "derives from but
+  multiplies" the demand generators from the world.
+- The unknown as a source: "we haven't even explored this so much". The wind balloon was
+  probably going that way, but it was not clear how it helped "find out" or how much better it
+  made the forecasts. That ties into "how information and uncertainty are managed, visualized,
+  and explained".
+- On the two scales (one mission you sweat over, then traffic the network handles): "this is
+  so true." Simutrans has a small version: the first train line between two cities comes with
+  tension ("was this the right place? is anyone actually going to board? how many?"), and once
+  that is past you scale easily (copy convoy, organize schedules) and have a part of the
+  network to leave alone while you do something else or extend the line. "The first of
+  something eventually repeatable always has a bit of that."
+- KSP lacks this: single missions are as fun as the ship builder and flight sim (which are fun
+  on their own), and comm networks, relays and mining only hint at network building. "I would
+  definitely have played another 200h if both the game demanded more of me (beyond single
+  missions or the tech tree's science demands, towards e.g. commercial services,
+  manufacturing) and offered ways to scale up operations in ways that didn't require scaling
+  up attention and effort."
+- RimWorld does it well: internal needs (each pawn's body and mood) and external demands
+  (raids that scale and so need defenses that scale; quests and events that either challenge
+  what was built for internal needs, or offer special rewards for one-off effort made easier
+  by what is already built). Its scaling is more depth than breadth, limited to one world tile
+  with pressure to keep the base small, maybe because most needs can be met locally; the depth
+  of content keeps it interesting.
+- Factorio: everything is toward one external request that is not really a need, but the
+  systems interlock so much that working out how to scale and balance each is the whole game.
+  Internal needs come from that: "a thing duplicated a few times works, but as it continues
+  scaling, other needs are generated."
