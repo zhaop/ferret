@@ -877,3 +877,11 @@ locked parts.
   I propose or say tend to include a mix of things I really care about and things I care less
   about." So the work is "taking a lot of shots at the problem", and the lead's reactions to
   those are what point toward where they really want to go.
+- The lead's summary of where this points: "intricate physics + open ended requests (or demand
+  generators) + continuous, multidimensional choices for me rather than this/this/or-that
+  buttons", with "demand generators" not yet a clear concept.
+- The city requests in the imaging game "seem more like a kind of stochastic latent demand
+  than actual requests of the rocket range kind. Like passengers in Simutrans, which are
+  unpredictable individually but have patterns in the aggregate, and don't require me to
+  handle individually, as long as the network I've built can handle them, and they reward me
+  when their need is fulfilled."
