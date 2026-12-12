@@ -970,3 +970,14 @@ locked parts.
 - "In my brain there is a lot of fighting between 'what is a small prototype that answers the
   question' and 'the reason this prototype didn't work out is because we haven't added enough
   depth / mechanics'."
+- Corrections to the agent. Demand comes from passengers wanting to go places; a passenger who
+  can always be more demanding "can be the engine that drives future unserved demand", which
+  is not the same as being the demand generator.
+- A path that falls back to Earth if the engine fails is "something I would like players to
+  do", but "by default I'm not sure players would happen to choose something like this". How
+  to make it the case is open.
+- "I don't think 'serving one passenger is fun' implies 'designing a network that serves
+  passengers is fun'", nor the reverse. Handling single imaging requests by hand was not fun,
+  and was not the same kind of fun as designing a fleet that satisfies requests globally.
+  Working out one passenger's trip is not a bad idea (a network probably starts that way), but
+  conclusions drawn from it are less definite than the agent put it.
