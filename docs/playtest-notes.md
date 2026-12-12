@@ -865,3 +865,9 @@ locked parts.
   the launches and see how the outcome changes."
 - Asked the agent to step back, look over what has been asked for and built, and say what it
   sees.
+- "The structure of the requests is key." Each request asks for something, the UI shows a
+  clear way to do it (click this, then choose that), and then it gets done. The rockets were
+  already there, or were simply ordered: never a reason to own more than needed, only to not
+  have fewer.
+- Much of it felt like "fake choices", or overly simplistic ones, "where I just needed to
+  click at the right time (and it's obvious when that is)".
