@@ -844,3 +844,13 @@ locked parts.
   leaning along its path it was "beautiful work". A sudden speed-up after the highest point
   and a "dog leg" in the fall were confusing too (the dog leg is the main parachute opening).
 - "Let's keep going with the things happening on their own!"
+
+### efffda2, the range: standing orders, balloon, moving crew (2026-12-12)
+
+- What happens on its own is not clear from the player's point of view. "Stuff is happening
+  yes, but why it happens and what for is confusing. Why did that rocket just launch? What is
+  going on with that red balloon?"
+- "This feels less like I asked for stuff to be done and more like 'I'm doing things and
+  they're doing things' (even if those things were supposed to be for me)."
+- Ground facilities unlock late and "feel more like part of a scripted sequence than an 'I can
+  build stuff on my base' feel". Wonders whether the radar and the boat should unlock sooner.
