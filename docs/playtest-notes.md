@@ -1002,3 +1002,13 @@ watching who boards):
 - Earlier the same discussion: not used to asking questions in the concrete form the agent
   proposed; it "sounds like the new question is focusing on a lot of things I wasn't really
   focusing on".
+- On the imaging game's launch panel: the failure "was not the design screen itself"; the
+  pressures guiding the choices on it were too simplistic. There was no tradeoff between
+  specs, the price was low against a satellite's lifetime revenue, and price was the only
+  factor to care about.
+- On scope: wonders if there are ways that do not blow it up. "Each layer doesn't need 20+
+  parts, the concepts need to be there." Designing parts of systems is where AI agents excel;
+  the scope question is how the whole system gets tested, or having AI design test harnesses.
+- "Being in a place": leans toward "it may come back" if a prototype needs it, not as
+  something to start with, "even if I really liked the idea".
+- Agrees the first shot should be at the ship-design level.
