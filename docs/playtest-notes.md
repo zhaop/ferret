@@ -981,3 +981,24 @@ locked parts.
   and was not the same kind of fun as designing a fleet that satisfies requests globally.
   Working out one passenger's trip is not a bad idea (a network probably starts that way), but
   conclusions drawn from it are less definite than the agent put it.
+
+2026-12-13, reactions to the agent's proposed first question (a service between a few places,
+watching who boards):
+
+- Yes: a few places around Earth and Moon; travelers who differ ("different 'market
+  segments'?").
+- No: the focus on watching who boards, who is left behind, who is unhappy.
+- Missing: something that generalizes from "does serving a few orbital tourists (large budget,
+  Earth surface to LEO) make you want to serve more of them regularly" or "make you want to
+  serve the next market segment".
+- That is "only the outermost loop". The day to day pictured is "on the level of designing
+  individual ship (types) and planning their production, launch, and orbital operations and
+  then eventually beginning to automate parts of that, rather than clicking 'create a line
+  from Earth surface to LEO'".
+- This depth is why the lead is "genuinely not sure where the prototype's questions need to
+  be, on what level, at what granularity, even why we make a prototype".
+- "I don't know if my reactions and vibes will result in something coherent, so I think it'll
+  be good to discover that as well."
+- Earlier the same discussion: not used to asking questions in the concrete form the agent
+  proposed; it "sounds like the new question is focusing on a lot of things I wasn't really
+  focusing on".
