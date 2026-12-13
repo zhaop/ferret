@@ -1012,3 +1012,13 @@ watching who boards):
 - "Being in a place": leans toward "it may come back" if a prototype needs it, not as
   something to start with, "even if I really liked the idea".
 - Agrees the first shot should be at the ship-design level.
+- On who proposes designs: unsure whether to let the agent propose whole designs (the ship
+  proposal is "very nice" and "I would play a prototype made out of this") or to spend more of
+  their own effort proposing upfront and have the agent react. Three worries. (1) Their own
+  proposals may be inconsistent or bias things, especially since the agent tends "to overindex
+  on specific things I say, quoting them in and out of context throughout a long session, and
+  bending certain things out of shape to fit them". (2) The agent's proposals have "a certain
+  'flavor'" and move the lead away from their idea slowly enough that they notice only later
+  and have to step back and reset once the gap is large. (3) As a novice designer they cannot
+  evaluate a proposal upfront, except by a feeling of "hmm not exactly this but I can't put a
+  finger on exactly what, I'm not sure this would be fun".
