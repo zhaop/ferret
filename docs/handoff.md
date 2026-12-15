@@ -1,54 +1,61 @@
 # Handoff
 
-To the next agent, from the one that built the range. Written 2026-12-15 at the lead's request.
+To the next agent, from the agent that built the third prototype, the range. Written
+2026-12-15 at the lead's request. "The lead" and the three prototypes are described in
+[AGENTS.md](../AGENTS.md).
 
 This says where things stand, and repeats what the lead has said about where they want to go
 next. It leaves out what I think should come next; the lead wants to work that out with you
-directly. Once you have read it, delete this file from git, and remove the line in
-[AGENTS.md](../AGENTS.md) that points here.
+directly. Once you have read it, delete this file from git, and remove the paragraph in
+AGENTS.md that points here.
 
 ## Where things stand
 
 - No prototype is current. The lead has stepped back from all three (Ferret's imaging
   business, Rocket field, the range). Nothing new has been started.
-- The range was last played by the lead on 2026-12-12, through to the orbit prize. Their
-  reaction, and the discussion that followed on 2026-12-12 and 2026-12-13, are in their own
-  words at the end of [playtest-notes.md](playtest-notes.md).
+- The lead last played the range on 2026-12-12, to its end. Their reaction then: "I still
+  don't feel this is the right loop", "I'm mostly just following a script", and "I don't feel
+  like I'm working towards something except 'the end of the sequence'".
+- After that the lead and I only talked, on 2026-12-12 and 2026-12-13, about why the
+  prototypes fell short and what to try next. No game code changed. What the lead said is
+  recorded in their own words at the end of [playtest-notes.md](playtest-notes.md).
 - [range-first-hour.md](range-first-hour.md) is the plan the range was built from. It is not a
   plan for anything now.
-- Those notes mention a ship-design proposal of mine. It was not approved and not built. I
-  have left its contents out of this file on purpose.
-- [design-voices.md](design-voices.md) is a collection of what published designers say about
-  problems that came up, with sources and a note on how far to trust each part.
-- Your memory directory already holds eight notes from earlier sessions. Three were written
-  during this last one, from the lead's feedback on how I worked.
+- In those notes the lead refers to "the ship proposal". That was a design I proposed for a
+  next prototype. It was not approved and not built, and I have left its contents out of this
+  file on purpose.
+- [design-voices.md](design-voices.md) is a collection I gathered during that discussion of
+  what published game designers say about the problems that came up, with sources and a note
+  on how far to trust each part.
+- The memory directory you load holds eight notes. Three are from my last session and record
+  the lead's feedback on how I worked: "Reactions over proposals", "Say how sure" and "Do not
+  overquote or drift".
 - The branch is `main`, more than 160 commits ahead of `origin/main`. I never pushed.
 
 ## The range as I left it
 
-- Last code change: `5d6b8bb`, the launch list collapsing and staying above the map buttons.
-  Before it, `9a20ba0` added the round Earth, the three-stage rocket, the far view and the
-  orbit prize.
-- The save key is `range-save-8`. Older saves do not load.
-- I only ever saw it in a headless browser.
-- I did not check: the message after a failed orbit attempt, the launch-morning card for the
-  three-stage rocket, a flight leaned north or south in the far view, or the path in normal
-  play from the space prize to the orbit prize (my test set the game straight to that point).
+This only matters if someone picks the range up again.
+
+- Its last two code commits are `5d6b8bb` and `9a20ba0`.
+- I only ever saw it in a headless browser, never on a real screen.
+- Its final stretch, a three-stage rocket and a prize for reaching orbit, was tested by
+  setting a saved game straight to that point. I did not play up to it, and I did not check
+  what happens when an orbit attempt fails.
 - Money, prices and odds were never tuned.
-- Part of its code came from another session's commit, `114cdc5`: previewing a launch day
-  before confirming it, and drawing the rocket leaning along its path.
+- Part of its code came from another agent's session, in commit `114cdc5`.
 
 ## What exists outside git
 
-- `screenshots/` is not committed, so the scripted-player tests in it exist only on this
-  machine. For the range: `range.mjs` (plays a month), `range-life.mjs` (ten weeks, handing
-  standing orders to the crew), `range-phys.mjs` (counts safe launch days over several random
-  seeds), `range-orbit.mjs` (sweeps the lean of the three-stage rocket and flies one to
-  orbit), `range-high.mjs`, `range-space.mjs`, `range-plots.mjs`.
-- `screenshots/patch-range*.py` are how I edited `src/range.ts`. They are a record, not
-  something to rerun.
-- `telemetry/` is not committed either. The lead's last session with the range is
-  `telemetry/range-2026-12-12-06-31-26.jsonl`.
+- `screenshots/` is not committed, so the scripts in it exist only in this development
+  container. Among them are scripted players for the range that drive the game in a headless
+  browser: `range.mjs` (plays a month), `range-life.mjs` (plays ten weeks),
+  `range-phys.mjs` (counts how many days are safe to launch, over several random seeds),
+  `range-orbit.mjs` (flies the three-stage rocket to orbit), `range-high.mjs`,
+  `range-space.mjs`, `range-plots.mjs`.
+- `screenshots/patch-range*.py` are the scripts I used to edit `src/range.ts`. They are a
+  record, not something to rerun.
+- `telemetry/` is not committed either. The recording of the lead's last session with the
+  range is `telemetry/range-2026-12-12-06-31-26.jsonl`.
 
 ## What the lead said about where they want to go next
 
@@ -59,15 +66,20 @@ less about", and "I don't know if my reactions and vibes will result in somethin
 
 **In general**
 
-- What it seems to point toward: "intricate physics + open ended requests (or demand
-  generators) + continuous, multidimensional choices for me rather than this/this/or-that
-  buttons", with "demand generators" "not a clear concept yet".
+- What the three prototypes' shortcomings seem to point toward: "intricate physics + open
+  ended requests (or demand generators) + continuous, multidimensional choices for me rather
+  than this/this/or-that buttons", with "demand generators" "not a clear concept yet".
+- The nearest the lead came to describing a demand generator: "like passengers in Simutrans,
+  which are unpredictable individually but have patterns in the aggregate, and don't require
+  me to handle individually, as long as the network I've built can handle them, and they
+  reward me when their need is fulfilled."
 - Launch vehicles should be their own thing and payloads their own thing, and "which way to
   compose the two is the kind of choice I need to make". "Things" in the game "don't exist to
   fulfill a single scripted role in a sequence, but have a purpose, and players compose
   different components with different purposes into a design for the mission at hand, and
   eventually into a network or an infrastructure."
-- Requests are not bad, "but it seems to me they're not the most 'elegant' model".
+- In the range, each customer request named one thing to do. Of requests like that: "I don't
+  mean that requests are bad, but it seems to me they're not the most 'elegant' model."
 
 **The question they are personally interested in exploring**
 
@@ -98,7 +110,7 @@ well throughout the trip. Does this produce interesting choices to a player?"
 - "The day to day I'm picturing is on the level of designing individual ship (types) and
   planning their production, launch, and orbital operations and then eventually beginning to
   automate parts of that, rather than clicking 'create a line from Earth surface to LEO'."
-- Agreed that a first try should be at the level of ship design.
+- When I suggested that a first prototype be at the level of ship design, the lead agreed.
 - On scope: "each layer doesn't need 20+ parts, the concepts need to be there."
 
 **People**
@@ -107,12 +119,12 @@ well throughout the trip. Does this produce interesting choices to a player?"
   somewhere".
 - A path that falls back to Earth if the engine fails is "something I would like players to
   do", but "by default I'm not sure players would happen to choose something like this".
-- Two questions the lead asks to find what is missing: "imagine I'm one of these potential
+- Two questions the lead would ask to find what a design is missing: "imagine I'm one of these potential
   passengers. What would make me dissatisfied with this ship?" and "as a potential passenger
   in this universe, what would I not be able to do under the player's current system? Be open
   to being unreasonable, e.g. 'I want to be at Shackleton base tomorrow.'"
 
-**What a yes would look like to them**
+**How they would know it works**
 
 "You keep finding reasons to rerun the game / keep playing to try out different ways to
 organize your network to see how they would work out through the stats about your operation
@@ -121,7 +133,9 @@ mental model of the game's world, and thus real world physics and engineering co
 
 **Left open**
 
-- "Being in a place" (the starting point of Rocket field): "it may come back" if a prototype
-  needs it, not as something to start with.
-- Where a prototype's question should sit: "genuinely not sure where the prototype's questions
-  need to be, on what level, at what granularity, even why we make a prototype".
+- The player being grounded in one place on the ground, an idea from 2026-12-07 that Rocket
+  field started from: "it may come back" if a prototype needs it, not as something to start
+  with.
+- I had suggested that each prototype be built to answer one stated question. The lead is
+  "genuinely not sure where the prototype's questions need to be, on what level, at what
+  granularity, even why we make a prototype".
