@@ -21,7 +21,7 @@ git, and remove the line in [AGENTS.md](../AGENTS.md) that points here.
   problems that came up, with sources and a note on how far to trust each part.
 - Your memory directory already holds eight notes from earlier sessions. Three were written
   during this last one, from the lead's feedback on how I worked.
-- Nothing has been pushed since before the range's last commits. The branch is `main`.
+- The branch is `main`, more than 160 commits ahead of `origin/main`. I never pushed.
 
 ## Numbers from the lead's last session with the range
 
