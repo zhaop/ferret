@@ -9,6 +9,11 @@ in [docs/playtest-notes.md](docs/playtest-notes.md), newest at the bottom; read 
 proposing a direction. [docs/brief.md](docs/brief.md) is background written before development
 started.
 
+As of 2026-12-15 no prototype is current: the lead has stepped back from all three below. Do
+not take any of the three, or a plan written for one of them, as the direction.
+
+If [docs/handoff.md](docs/handoff.md) exists, read it first, then delete it and this paragraph.
+
 ## Why this project exists
 
 The lead has a vision for a game about running a space enterprise. Ferret tests that vision in
@@ -41,7 +46,8 @@ feedback.
 
 ## Three prototypes
 
-The repository holds three separate games. Neither imports from the other.
+The repository holds three separate games. None imports from another. All three are set
+aside; a new prototype gets its own page and source files in the same way.
 
 - **Ferret**, the imaging business: `index.html`, `src/main.ts`, `src/style.css`. This is what
   the release workflow builds and uploads.
@@ -51,8 +57,9 @@ The repository holds three separate games. Neither imports from the other.
 - **The range**, started 2026-12-10 after the lead found that Rocket field's loop ran out once
   the height marks were reached: `range.html`, `src/range.ts`, `src/range.css`. You run a small
   rocket outfit on a strip of coast, seen from above. Customers pay for instruments carried up
-  and brought back; later for data, time above the air, and things that stay up. The plan for
-  its first hour is in [docs/range-first-hour.md](docs/range-first-hour.md). On the dev server
+  and brought back; later for data, time above the air, and things that stay up.
+  [docs/range-first-hour.md](docs/range-first-hour.md) is the scripted first hour it was built
+  from, kept as history; the lead found that playing it felt like following a script. On the dev server
   it is at `/range.html` (http://127.0.0.1:23350/range.html); `?new` starts a fresh game. It is
   not part of the itch.io build. Its telemetry goes to `telemetry/range-<session start time>.jsonl`.
 
